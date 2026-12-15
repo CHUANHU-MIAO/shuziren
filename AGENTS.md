@@ -1,6 +1,6 @@
 # AGENTS.md — 工程咨询数字员工平台开发协作规范
 
-**版本：** V1.8
+**版本：** V1.9
 **日期：** 2026-12-15
 **状态：** 生效
 **适用范围：** 所有在本仓库（`xmglxtv5`）内工作的编码 Agent（Codex 桌面端/CLI、Claude Code 及其他 CLI Agent）
@@ -13,6 +13,7 @@
 **V1.6 变更理由：** 阶段2新增文件解析、资料索引与项目事实基础及 API/测试，更新代码地图、测试范围和数据库说明。
 **V1.7 变更理由：** 阶段2增加AI任务看板页面、docx标题大纲提取与模板解析验证，更新代码地图和测试范围。
 **V1.8 变更理由：** 撤回计划外独立AI任务看板，任务状态保留在现有项目详情页；记录本地Tesseract中文OCR、Dify304号可研大纲知识库、WF-01/WF-02工作流接入与当前39项Web测试。
+**V1.9 变更理由：** 记录阶段2收尾（WF-FACT自动候选事实、WF-02语义检索调优）、服务器本地BGE embedding与304号知识库语义升级、WF-03政策与标准研究接入，以及当前41项Web测试。
 
 ---
 
@@ -189,16 +190,16 @@
 | `web/blueprints/seal.py` | 封面识别、盖章成稿、临时文件清理 | 报告生成链路 |
 | `web/services/seal_engine.py` | 文档引擎（封面/署名/资质/盖章/转 PDF/合并） | 复用优先，谨慎改动 |
 | `web/services/project_service.py`、`finance_service.py` | 统计与缓存逻辑 | 注意 60s 缓存行为 |
-| `web/services/ai_task_service.py` | 阶段1 AI 任务状态机、队列领取、重试、取消与执行 | 不得绕过 Dify 客户端与任务权限；变更须补状态机测试 |
+| `web/services/ai_task_service.py` | 阶段1 AI 任务状态机、队列领取、重试、取消与执行；阶段2/3资料注入、候选事实导入 | 不得绕过 Dify 客户端与任务权限；变更须补状态机测试 |
 | `web/services/dify_client.py` | Dify 工作流 HTTP 客户端；支持按逻辑工作流代码选择 API Key | 只从服务端环境变量取 Key；不得日志输出密钥 |
 | `web/services/ai_task_scheduler.py` | 阶段1 后台轮询调度线程 | 由 `AI_TASK_SCHEDULER_ENABLED` 控制；首期只启用一个调度实例 |
 | `web/services/document_parser.py` | 阶段2 Word/PDF/Excel/文本解析、标题大纲与来源位置提取；本地 Tesseract 中文 OCR | 只读原文件；不支持的格式明确报错；无 OCR 引擎时图片/扫描件保留需OCR状态 |
 | `web/services/document_service.py` | 阶段2 解析任务、结果落盘、索引更新 | 解析结果写入独立 `_parsed` 目录；失败要留状态与错误 |
-| `web/services/project_fact_service.py` | 阶段2 项目事实创建/修改/确认 | AI 提取事实必须待确认；确认/修改用版本与审核字段留痕 |
+| `web/services/project_fact_service.py` | 阶段2 项目事实创建/修改/确认；WF-FACT 候选事实解析导入 | AI 提取事实必须待确认并带来源；解析失败不抛给任务失败；确认/修改用版本与审核字段留痕 |
 | `core/investment/`、`core/finance/`、`core/energy/` | 独立纯函数计算引擎 | 有单元测试；与生产口径对拍前不得假定一致 |
 | `core/tests/` | 核心计算单元测试（unittest） | 与生产口径对拍前不得假定一致 |
-| `tests/` | Web 冒烟、R1/R3 安全回归、阶段1 AI 任务与 Dify 客户端、阶段2解析/OCR/事实与工作流输入测试（unittest，当前 39 项） | 使用临时 SQLite、合成文件和临时上传目录；不得触碰生产数据 |
-| `scripts/` | 安全整改、阶段1/2 表迁移与 Dify 连通性检查等脚本 | 执行前备份数据库并核对目标路径 |
+| `tests/` | Web 冒烟、R1/R3 安全回归、阶段1 AI 任务与 Dify 客户端、阶段2解析/OCR/事实与阶段3工作流输入测试（unittest，当前 41 项） | 使用临时 SQLite、合成文件和临时上传目录；不得触碰生产数据 |
+| `scripts/` | 安全整改、阶段1/2 表迁移、Dify 连通性检查与本地 embedding 服务脚本 | 执行前备份数据库并核对目标路径；`local_embedding_server.py` 运行于服务器 Python 3.13/fastembed 环境 |
 
 ### 6.2 高冲突共享文件（同一时间只允许一个 Agent 修改）
 
@@ -253,7 +254,7 @@
 
 ### 8.1 测试现状
 
-- 现有自动化测试：`客户系统/core/tests/`（`test_investment.py`、`test_finance.py`、`test_energy.py`）与 `客户系统/tests/`（Web 冒烟、R1 文件权限、R3 强制改密、阶段1 AI 任务与 Dify 客户端、阶段2资料解析/OCR与事实测试；当前共 39 项），均为 unittest。
+- 现有自动化测试：`客户系统/core/tests/`（`test_investment.py`、`test_finance.py`、`test_energy.py`）与 `客户系统/tests/`（Web 冒烟、R1 文件权限、R3 强制改密、阶段1 AI 任务与 Dify 客户端、阶段2解析/OCR/事实与阶段3工作流输入测试；当前共 41 项），均为 unittest。
 - Web/API/权限/文件/报告链路目前覆盖登录、首次改密、文件下载/上传/删除权限、AI 任务创建/状态/重试（假客户端）等；Dify 实连已通过脚本与临时库真实任务验证；尚无完整项目/API/报告链路自动化回归；相关改动仍需提供可复现的手工验证步骤与结果。
 - 测试入口（在 `客户系统/` 目录执行）：
   - 核心计算：`python -m unittest discover -s core/tests -p "test_*.py" -v`

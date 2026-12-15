@@ -1,9 +1,11 @@
 """阶段 2：项目事实记录与人工确认基础。"""
 
+import json
+import re
 from datetime import datetime
 
 from web.ai_models import AiTask
-from web.document_models import FileParseTask, ProjectFact
+from web.document_models import FileParseTask, ProjectDocumentIndex, ProjectFact
 from web.extensions import db
 from web.models import Attachment, Project
 
@@ -80,6 +82,86 @@ def create_fact(project_id, data):
     db.session.add(fact)
     db.session.commit()
     return fact
+
+
+def extract_candidate_facts(raw_text):
+    """从 Dify 工作流输出中解析事实 JSON；解析失败时返回空列表。"""
+    text = str(raw_text or '')
+    text = re.sub(r'<think>.*?</think>', '', text, flags=re.IGNORECASE | re.DOTALL)
+    text = text.replace('<!--dify-deepseek-reasoning-->', '')
+    start = text.find('{')
+    end = text.rfind('}')
+    if start < 0 or end <= start:
+        return []
+    try:
+        payload = json.loads(text[start:end + 1])
+    except (TypeError, ValueError):
+        return []
+    facts = payload.get('facts') if isinstance(payload, dict) else None
+    return facts if isinstance(facts, list) else []
+
+
+def import_candidate_facts(task, raw_text):
+    """把工作流提取的候选事实写入项目事实表；仅待确认、带来源、幂等。"""
+    if task is None or ProjectFact.query.filter_by(extraction_task_id=task.id).first():
+        return 0
+    indexes = ProjectDocumentIndex.query.filter_by(
+        project_id=task.project_id, parse_status='已完成'
+    ).order_by(ProjectDocumentIndex.id.desc()).all()
+    index_by_name = {}
+    for index in indexes:
+        name = (index.file_title or '').strip()
+        if name:
+            index_by_name.setdefault(name, index)
+    known = set()
+    created = 0
+    for item in extract_candidate_facts(raw_text)[:30]:
+        if not isinstance(item, dict):
+            continue
+        fact_name = str(item.get('fact_name') or '').strip()[:200]
+        if not fact_name:
+            continue
+        source_file = str(item.get('source_file') or '').strip()
+        index = index_by_name.get(source_file)
+        if index is None:
+            for name, candidate in index_by_name.items():
+                if name and (name in source_file or source_file in name):
+                    index = candidate
+                    break
+        if index is None:
+            continue
+        fact_value = item.get('fact_value')
+        fact_value = None if fact_value is None else str(fact_value)
+        key = (fact_name, fact_value, index.file_id)
+        if key in known:
+            continue
+        if ProjectFact.query.filter_by(
+            project_id=task.project_id,
+            extraction_task_id=task.id,
+            fact_name=fact_name,
+            fact_value=fact_value,
+            source_file_id=index.file_id,
+        ).first():
+            continue
+        known.add(key)
+        location = str(item.get('source_location') or '').strip()[:300] or '位置待确认'
+        db.session.add(ProjectFact(
+            project_id=task.project_id,
+            fact_type=str(item.get('fact_type') or '').strip()[:80] or None,
+            fact_name=fact_name,
+            fact_value=fact_value,
+            unit=str(item.get('unit') or '').strip()[:50] or None,
+            source_file_id=index.file_id,
+            source_location=location,
+            parse_task_id=index.parse_task_id,
+            extraction_task_id=task.id,
+            verification_status=FACT_PENDING,
+            version=1,
+        ))
+        created += 1
+    if created:
+        db.session.flush()
+    return created
 
 
 def update_fact(fact, data):

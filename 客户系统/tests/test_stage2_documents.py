@@ -12,7 +12,7 @@ import pymupdf
 
 from web.app import create_app
 from web.config import Config
-from web.document_models import FileParseTask, ProjectDocumentIndex
+from web.document_models import FileParseTask, ProjectDocumentIndex, ProjectFact
 from web.extensions import db
 from web.models import Attachment, Project, User
 from web.services.document_service import load_parse_result, parse_attachment
@@ -281,6 +281,63 @@ class Stage2DocumentTest(unittest.TestCase):
             result = process_next_task(client=fake)
             self.assertEqual(result.status, '已完成')
             self.assertIn('knowledge_query', fake.calls[0]['inputs'])
+
+    def test_wf03_inputs_get_default_knowledge_query(self):
+        from tests.test_stage1_ai_tasks import FakeDifyClient, ok_result
+        from web.services.ai_task_service import create_task, process_next_task
+
+        with self.app.app_context():
+            task = create_task(
+                self.project_id,
+                self.owner_id,
+                '政策与标准研究',
+                'WF-03输入测试',
+                input_payload={'project_id': self.project_id, 'project_region': '河北省邯郸市', 'project_industry': '消防'},
+                workflow_code='wf-03-policy-standard-research',
+            )
+            fake = FakeDifyClient([ok_result({'summary': '检索完成'})])
+            result = process_next_task(client=fake)
+            self.assertEqual(result.status, '已完成')
+            inputs = fake.calls[0]['inputs']
+            self.assertIn('knowledge_query', inputs)
+            self.assertEqual(inputs['project_region'], '河北省邯郸市')
+
+    def test_wf_fact_extracts_pending_facts_with_source(self):
+        from tests.test_stage1_ai_tasks import FakeDifyClient, ok_result
+        from web.services.ai_task_service import create_task, process_next_task
+
+        file_id = self._add_attachment('建设方案.docx', self._write_docx)
+        with self.app.app_context():
+            parse_task = parse_attachment(file_id)
+            payload = {
+                'summary': '<think>内部推理</think>' + (
+                    '{"facts":['
+                    '{"fact_type":"投资","fact_name":"总投资","fact_value":"120","unit":"万元",'
+                    '"source_file":"建设方案.docx","source_location":"表格 1 行 1"},'
+                    '{"fact_type":"工期","fact_name":"建设工期","fact_value":"6","unit":"个月",'
+                    '"source_file":"建设方案.docx","source_location":"第 2 段"}'
+                    ']}'
+                )
+            }
+            task = create_task(
+                self.project_id,
+                self.owner_id,
+                '项目事实提取',
+                'WF-FACT测试',
+                input_payload={'project_id': self.project_id},
+                workflow_code='wf-fact-extraction',
+            )
+            fake = FakeDifyClient([ok_result(payload)])
+            result = process_next_task(client=fake)
+            self.assertEqual(result.status, '已完成')
+            facts = ProjectFact.query.filter_by(extraction_task_id=result.id).all()
+            self.assertEqual(len(facts), 2)
+            for fact in facts:
+                self.assertEqual(fact.verification_status, '待确认')
+                self.assertEqual(fact.source_file_id, file_id)
+                self.assertEqual(fact.parse_task_id, parse_task.id)
+            self.assertEqual({fact.fact_name for fact in facts}, {'总投资', '建设工期'})
+            self.assertIn('表格 1 行 1', {fact.source_location for fact in facts})
 
     def test_fact_defaults_pending_and_verify_flow(self):
         file_id = self._add_attachment('建设方案.docx', self._write_docx)

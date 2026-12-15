@@ -30,7 +30,12 @@ STEP_WAITING = '等待人工'
 STEP_DONE = '已完成'
 STEP_FAILED = '失败'
 STEP_CANCELED = '已取消'
-STAGE2_WORKFLOW_CODES = {'wf-01-project-analysis', 'wf-02-completeness-check'}
+PROJECT_CONTEXT_WORKFLOW_CODES = {
+    'wf-01-project-analysis',
+    'wf-02-completeness-check',
+    'wf-fact-extraction',
+    'wf-03-policy-standard-research',
+}
 MAX_DIFY_DOCUMENT_CHARS = 60000
 
 
@@ -105,9 +110,9 @@ def _clean_model_text(text):
     return cleaned.strip()
 
 
-def _enrich_stage2_inputs(task, inputs):
-    """为阶段2业务工作流补充业务系统已解析的项目资料文本。"""
-    if task.workflow_code not in STAGE2_WORKFLOW_CODES:
+def _enrich_project_context_inputs(task, inputs):
+    """为分析/检索类工作流补充业务系统已解析的项目资料文本。"""
+    if task.workflow_code not in PROJECT_CONTEXT_WORKFLOW_CODES:
         return inputs
     enriched = dict(inputs or {})
     project = Project.query.get(task.project_id)
@@ -129,7 +134,18 @@ def _enrich_stage2_inputs(task, inputs):
             text = (parsed or {}).get('text', '').strip()
             if not text:
                 continue
-            documents.append(f'【文件：{index.file_title or "未命名文件"}】\n{text}')
+            parsed_metadata = (parsed or {}).get('parsed_metadata') or {}
+            chunks = parsed_metadata.get('chunks') or []
+            if chunks:
+                body = '\n'.join(
+                    f'[{chunk.get("location") or "位置待确认"}] {chunk.get("text") or ""}'
+                    for chunk in chunks if (chunk.get('text') or '').strip()
+                )
+                if not body:
+                    body = text
+            else:
+                body = text
+            documents.append(f'【文件：{index.file_title or "未命名文件"}】\n{body}')
             file_list.append(index.file_title or '未命名文件')
         if documents:
             combined = '\n\n'.join(documents)
@@ -137,9 +153,28 @@ def _enrich_stage2_inputs(task, inputs):
                 combined = combined[:MAX_DIFY_DOCUMENT_CHARS] + '\n\n[资料文本过长已截断]'
             enriched['document_text'] = combined
             enriched.setdefault('file_list', '\n'.join(file_list))
-    if task.workflow_code == 'wf-02-completeness-check' and not enriched.get('knowledge_query'):
-        enriched['knowledge_query'] = '政府投资项目可行性研究报告编写通用大纲对项目资料和可研报告内容有哪些要求？'
+    if task.workflow_code in ('wf-02-completeness-check', 'wf-03-policy-standard-research') and not enriched.get('knowledge_query'):
+        if task.workflow_code == 'wf-03-policy-standard-research':
+            enriched['knowledge_query'] = '项目所在地固定资产投资项目管理、可行性研究报告编制和评审相关的政策、规划、技术标准及可研编制规范有哪些？'
+        else:
+            enriched['knowledge_query'] = '2023年版政府投资项目可行性研究报告编写通用大纲的章节目录和主要编制要求'
     return enriched
+
+
+def _import_extracted_facts(task, outputs):
+    if task.workflow_code != 'wf-fact-extraction':
+        return
+    raw_text = outputs.get('summary') or outputs.get('result') or _to_json(outputs)
+    try:
+        from web.services.project_fact_service import import_candidate_facts
+
+        count = import_candidate_facts(task, raw_text)
+        if count:
+            _add_log(task.id, 'facts_imported', f'已写入 {count} 条候选项目事实（待确认）')
+        else:
+            _add_log(task.id, 'facts_imported', '未发现可入库的候选项目事实')
+    except Exception as error:
+        _add_log(task.id, 'facts_import_failed', f'候选事实入库失败：{error}')
 
 
 def create_task(
@@ -499,7 +534,7 @@ def execute_task(task_id, client=None):
         step.started_at = now
     step.updated_at = now
     inputs = _from_json(step.input_reference, {}) if step.input_reference else _from_json(task.input_payload, {})
-    inputs = _enrich_stage2_inputs(task, inputs)
+    inputs = _enrich_project_context_inputs(task, inputs)
     workflow_code = task.workflow_code or current_app.config.get('DIFY_WORKFLOW_CODE') or task.task_type
 
     run = WorkflowRun(
@@ -583,6 +618,8 @@ def execute_task(task_id, client=None):
             task.status = TASK_DONE
             task.completed_at = finished
             _add_log(task.id, 'completed', '任务执行完成')
+    if task.status not in (TASK_CANCELED, TASK_WAITING):
+        _import_extracted_facts(task, outputs)
     db.session.commit()
     return task
 
