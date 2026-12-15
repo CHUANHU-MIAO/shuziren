@@ -1,6 +1,6 @@
 # AGENTS.md — 工程咨询数字员工平台开发协作规范
 
-**版本：** V1.3
+**版本：** V1.4
 **日期：** 2026-12-15
 **状态：** 生效
 **适用范围：** 所有在本仓库（`xmglxtv5`）内工作的编码 Agent（Codex 桌面端/CLI、Claude Code 及其他 CLI Agent）
@@ -8,6 +8,7 @@
 **V1.1 变更理由：** 按 DEV-001、DEC-001 与 README 修正阶段门禁状态源、完成标准与提交边界、待确认项范围、模型/环境状态及共享文件边界；不改变已冻结的业务与架构决策。
 **V1.2 变更理由：** 执行阶段 0 时新增 `客户系统/tests/` Web 最小冒烟测试基线，同步更新代码地图与测试入口说明。
 **V1.3 变更理由：** 记录 R1/R3 安全整改完成与新增权限/强制改密回归测试，同步更新红线状态、代码地图与测试说明。
+**V1.4 变更理由：** 阶段 1 基础实现新增 AI 任务模型、API、Dify 客户端、调度服务与测试，更新代码地图、测试范围与冲突文件边界；Dify 实连仍未验证。
 
 ---
 
@@ -168,20 +169,25 @@
 | `app.py`、`config.py`、`license_manager.py` | 启动入口、授权校验 | 涉及启动/部署，改动需回归启动流程 |
 | `web/app.py` | `create_app` 工厂、蓝图注册、建表与种子数据 | 高冲突共享文件 |
 | `web/models.py` | 9 张业务表 + 1 个多对多关联表 | 高冲突；新增结构须先完成 DATA-001 映射核验 |
+| `web/ai_models.py` | 阶段1 AI 任务、工作流运行、步骤、任务文件与任务日志模型 | AI 表须通过迁移脚本；不写项目正式业务字段 |
 | `web/config.py`、`web/extensions.py`、`web/utils.py` | 配置、扩展、工具 | 高冲突共享文件 |
 | `web/security.py` | 角色与项目文件权限判断、首次登录强制改密辅助 | 权限口径唯一实现；修改须回归权限测试 |
 | `web/blueprints/projects.py` | 项目主流程、搜索、导出、批量导入 | 既有核心业务 |
 | `web/blueprints/admin.py` | 用户、项目、回收站、运营数据、标准文件库 | 权限与用户相关 |
 | `web/blueprints/auth.py` | 登录/登出/改密、访客自动清理 | 权限链路；高冲突 |
 | `web/blueprints/files.py` | 项目文件查看/上传/下载/删除 | R1 已整改：权限检查复用 `web/security.py` |
+| `web/blueprints/ai_tasks.py` | 阶段1 AI 任务 API | 会话鉴权+项目访问/管理权限；Dify 实连未验证 |
 | `web/blueprints/estimation.py` | 投资估算/能耗/财务页面与 JSON API | 与 `core/` 存在两套计算（R4/R7） |
 | `web/blueprints/seal.py` | 封面识别、盖章成稿、临时文件清理 | 报告生成链路 |
 | `web/services/seal_engine.py` | 文档引擎（封面/署名/资质/盖章/转 PDF/合并） | 复用优先，谨慎改动 |
 | `web/services/project_service.py`、`finance_service.py` | 统计与缓存逻辑 | 注意 60s 缓存行为 |
+| `web/services/ai_task_service.py` | 阶段1 AI 任务状态机、队列领取、重试、取消与执行 | 不得绕过 Dify 客户端与任务权限；变更须补状态机测试 |
+| `web/services/dify_client.py` | 阶段1 Dify 工作流 HTTP 客户端 | 只从服务端环境变量取 Key；不得日志输出密钥 |
+| `web/services/ai_task_scheduler.py` | 阶段1 后台轮询调度线程 | 由 `AI_TASK_SCHEDULER_ENABLED` 控制；首期只启用一个调度实例 |
 | `core/investment/`、`core/finance/`、`core/energy/` | 独立纯函数计算引擎 | 有单元测试；与生产口径对拍前不得假定一致 |
 | `core/tests/` | 核心计算单元测试（unittest） | 与生产口径对拍前不得假定一致 |
-| `tests/` | Web 最小冒烟、R1 权限与 R3 强制改密回归（unittest） | 使用临时 SQLite 与临时上传目录；不得触碰生产数据 |
-| `scripts/` | 安全整改等一次性运维脚本 | 执行前备份数据库并核对目标路径 |
+| `tests/` | Web 冒烟、R1/R3 安全回归、阶段1 AI 任务与 Dify 客户端测试（unittest） | 使用临时 SQLite 与临时上传目录；不得触碰生产数据 |
+| `scripts/` | 安全整改、阶段1 AI 表迁移与 Dify 连通性检查等脚本 | 执行前备份数据库并核对目标路径 |
 
 ### 6.2 高冲突共享文件（同一时间只允许一个 Agent 修改）
 
@@ -191,6 +197,8 @@
 - `客户系统/app.py`、`客户系统/config.py`
 - `客户系统/requirements.txt`、`.env.example`
 - `客户系统/web/blueprints/estimation.py`、`projects.py`、`files.py`、`admin.py`、`seal.py`、`auth.py`
+- `客户系统/web/blueprints/ai_tasks.py`、`客户系统/web/services/ai_task_service.py`、`dify_client.py`、`ai_task_scheduler.py`
+- `客户系统/web/templates/project_detail.html`
 - `docs/README.md`
 - `AGENTS.md`
 
@@ -234,11 +242,11 @@
 
 ### 8.1 测试现状
 
-- 现有自动化测试：`客户系统/core/tests/`（`test_investment.py`、`test_finance.py`、`test_energy.py`）与 `客户系统/tests/`（Web 最小冒烟、R1 文件权限与 R3 强制改密回归），均为 unittest。
-- Web/API/权限/文件/报告链路目前覆盖登录、首次改密、文件下载/上传/删除权限回归；尚无完整项目/API/报告链路自动化回归；相关改动仍需提供可复现的手工验证步骤与结果。
+- 现有自动化测试：`客户系统/core/tests/`（`test_investment.py`、`test_finance.py`、`test_energy.py`）与 `客户系统/tests/`（Web 冒烟、R1 文件权限、R3 强制改密、阶段1 AI 任务与 Dify 客户端测试；当前共 27 项），均为 unittest。
+- Web/API/权限/文件/报告链路目前覆盖登录、首次改密、文件下载/上传/删除权限、AI 任务创建/状态/重试（假客户端）等；尚无 Dify 实连、完整项目/API/报告链路自动化回归；相关改动仍需提供可复现的手工验证步骤与结果。
 - 测试入口（在 `客户系统/` 目录执行）：
   - 核心计算：`python -m unittest discover -s core/tests -p "test_*.py" -v`
-  - Web 最小冒烟：`python -m unittest discover -s tests -p "test_*.py" -v`
+  - Web/阶段回归：`python -m unittest discover -s tests -p "test_*.py" -v`
 
 ### 8.2 各类改动的"最低测试证据"
 

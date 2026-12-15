@@ -15,4 +15,13 @@ class Config:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SECRET_KEY = os.environ.get('SECRET_KEY')
     ADMIN_INITIAL_PASSWORD = os.environ.get('ADMIN_INITIAL_PASSWORD')
+    # 阶段 1：Dify 与 AI 任务调度（Dify Key 只从服务端环境变量读取）
+    DIFY_BASE_URL = os.environ.get('DIFY_BASE_URL')
+    DIFY_API_KEY = os.environ.get('DIFY_API_KEY')
+    DIFY_WORKFLOW_CODE = os.environ.get('DIFY_WORKFLOW_CODE', '')
+    DIFY_TIMEOUT_SECONDS = int(os.environ.get('DIFY_TIMEOUT_SECONDS', '120'))
+    AI_TASK_SCHEDULER_ENABLED = os.environ.get('AI_TASK_SCHEDULER_ENABLED', '').lower() in ('1', 'true', 'yes', 'on')
+    AI_TASK_POLL_INTERVAL_SECONDS = float(os.environ.get('AI_TASK_POLL_INTERVAL_SECONDS', '2'))
+    AI_TASK_MAX_RETRIES = int(os.environ.get('AI_TASK_MAX_RETRIES', '2'))
+    AI_TASK_RETRY_BACKOFF_SECONDS = int(os.environ.get('AI_TASK_RETRY_BACKOFF_SECONDS', '30'))
     VERSION = 'V5.0.1'

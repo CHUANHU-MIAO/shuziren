@@ -139,6 +139,80 @@
         </div>
     </div>
 
+    <!-- AI 任务 -->
+    <div class="info-card" id="aiTasksCard">
+        <div class="info-header">
+            <i class="bi bi-robot"></i> AI 任务
+            <small class="float-end text-muted">AI 输出均为草稿/分析结果，不直接改写正式业务状态</small>
+        </div>
+        <div class="info-body">
+            {% if role != 'visitor' %}
+            <form id="aiTaskForm" class="mb-4">
+                <div class="row g-2">
+                    <div class="col-md-3">
+                        <label class="form-label">任务类型</label>
+                        <input type="text" name="task_type" class="form-control" value="资料分析" required>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label">任务名称</label>
+                        <input type="text" name="task_name" class="form-control" placeholder="例如：项目资料完整性检查" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">优先级</label>
+                        <select name="priority" class="form-select">
+                            <option value="普通">普通</option>
+                            <option value="高">高</option>
+                            <option value="低">低</option>
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label">工作流输入（JSON）</label>
+                        <textarea name="input_json" class="form-control" rows="2">{"project_id": {{ p.id }}}</textarea>
+                        <small class="text-muted">将与任务一起提交给 Dify 工作流；字段应与工作流输入变量一致。</small>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm mt-3"><i class="bi bi-play-circle"></i> 发起 AI 任务</button>
+            </form>
+            {% endif %}
+            {% if ai_tasks %}
+            <div class="table-responsive">
+                <table class="table table-sm align-middle">
+                    <thead><tr><th>ID</th><th>任务</th><th>状态</th><th>结果 / 错误</th><th>创建时间</th><th>操作</th></tr></thead>
+                    <tbody>
+                    {% for task in ai_tasks %}
+                    {% set can_manage_ai = current_user.role == 'admin' or current_user.id == p.user_id or current_user.id == task.initiator_user_id %}
+                    <tr>
+                        <td>#{{ task.id }}</td>
+                        <td><span class="fw-bold">{{ task.task_name }}</span><br><small class="text-muted">{{ task.task_type }}</small></td>
+                        <td>
+                            <span class="badge {% if task.status == '已完成' %}bg-success{% elif task.status == '失败' %}bg-danger{% elif task.status == '等待人工' %}bg-warning text-dark{% elif task.status == '执行中' %}bg-primary{% else %}bg-secondary{% endif %}">{{ task.status }}</span>
+                        </td>
+                        <td><small>{% if task.error_message %}<span class="text-danger">{{ task.error_message }}</span>{% elif task.result_summary %}{{ task.result_summary[:160] }}{% else %}—{% endif %}</small></td>
+                        <td><small class="text-muted">{{ task.created_at.strftime('%m-%d %H:%M') if task.created_at else '—' }}</small></td>
+                        <td>
+                            {% if can_manage_ai %}
+                                {% if task.status in ('待执行', '排队中', '等待人工') %}
+                                <button class="btn btn-sm btn-outline-danger" onclick="aiTaskAction({{ task.id }}, 'cancel')">取消</button>
+                                {% endif %}
+                                {% if task.status == '等待人工' %}
+                                <button class="btn btn-sm btn-outline-success" onclick="aiTaskAction({{ task.id }}, 'resume')">确认继续</button>
+                                {% endif %}
+                                {% if task.status in ('失败', '已取消') %}
+                                <button class="btn btn-sm btn-outline-primary" onclick="aiTaskAction({{ task.id }}, 'retry')">重试</button>
+                                {% endif %}
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="text-muted mb-0">暂无 AI 任务。</p>
+            {% endif %}
+        </div>
+    </div>
+
     {% if role != 'visitor' %}
     <!-- 项目日志 -->
     <div class="info-card">
@@ -280,6 +354,48 @@
         });
 
         updateFileList(Array.from(fileInput.files));
+
+        const aiTaskForm = document.getElementById('aiTaskForm');
+        if (aiTaskForm) {
+            aiTaskForm.addEventListener('submit', async function(e) {
+                e.preventDefault();
+                const formData = new FormData(aiTaskForm);
+                let inputPayload;
+                try {
+                    inputPayload = JSON.parse(formData.get('input_json') || '{}');
+                } catch (err) {
+                    alert('工作流输入必须是合法 JSON');
+                    return;
+                }
+                const response = await fetch('/api/ai/tasks', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        project_id: {{ p.id }},
+                        task_type: formData.get('task_type'),
+                        task_name: formData.get('task_name'),
+                        priority: formData.get('priority'),
+                        input_payload: inputPayload
+                    })
+                });
+                const result = await response.json();
+                if (response.ok && result.success) {
+                    window.location.reload();
+                } else {
+                    alert(result.error || '创建 AI 任务失败');
+                }
+            });
+        }
     });
+
+    window.aiTaskAction = async function(taskId, action) {
+        const response = await fetch('/api/ai/tasks/' + taskId + '/' + action, {method: 'POST'});
+        const result = await response.json();
+        if (response.ok && result.success) {
+            window.location.reload();
+        } else {
+            alert(result.error || '操作失败');
+        }
+    };
 </script>
 {% endblock %}

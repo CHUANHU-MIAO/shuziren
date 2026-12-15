@@ -1,0 +1,488 @@
+"""阶段 1：AI 任务状态机、数据库队列与 Dify 执行服务。"""
+
+import json
+from datetime import datetime, timedelta
+
+from flask import current_app
+from sqlalchemy import func, or_, update
+from sqlalchemy.exc import IntegrityError
+
+from web.ai_models import AiTask, AiTaskFile, AiTaskLog, AiTaskStep, WorkflowRun
+from web.extensions import db
+from web.models import Attachment, Project
+
+
+TASK_PENDING = '待执行'
+TASK_QUEUED = '排队中'
+TASK_RUNNING = '执行中'
+TASK_WAITING = '等待人工'
+TASK_DONE = '已完成'
+TASK_FAILED = '失败'
+TASK_CANCELED = '已取消'
+TERMINAL_STATUSES = {TASK_DONE, TASK_FAILED, TASK_CANCELED}
+PRIORITY_LABELS = {0: '低', 1: '普通', 2: '高'}
+
+STEP_PENDING = '待执行'
+STEP_QUEUED = '排队中'
+STEP_RUNNING = '执行中'
+STEP_WAITING = '等待人工'
+STEP_DONE = '已完成'
+STEP_FAILED = '失败'
+STEP_CANCELED = '已取消'
+
+
+def now_utc():
+    return datetime.utcnow()
+
+
+def normalize_priority(value):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return min(max(value, 0), 2)
+    if isinstance(value, str):
+        if value in PRIORITY_LABELS.values():
+            return {label: level for level, label in PRIORITY_LABELS.items()}[value]
+        if value.isdigit():
+            return min(max(int(value), 0), 2)
+    return 1
+
+
+def _add_log(task_id, event_type, message='', actor_user_id=None):
+    db.session.add(AiTaskLog(
+        task_id=task_id,
+        event_type=event_type,
+        message=message,
+        actor_user_id=actor_user_id,
+        created_at=now_utc(),
+    ))
+
+
+def _task_step(task_id):
+    return AiTaskStep.query.filter_by(task_id=task_id).order_by(AiTaskStep.step_order.asc()).first()
+
+
+def _to_json(value):
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _from_json(value, default):
+    if not value:
+        return default
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if isinstance(parsed, type(default)) else default
+
+
+def create_task(
+    project_id,
+    initiator_user_id,
+    task_type,
+    task_name,
+    *,
+    task_description=None,
+    priority='普通',
+    assigned_agent=None,
+    workflow_code=None,
+    workflow_version=None,
+    input_payload=None,
+    input_summary=None,
+    max_retries=None,
+    idempotency_key=None,
+    file_ids=None,
+    retry_of_task_id=None,
+):
+    project = Project.query.get(project_id)
+    if project is None:
+        raise ValueError('项目不存在')
+    if idempotency_key:
+        existing = AiTask.query.filter_by(
+            project_id=project_id, idempotency_key=idempotency_key
+        ).first()
+        if existing is not None:
+            return existing
+
+    if input_payload is None:
+        input_payload = {}
+    if not isinstance(input_payload, dict):
+        raise ValueError('input_payload 必须是 JSON 对象')
+    payload_text = _to_json(input_payload)
+    if input_summary is None:
+        input_summary = payload_text[:500]
+    if max_retries is None:
+        max_retries = int(current_app.config.get('AI_TASK_MAX_RETRIES', 2))
+
+    task = AiTask(
+        project_id=project_id,
+        task_type=(task_type or '').strip() or 'general',
+        task_name=(task_name or '').strip() or '未命名 AI 任务',
+        task_description=task_description,
+        status=TASK_PENDING,
+        priority=normalize_priority(priority),
+        initiator_user_id=initiator_user_id,
+        assigned_agent=assigned_agent,
+        workflow_code=workflow_code or current_app.config.get('DIFY_WORKFLOW_CODE') or (task_type or 'general'),
+        workflow_version=workflow_version,
+        input_summary=input_summary,
+        input_payload=payload_text,
+        retry_count=0,
+        max_retries=max(0, int(max_retries)),
+        idempotency_key=idempotency_key,
+        retry_of_task_id=retry_of_task_id,
+    )
+    db.session.add(task)
+    try:
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        if idempotency_key:
+            existing = AiTask.query.filter_by(
+                project_id=project_id, idempotency_key=idempotency_key
+            ).first()
+            if existing is not None:
+                return existing
+        raise
+
+    db.session.add(AiTaskStep(
+        task_id=task.id,
+        step_code='run_workflow',
+        step_name='调用 Dify 工作流',
+        step_order=1,
+        status=STEP_PENDING,
+        input_reference=payload_text,
+    ))
+    if file_ids:
+        normalized_ids = list(dict.fromkeys(int(file_id) for file_id in file_ids))
+        attachments = Attachment.query.filter(Attachment.id.in_(normalized_ids)).all()
+        if len(attachments) != len(normalized_ids):
+            raise ValueError('存在不存在的文件 ID')
+        if any(attachment.project_id != project_id for attachment in attachments):
+            raise ValueError('文件不属于当前项目')
+        for attachment in attachments:
+            db.session.add(AiTaskFile(
+                task_id=task.id,
+                file_id=attachment.id,
+                file_role='input',
+                access_scope='read',
+            ))
+
+    _add_log(task.id, 'created', f'创建 AI 任务：{task.task_name}', initiator_user_id)
+    db.session.commit()
+    return task
+
+
+def cancel_task(task_id, actor_user_id=None):
+    task = AiTask.query.get(task_id)
+    if task is None:
+        raise ValueError('任务不存在')
+    if task.status in TERMINAL_STATUSES:
+        raise ValueError('终态任务不能取消')
+    now = now_utc()
+    if task.status == TASK_RUNNING:
+        task.cancel_requested = True
+        _add_log(task.id, 'cancel_requested', '请求取消正在执行的任务', actor_user_id)
+    else:
+        task.status = TASK_CANCELED
+        task.completed_at = now
+        task.next_attempt_at = None
+        step = _task_step(task.id)
+        if step is not None and step.status not in (STEP_DONE, STEP_FAILED):
+            step.status = STEP_CANCELED
+            step.completed_at = now
+        _add_log(task.id, 'canceled', '任务已取消', actor_user_id)
+    task.updated_at = now
+    db.session.commit()
+    return task
+
+
+def resume_task(task_id, actor_user_id=None):
+    task = AiTask.query.get(task_id)
+    if task is None:
+        raise ValueError('任务不存在')
+    if task.status != TASK_WAITING:
+        raise ValueError('只有等待人工任务可以确认继续')
+    now = now_utc()
+    task.status = TASK_QUEUED
+    task.next_attempt_at = now
+    task.updated_at = now
+    step = _task_step(task.id)
+    if step is not None and step.status == STEP_WAITING:
+        step.status = STEP_QUEUED
+    _add_log(task.id, 'human_resumed', '人工确认继续执行', actor_user_id)
+    db.session.commit()
+    return task
+
+
+def retry_task(task_id, actor_user_id=None):
+    original = AiTask.query.get(task_id)
+    if original is None:
+        raise ValueError('任务不存在')
+    if original.status not in (TASK_FAILED, TASK_CANCELED):
+        raise ValueError('只有失败或已取消任务可以重新创建')
+    new_task = create_task(
+        project_id=original.project_id,
+        initiator_user_id=actor_user_id or original.initiator_user_id,
+        task_type=original.task_type,
+        task_name=original.task_name,
+        task_description=original.task_description,
+        priority=original.priority,
+        assigned_agent=original.assigned_agent,
+        workflow_code=original.workflow_code,
+        workflow_version=original.workflow_version,
+        input_payload=_from_json(original.input_payload, {}),
+        input_summary=original.input_summary,
+        max_retries=original.max_retries,
+        retry_of_task_id=original.id,
+    )
+    _add_log(original.id, 'retry_created', f'已创建重试任务 #{new_task.id}', actor_user_id)
+    db.session.commit()
+    return new_task
+
+
+def claim_next_task():
+    now = now_utc()
+    for _ in range(5):
+        task = (
+            AiTask.query
+            .filter(
+                AiTask.status.in_((TASK_PENDING, TASK_QUEUED)),
+                or_(AiTask.next_attempt_at.is_(None), AiTask.next_attempt_at <= now),
+            )
+            .order_by(AiTask.priority.desc(), AiTask.created_at.asc())
+            .first()
+        )
+        if task is None:
+            return None
+        result = db.session.execute(
+            update(AiTask)
+            .where(
+                AiTask.id == task.id,
+                AiTask.status.in_((TASK_PENDING, TASK_QUEUED)),
+                or_(AiTask.next_attempt_at.is_(None), AiTask.next_attempt_at <= now),
+            )
+            .values(
+                status=TASK_RUNNING,
+                started_at=func.coalesce(AiTask.started_at, now),
+                updated_at=now,
+            )
+        )
+        db.session.commit()
+        if result.rowcount != 1:
+            continue
+        db.session.refresh(task)
+        step = _task_step(task.id)
+        if step is not None and step.status in (STEP_PENDING, STEP_QUEUED, STEP_WAITING):
+            step.status = STEP_RUNNING
+            if step.started_at is None:
+                step.started_at = now
+            step.updated_at = now
+        _add_log(task.id, 'started', '调度器已领取任务')
+        db.session.commit()
+        return task
+    return None
+
+
+def _retry_delay(task):
+    base = int(current_app.config.get('AI_TASK_RETRY_BACKOFF_SECONDS', 30))
+    return base * (2 ** max(0, task.retry_count - 1))
+
+
+def _mark_failure(task, run, error, retryable):
+    now = now_utc()
+    message = str(error)
+    task.error_message = message
+    task.updated_at = now
+    if run is not None:
+        run.status = 'failed'
+        run.error_message = message
+        run.completed_at = now
+    step = _task_step(task.id)
+    if task.cancel_requested:
+        task.status = TASK_CANCELED
+        task.completed_at = now
+        task.next_attempt_at = None
+        if step is not None:
+            step.status = STEP_CANCELED
+            step.error_message = message
+            step.completed_at = now
+        _add_log(task.id, 'canceled', '任务取消后执行失败，已取消')
+    elif retryable and task.retry_count < task.max_retries:
+        task.retry_count += 1
+        task.status = TASK_QUEUED
+        task.next_attempt_at = now + timedelta(seconds=_retry_delay(task))
+        if step is not None:
+            step.status = STEP_QUEUED
+            step.error_message = message
+        _add_log(task.id, 'retry_scheduled', f'第 {task.retry_count} 次重试已排队：{message}')
+    else:
+        task.status = TASK_FAILED
+        task.completed_at = now
+        task.next_attempt_at = None
+        if step is not None:
+            step.status = STEP_FAILED
+            step.error_message = message
+            step.completed_at = now
+        _add_log(task.id, 'failed', f'任务失败：{message}')
+    db.session.commit()
+    return task
+
+
+def execute_task(task_id, client=None):
+    from web.services.dify_client import DifyClient, DifyError
+
+    task = AiTask.query.get(task_id)
+    if task is None or task.status != TASK_RUNNING:
+        raise ValueError('任务不存在或未处于执行中')
+    now = now_utc()
+    inputs = _from_json(task.input_payload, {})
+    workflow_code = task.workflow_code or current_app.config.get('DIFY_WORKFLOW_CODE') or task.task_type
+
+    run = WorkflowRun(
+        task_id=task.id,
+        workflow_code=workflow_code,
+        workflow_version=task.workflow_version,
+        status='运行中',
+        input_snapshot=_to_json({
+            'inputs': inputs,
+            'task_id': task.id,
+            'project_id': task.project_id,
+            'initiator_user_id': task.initiator_user_id,
+            'task_type': task.task_type,
+        }),
+        started_at=now,
+    )
+    db.session.add(run)
+    db.session.commit()
+
+    try:
+        if client is None:
+            client = DifyClient.from_config(current_app.config)
+        result = client.run_workflow(inputs, f'xmglxtv5:{task.initiator_user_id}')
+    except DifyError as error:
+        return _mark_failure(task, run, error, error.retryable)
+    except Exception as error:  # 未预期的执行异常不自动重试，避免重复副作用
+        return _mark_failure(task, run, f'AI 执行异常: {error}', False)
+
+    finished = now_utc()
+    workflow_status = result.get('status') or 'unknown'
+    outputs = result.get('outputs') if isinstance(result.get('outputs'), dict) else {}
+    run.external_run_id = result.get('workflow_run_id')
+    run.output_snapshot = _to_json(result.get('raw') or result)
+    run.completed_at = finished
+    if workflow_status not in ('succeeded', 'success') or result.get('error'):
+        run.status = 'failed'
+        run.error_message = result.get('error') or f'Dify 工作流状态：{workflow_status}'
+        return _mark_failure(task, run, run.error_message, True)
+
+    run.status = 'succeeded'
+    task.result_payload = _to_json(outputs)
+    task.result_summary = str(
+        outputs.get('summary') or outputs.get('result') or _to_json(outputs)
+    )[:1000]
+    task.error_message = None
+    task.updated_at = finished
+    task.next_attempt_at = None
+    step = _task_step(task.id)
+    requires_human = any(
+        outputs.get(flag) for flag in ('requires_human', 'need_human', 'needs_human', 'requires_manual_review')
+    )
+    if task.cancel_requested:
+        task.status = TASK_CANCELED
+        task.completed_at = finished
+        if step is not None:
+            step.status = STEP_CANCELED
+            step.completed_at = finished
+        _add_log(task.id, 'canceled', '任务取消，工作流结果已丢弃为取消状态')
+    elif requires_human:
+        task.status = TASK_WAITING
+        if step is not None:
+            step.status = STEP_WAITING
+            step.output_reference = task.result_payload
+        _add_log(task.id, 'waiting_human', '工作流需要人工确认')
+    else:
+        task.status = TASK_DONE
+        task.completed_at = finished
+        if step is not None:
+            step.status = STEP_DONE
+            step.completed_at = finished
+            step.output_reference = task.result_payload
+        _add_log(task.id, 'completed', '任务执行完成')
+    db.session.commit()
+    return task
+
+
+def process_next_task(client=None):
+    task = claim_next_task()
+    if task is None:
+        return None
+    return execute_task(task.id, client=client)
+
+
+def task_to_dict(task):
+    return {
+        'id': task.id,
+        'project_id': task.project_id,
+        'task_type': task.task_type,
+        'task_name': task.task_name,
+        'task_description': task.task_description,
+        'status': task.status,
+        'priority': task.priority,
+        'priority_label': PRIORITY_LABELS.get(task.priority, '普通'),
+        'initiator_user_id': task.initiator_user_id,
+        'assigned_agent': task.assigned_agent,
+        'workflow_code': task.workflow_code,
+        'workflow_version': task.workflow_version,
+        'input_summary': task.input_summary,
+        'result_summary': task.result_summary,
+        'error_message': task.error_message,
+        'retry_count': task.retry_count,
+        'max_retries': task.max_retries,
+        'retry_of_task_id': task.retry_of_task_id,
+        'created_at': task.created_at.isoformat() if task.created_at else None,
+        'started_at': task.started_at.isoformat() if task.started_at else None,
+        'completed_at': task.completed_at.isoformat() if task.completed_at else None,
+        'updated_at': task.updated_at.isoformat() if task.updated_at else None,
+    }
+
+
+def step_to_dict(step):
+    return {
+        'id': step.id,
+        'task_id': step.task_id,
+        'step_code': step.step_code,
+        'step_name': step.step_name,
+        'step_order': step.step_order,
+        'status': step.status,
+        'input_reference': step.input_reference,
+        'output_reference': step.output_reference,
+        'error_message': step.error_message,
+        'depends_on_step_id': step.depends_on_step_id,
+        'started_at': step.started_at.isoformat() if step.started_at else None,
+        'completed_at': step.completed_at.isoformat() if step.completed_at else None,
+    }
+
+
+def run_to_dict(run):
+    return {
+        'id': run.id,
+        'task_id': run.task_id,
+        'workflow_code': run.workflow_code,
+        'workflow_version': run.workflow_version,
+        'external_run_id': run.external_run_id,
+        'status': run.status,
+        'error_message': run.error_message,
+        'started_at': run.started_at.isoformat() if run.started_at else None,
+        'completed_at': run.completed_at.isoformat() if run.completed_at else None,
+        'output_snapshot': run.output_snapshot,
+    }
+
+
+def log_to_dict(log):
+    return {
+        'id': log.id,
+        'task_id': log.task_id,
+        'event_type': log.event_type,
+        'message': log.message,
+        'actor_user_id': log.actor_user_id,
+        'created_at': log.created_at.isoformat() if log.created_at else None,
+    }

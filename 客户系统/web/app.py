@@ -26,6 +26,7 @@ def create_app():
         return response
 
     from web.models import User, EnergyFactor, Project, PettyCash
+    from web import ai_models  # noqa: F401 - 注册阶段1 AI 任务表
 
     @login_manager.user_loader
     def load_user(user_id):
@@ -37,6 +38,7 @@ def create_app():
     from web.blueprints.files import files_bp
     from web.blueprints.estimation import estimation_bp
     from web.blueprints.seal import seal_bp
+    from web.blueprints.ai_tasks import ai_tasks_bp
 
     @app.route('/')
     def landing():
@@ -55,6 +57,7 @@ def create_app():
     app.register_blueprint(files_bp)
     app.register_blueprint(estimation_bp)
     app.register_blueprint(seal_bp)
+    app.register_blueprint(ai_tasks_bp)
 
     from flask_login import current_user
     from web.security import password_change_required
@@ -144,5 +147,8 @@ def create_app():
                 )
                 db.session.add(factor)
             db.session.commit()
+
+    from web.services.ai_task_scheduler import start_ai_task_scheduler
+    start_ai_task_scheduler(app)
 
     return app

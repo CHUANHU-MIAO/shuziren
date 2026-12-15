@@ -3,6 +3,7 @@ import io
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, send_file
 from flask_login import login_required, current_user
 from web.models import Project, User, Log, Attachment
+from web.ai_models import AiTask
 from web.extensions import db
 from sqlalchemy import func, case
 from web.services.project_service import get_index_statistics
@@ -306,6 +307,7 @@ def project_detail(project_id):
 
     attachments = Attachment.query.filter_by(project_id=project.id).order_by(Attachment.upload_time.desc()).all()
     logs = Log.query.filter_by(project_id=project.id).order_by(Log.time.desc()).all()
+    ai_tasks = AiTask.query.filter_by(project_id=project.id).order_by(AiTask.created_at.desc()).limit(20).all()
 
     is_owner = (current_user.id == project.user_id)
     can_edit = is_owner or (current_user.role == 'admin')
@@ -315,6 +317,7 @@ def project_detail(project_id):
                            p=project,
                            attachments=attachments,
                            logs=logs,
+                           ai_tasks=ai_tasks,
                            can_delete=can_delete,
                            can_edit=can_edit,
                            is_owner=is_owner,
