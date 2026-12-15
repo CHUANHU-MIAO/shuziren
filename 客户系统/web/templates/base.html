@@ -40,6 +40,13 @@
                             <i class="bi bi-list-task"></i> 我的项目
                         </a>
                     </li>
+                    {% if role != 'visitor' %}
+                    <li class="nav-item">
+                        <a class="nav-link {% if active_page == 'ai_tasks' %}active{% endif %}" href="{{ url_for('ai_dashboard.ai_tasks_dashboard') }}">
+                            <i class="bi bi-robot"></i> AI 任务看板
+                        </a>
+                    </li>
+                    {% endif %}
                     {% if role == 'admin' %}
                     <li class="nav-item">
                         <a class="nav-link {% if active_page == 'admin_projects' %}active{% endif %}" href="/admin/projects">

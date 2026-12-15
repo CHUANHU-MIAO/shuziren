@@ -185,6 +185,24 @@ class Stage2DocumentTest(unittest.TestCase):
             self.assertEqual(ProjectDocumentIndex.query.filter_by(file_id=unknown_id).one().parse_status, '失败')
             self.assertTrue(os.path.isfile(os.path.join(Config.UPLOAD_FOLDER, str(self.project_id), '无法解析.xyz')))
 
+    def test_docx_heading_outline_is_extracted(self):
+        def writer(path):
+            document = Document()
+            document.add_heading('第一章 概述', level=1)
+            document.add_heading('项目概况', level=2)
+            document.add_paragraph('这是正文，不属于标题。')
+            document.save(path)
+
+        file_id = self._add_attachment('合成模板.docx', writer)
+        with self.app.app_context():
+            task = parse_attachment(file_id)
+            self.assertEqual(task.status, '已完成')
+            result = load_parse_result(task)
+            outline = result['parsed_metadata']['structured']['outline']
+            self.assertEqual([(item['level'], item['text']) for item in outline], [
+                (1, '第一章 概述'), (2, '项目概况'),
+            ])
+
     def test_parse_api_permissions_status_index_and_documents(self):
         file_id = self._add_attachment('建设方案.docx', self._write_docx)
         self._login('doc_owner')

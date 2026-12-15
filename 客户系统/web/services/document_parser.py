@@ -7,6 +7,7 @@
 import csv
 import io
 import os
+import re
 from pathlib import Path
 
 
@@ -47,12 +48,25 @@ def _parse_docx(path):
     document = Document(str(path))
     chunks = []
     paragraphs = []
+    outline = []
     for index, paragraph in enumerate(document.paragraphs, start=1):
         text = paragraph.text.strip()
         if not text:
             continue
         location = f'段落 {index}'
-        paragraphs.append({'location': location, 'text': text})
+        style_name = paragraph.style.name if paragraph.style else ''
+        heading_level = None
+        match = re.match(r'^(?:Heading|标题)\s*(\d+)$', style_name or '')
+        if match:
+            heading_level = int(match.group(1))
+        paragraphs.append({
+            'location': location,
+            'text': text,
+            'style': style_name,
+            'heading_level': heading_level,
+        })
+        if heading_level is not None:
+            outline.append({'level': heading_level, 'text': text, 'location': location})
         chunks.append({'location': location, 'text': text})
     tables = []
     for table_index, table in enumerate(document.tables, start=1):
@@ -71,7 +85,7 @@ def _parse_docx(path):
         'docx',
         text=text,
         chunks=chunks,
-        structured={'paragraphs': paragraphs, 'tables': tables},
+        structured={'paragraphs': paragraphs, 'tables': tables, 'outline': outline},
     )
 
 

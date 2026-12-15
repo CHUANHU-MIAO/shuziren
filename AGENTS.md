@@ -1,6 +1,6 @@
 # AGENTS.md — 工程咨询数字员工平台开发协作规范
 
-**版本：** V1.6
+**版本：** V1.7
 **日期：** 2026-12-15
 **状态：** 生效
 **适用范围：** 所有在本仓库（`xmglxtv5`）内工作的编码 Agent（Codex 桌面端/CLI、Claude Code 及其他 CLI Agent）
@@ -11,6 +11,7 @@
 **V1.4 变更理由：** 阶段 1 基础实现新增 AI 任务模型、API、Dify 客户端、调度服务、多步骤依赖与测试，更新代码地图、测试范围与冲突文件边界；Dify 实连仍未验证。
 **V1.5 变更理由：** 新增轻量 `.env` 加载并完成 Dify 1.21.0 真实工作流调用与任务全链路验证，更新代码地图和配置说明。
 **V1.6 变更理由：** 阶段2新增文件解析、资料索引与项目事实基础及 API/测试，更新代码地图、测试范围和数据库说明。
+**V1.7 变更理由：** 阶段2增加AI任务看板页面、docx标题大纲提取与模板解析验证，更新代码地图和测试范围。
 
 ---
 
@@ -183,6 +184,7 @@
 | `web/blueprints/ai_tasks.py` | 阶段1 AI 任务 API | 会话鉴权+项目访问/管理权限；Dify 实连已验证（2026-12-15） |
 | `web/blueprints/ai_documents.py` | 阶段2 文件解析与资料索引 API | 解析写操作限管理员/项目负责人；查看遵循项目权限 |
 | `web/blueprints/ai_facts.py` | 阶段2 项目事实 API | 新事实默认待确认；确认限管理员或项目创建者 |
+| `web/blueprints/ai_dashboard.py` | AI 任务看板页面路由 | 管理员/项目负责人可见；访客不可访问 |
 | `web/blueprints/estimation.py` | 投资估算/能耗/财务页面与 JSON API | 与 `core/` 存在两套计算（R4/R7） |
 | `web/blueprints/seal.py` | 封面识别、盖章成稿、临时文件清理 | 报告生成链路 |
 | `web/services/seal_engine.py` | 文档引擎（封面/署名/资质/盖章/转 PDF/合并） | 复用优先，谨慎改动 |
@@ -251,7 +253,7 @@
 
 ### 8.1 测试现状
 
-- 现有自动化测试：`客户系统/core/tests/`（`test_investment.py`、`test_finance.py`、`test_energy.py`）与 `客户系统/tests/`（Web 冒烟、R1 文件权限、R3 强制改密、阶段1 AI 任务与 Dify 客户端、阶段2资料解析与事实测试；当前共 33 项），均为 unittest。
+- 现有自动化测试：`客户系统/core/tests/`（`test_investment.py`、`test_finance.py`、`test_energy.py`）与 `客户系统/tests/`（Web 冒烟、R1 文件权限、R3 强制改密、阶段1 AI 任务与 Dify 客户端、阶段2资料解析与事实测试；当前共 35 项），均为 unittest。
 - Web/API/权限/文件/报告链路目前覆盖登录、首次改密、文件下载/上传/删除权限、AI 任务创建/状态/重试（假客户端）等；Dify 实连已通过脚本与临时库真实任务验证；尚无完整项目/API/报告链路自动化回归；相关改动仍需提供可复现的手工验证步骤与结果。
 - 测试入口（在 `客户系统/` 目录执行）：
   - 核心计算：`python -m unittest discover -s core/tests -p "test_*.py" -v`

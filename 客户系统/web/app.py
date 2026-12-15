@@ -42,6 +42,7 @@ def create_app():
     from web.blueprints.ai_tasks import ai_tasks_bp
     from web.blueprints.ai_documents import ai_documents_bp
     from web.blueprints.ai_facts import ai_facts_bp
+    from web.blueprints.ai_dashboard import ai_dashboard_bp
 
     @app.route('/')
     def landing():
@@ -63,6 +64,7 @@ def create_app():
     app.register_blueprint(ai_tasks_bp)
     app.register_blueprint(ai_documents_bp)
     app.register_blueprint(ai_facts_bp)
+    app.register_blueprint(ai_dashboard_bp)
 
     from flask_login import current_user
     from web.security import password_change_required
