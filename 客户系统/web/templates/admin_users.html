@@ -35,8 +35,8 @@
                     </div>
                     <div class="col-md-3">
                         <label for="password" class="form-label">密码</label>
-                        <input type="password" name="password" id="password" class="form-control" placeholder="不设置则使用默认密码123456">
-                        <small class="text-muted">密码不设限制，可为空（默认：123456）</small>
+                        <input type="password" name="password" id="password" class="form-control" placeholder="请输入初始密码（至少6位）" minlength="6" required>
+                        <small class="text-muted">密码至少6位；新用户首次登录需修改密码</small>
                     </div>
                     <div class="col-md-2 d-flex align-items-center">
                         <button type="submit" class="btn btn-primary w-100"><i class="bi bi-person-plus"></i> 添加用户</button>
@@ -130,7 +130,7 @@
         <h6 style="margin-bottom:10px;color:var(--text-secondary);"><i class="bi bi-question-circle"></i> 使用说明：</h6>
         <ul style="color:var(--text-muted);line-height:1.8;margin:0;padding-left:20px;">
             <li>用户名支持中文、英文、数字，不能重复</li>
-            <li>密码可以为空，为空时使用默认密码：123456</li>
+            <li>密码必须填写，且至少6位；新用户首次登录需修改密码</li>
             <li>新添加的用户可以选择身份为"工程师"、"管理员"或"访客"</li>
             <li>访客用户需要匹配项目，登录后只能查看被匹配的项目</li>
             <li>无法删除系统管理员（admin）账户</li>
@@ -152,8 +152,11 @@
             nameInput.focus();
             return false;
         }
-        if (!passwordInput.value.trim()) {
-            passwordInput.value = '123456';
+        if (passwordInput.value.length < 6) {
+            e.preventDefault();
+            alert('密码至少需要6位');
+            passwordInput.focus();
+            return false;
         }
         return true;
     });

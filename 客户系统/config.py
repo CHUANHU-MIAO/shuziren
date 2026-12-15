@@ -5,6 +5,6 @@ class Config:
     SQLALCHEMY_DATABASE_URI = f'sqlite:///{os.path.join(BASEDIR, "instance", "system.db")}'
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     UPLOAD_FOLDER = '/data/上传的文件'
-    SECRET_KEY = '123456'
+    SECRET_KEY = os.environ.get('SECRET_KEY')
     STANDARD_FILES_FOLDER = os.path.join(UPLOAD_FOLDER, 'standard_files')
     VERSION = 'V5.0.1'

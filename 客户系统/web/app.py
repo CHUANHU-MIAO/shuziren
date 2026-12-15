@@ -1,4 +1,4 @@
-from flask import Flask, request, render_template, redirect, url_for
+from flask import Flask, request, render_template, redirect, url_for, flash
 from sqlalchemy import text
 from web.config import Config
 from web.extensions import db, login_manager
@@ -8,6 +8,8 @@ import os
 def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
+    if not app.config.get('SECRET_KEY'):
+        raise RuntimeError('SECRET_KEY 未配置：请通过环境变量 SECRET_KEY 设置随机密钥后再启动。')
 
     os.makedirs(os.path.join(app.config['BASEDIR'], 'instance'), exist_ok=True)
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
@@ -54,6 +56,18 @@ def create_app():
     app.register_blueprint(estimation_bp)
     app.register_blueprint(seal_bp)
 
+    from flask_login import current_user
+    from web.security import password_change_required
+
+    @app.before_request
+    def require_password_change():
+        if not current_user.is_authenticated or not password_change_required(current_user):
+            return None
+        if request.endpoint in ('auth.change_password', 'auth.logout', 'static'):
+            return None
+        flash('请先修改初始密码后再继续使用系统')
+        return redirect(url_for('auth.change_password'))
+
     @app.context_processor
     def inject_version():
         from flask_login import current_user
@@ -79,8 +93,16 @@ def create_app():
         db.session.commit()
 
         if not User.query.filter_by(username='admin').first():
+            initial_password = app.config.get('ADMIN_INITIAL_PASSWORD')
+            if not initial_password:
+                raise RuntimeError(
+                    '未找到管理员账号：请设置环境变量 ADMIN_INITIAL_PASSWORD 后重启，'
+                    '以创建初始管理员并在首次登录后立即修改密码。'
+                )
+            if len(initial_password) < 6:
+                raise RuntimeError('ADMIN_INITIAL_PASSWORD 至少需要 6 位。')
             admin = User(username='admin', role='admin')
-            admin.set_password('admin123')
+            admin.set_password(initial_password)
             db.session.add(admin)
             db.session.commit()
 

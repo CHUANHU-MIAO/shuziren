@@ -1,10 +1,15 @@
 import os
 import datetime
 import re
-from flask import Blueprint, render_template, request, redirect, url_for, flash, send_from_directory, current_app
+from flask import Blueprint, render_template, request, redirect, url_for, flash, send_from_directory, current_app, abort
 from flask_login import login_required, current_user
 from web.models import Project, Attachment, Log
 from web.extensions import db
+from web.security import (
+    can_delete_project_files,
+    can_upload_project_files,
+    can_view_project_files,
+)
 
 
 def safe_filename(filename):
@@ -18,10 +23,17 @@ def safe_filename(filename):
 files_bp = Blueprint('files', __name__, url_prefix='/files')
 
 
+def _project_or_403(project_id, permission_check):
+    project = Project.query.get_or_404(project_id)
+    if not permission_check(current_user, project):
+        abort(403)
+    return project
+
+
 @files_bp.route('/<int:project_id>')
 @login_required
 def file_viewer(project_id):
-    project = Project.query.get_or_404(project_id)
+    project = _project_or_403(project_id, can_view_project_files)
     upload_folder = current_app.config['UPLOAD_FOLDER']
     project_folder = os.path.join(upload_folder, str(project_id))
     files_list = []
@@ -40,7 +52,7 @@ def file_viewer(project_id):
 @files_bp.route('/upload/<int:project_id>', methods=['POST'])
 @login_required
 def upload(project_id):
-    project = Project.query.get_or_404(project_id)
+    project = _project_or_403(project_id, can_upload_project_files)
     if 'files' not in request.files and 'file' not in request.files:
         flash('没有选择文件')
         return redirect(url_for('files.file_viewer', project_id=project_id))
@@ -94,14 +106,24 @@ def upload(project_id):
 @files_bp.route('/download/<int:project_id>/<filename>')
 @login_required
 def download(project_id, filename):
+    _project_or_403(project_id, can_view_project_files)
     upload_folder = current_app.config['UPLOAD_FOLDER']
     project_folder = os.path.join(upload_folder, str(project_id))
+    log = Log(
+        project_id=project_id,
+        user=current_user.username,
+        content=f'下载了文件: {filename}',
+        time=datetime.datetime.utcnow()
+    )
+    db.session.add(log)
+    db.session.commit()
     return send_from_directory(project_folder, filename, as_attachment=True)
 
 
-@files_bp.route('/delete/<int:project_id>/<filename>', methods=['POST', 'GET'])
+@files_bp.route('/delete/<int:project_id>/<filename>', methods=['POST'])
 @login_required
 def delete(project_id, filename):
+    _project_or_403(project_id, can_delete_project_files)
     upload_folder = current_app.config['UPLOAD_FOLDER']
     project_folder = os.path.join(upload_folder, str(project_id))
     filepath = os.path.join(project_folder, filename)

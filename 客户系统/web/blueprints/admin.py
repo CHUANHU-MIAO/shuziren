@@ -41,9 +41,12 @@ def users():
     if request.method == 'POST':
         name = request.form.get('name')
         role = request.form.get('role', 'engineer')
-        password = request.form.get('password') or '123456'
+        password = request.form.get('password') or ''
         if not name:
             flash('用户名不能为空')
+            return redirect(url_for('admin.users'))
+        if len(password) < 6:
+            flash('密码不能为空且至少需要 6 位')
             return redirect(url_for('admin.users'))
         existing = User.query.filter_by(username=name).first()
         if existing:

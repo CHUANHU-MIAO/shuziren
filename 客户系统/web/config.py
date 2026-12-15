@@ -13,5 +13,6 @@ class Config:
     SQLALCHEMY_DATABASE_URI = f'sqlite:///{os.path.join(BASEDIR, "instance", "system.db")}'
 
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    SECRET_KEY = '123456'
+    SECRET_KEY = os.environ.get('SECRET_KEY')
+    ADMIN_INITIAL_PASSWORD = os.environ.get('ADMIN_INITIAL_PASSWORD')
     VERSION = 'V5.0.1'
