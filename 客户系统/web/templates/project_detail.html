@@ -82,11 +82,20 @@
                             <small class="text-muted">
                                 上传于 {{ attachment.upload_time.strftime('%Y-%m-%d %H:%M') }} 由 {{ attachment.upload_user }} 上传
                                 <span class="file-type-badge {% if attachment.file_type == 'contract' %}contract-badge{% else %}report-badge{% endif %}">{% if attachment.file_type == 'contract' %}合同文件{% else %}成果文件{% endif %}</span>
+                                {% set doc_index = doc_index_by_file.get(attachment.id) %}
+                                {% if doc_index %}
+                                <span class="badge {% if doc_index.parse_status == '已完成' %}bg-success{% elif doc_index.parse_status == '需OCR' %}bg-warning text-dark{% else %}bg-danger{% endif %}">{{ doc_index.parse_status }}</span>
+                                {% else %}
+                                <span class="badge bg-secondary">未解析</span>
+                                {% endif %}
                             </small>
                         </div>
                     </div>
                     <div class="d-flex gap-2">
                         <a href="/files/download/{{ p.id }}/{{ attachment.filename }}" class="btn btn-sm btn-primary" title="下载文件"><i class="bi bi-download"></i> 下载</a>
+                        {% if role != 'visitor' %}
+                        <button type="button" class="btn btn-sm btn-outline-info" onclick="parseAttachment({{ attachment.id }}, this)" title="解析文件内容"><i class="bi bi-file-earmark-text"></i> 解析</button>
+                        {% endif %}
                         {% if can_delete %}
                         <form method="post" action="/files/delete/{{ p.id }}/{{ attachment.filename }}" onsubmit="return confirm('确定要删除文件「{{ attachment.filename }}」吗？');">
                             <button type="submit" class="btn btn-sm btn-danger" title="删除文件"><i class="bi bi-trash"></i> 删除</button>
@@ -395,6 +404,28 @@
             window.location.reload();
         } else {
             alert(result.error || '操作失败');
+        }
+    };
+
+    window.parseAttachment = async function(fileId, button) {
+        if (!confirm('开始解析该文件？原文件不会被修改。')) return;
+        button.disabled = true;
+        const original = button.innerHTML;
+        button.innerHTML = '解析中...';
+        try {
+            const response = await fetch('/api/ai/files/' + fileId + '/parse', {method: 'POST'});
+            const result = await response.json();
+            if (response.ok && result.success) {
+                window.location.reload();
+                return;
+            }
+            alert(result.error || '解析失败');
+            button.innerHTML = original;
+            button.disabled = false;
+        } catch (err) {
+            alert('解析请求失败');
+            button.innerHTML = original;
+            button.disabled = false;
         }
     };
 </script>
