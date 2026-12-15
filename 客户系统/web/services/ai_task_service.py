@@ -60,6 +60,26 @@ def _task_step(task_id):
     return AiTaskStep.query.filter_by(task_id=task_id).order_by(AiTaskStep.step_order.asc()).first()
 
 
+def _task_steps(task_id):
+    return AiTaskStep.query.filter_by(task_id=task_id).order_by(
+        AiTaskStep.step_order.asc(), AiTaskStep.id.asc()
+    ).all()
+
+
+def _ready_step(task_id):
+    steps = _task_steps(task_id)
+    by_id = {step.id: step for step in steps}
+    for step in steps:
+        if step.status not in (STEP_PENDING, STEP_QUEUED, STEP_WAITING):
+            continue
+        if step.depends_on_step_id is None:
+            return step, steps
+        dependency = by_id.get(step.depends_on_step_id)
+        if dependency is not None and dependency.status == STEP_DONE:
+            return step, steps
+    return None, steps
+
+
 def _to_json(value):
     return json.dumps(value, ensure_ascii=False, default=str)
 
@@ -91,6 +111,7 @@ def create_task(
     idempotency_key=None,
     file_ids=None,
     retry_of_task_id=None,
+    steps=None,
 ):
     project = Project.query.get(project_id)
     if project is None:
@@ -111,6 +132,51 @@ def create_task(
         input_summary = payload_text[:500]
     if max_retries is None:
         max_retries = int(current_app.config.get('AI_TASK_MAX_RETRIES', 2))
+    if steps is None:
+        steps = [{'step_code': 'run_workflow', 'step_name': '调用 Dify 工作流'}]
+    if not isinstance(steps, list) or not steps:
+        raise ValueError('steps 必须是非空列表')
+    normalized_steps = []
+    codes = {}
+    for index, spec in enumerate(steps):
+        if not isinstance(spec, dict):
+            raise ValueError('每个步骤必须是对象')
+        code = str(spec.get('step_code') or '').strip()
+        if not code:
+            raise ValueError('步骤 step_code 必填')
+        if code in codes:
+            raise ValueError(f'步骤 step_code 重复：{code}')
+        try:
+            order = int(spec.get('step_order', index + 1))
+        except (TypeError, ValueError) as error:
+            raise ValueError('步骤 step_order 必须是整数') from error
+        step_input = spec.get('input_payload')
+        if step_input is not None and not isinstance(step_input, dict):
+            raise ValueError('步骤 input_payload 必须是 JSON 对象')
+        dependency = spec.get('depends_on_step_code') or spec.get('depends_on')
+        dependency = str(dependency).strip() if dependency else None
+        normalized_steps.append({
+            'step_code': code,
+            'step_name': spec.get('step_name') or code,
+            'step_order': order,
+            'depends_on_step_code': dependency,
+            'input_reference': _to_json(step_input) if step_input is not None else payload_text,
+        })
+        codes[code] = dependency
+    for code, dependency in codes.items():
+        if dependency:
+            if dependency == code:
+                raise ValueError('步骤不能依赖自身')
+            if dependency not in codes:
+                raise ValueError(f'步骤依赖不存在：{dependency}')
+    for code in codes:
+        seen = set()
+        current = code
+        while current in codes and codes[current]:
+            if current in seen:
+                raise ValueError('步骤依赖存在循环')
+            seen.add(current)
+            current = codes[current]
 
     task = AiTask(
         project_id=project_id,
@@ -143,14 +209,23 @@ def create_task(
                 return existing
         raise
 
-    db.session.add(AiTaskStep(
-        task_id=task.id,
-        step_code='run_workflow',
-        step_name='调用 Dify 工作流',
-        step_order=1,
-        status=STEP_PENDING,
-        input_reference=payload_text,
-    ))
+    step_objects = {}
+    for spec in normalized_steps:
+        step = AiTaskStep(
+            task_id=task.id,
+            step_code=spec['step_code'],
+            step_name=spec['step_name'],
+            step_order=spec['step_order'],
+            status=STEP_PENDING,
+            input_reference=spec['input_reference'],
+        )
+        db.session.add(step)
+        step_objects[spec['step_code']] = step
+    db.session.flush()
+    for spec in normalized_steps:
+        dependency = spec['depends_on_step_code']
+        if dependency:
+            step_objects[spec['step_code']].depends_on_step_id = step_objects[dependency].id
     if file_ids:
         normalized_ids = list(dict.fromkeys(int(file_id) for file_id in file_ids))
         attachments = Attachment.query.filter(Attachment.id.in_(normalized_ids)).all()
@@ -185,10 +260,10 @@ def cancel_task(task_id, actor_user_id=None):
         task.status = TASK_CANCELED
         task.completed_at = now
         task.next_attempt_at = None
-        step = _task_step(task.id)
-        if step is not None and step.status not in (STEP_DONE, STEP_FAILED):
-            step.status = STEP_CANCELED
-            step.completed_at = now
+        for step in _task_steps(task.id):
+            if step.status not in (STEP_DONE, STEP_FAILED):
+                step.status = STEP_CANCELED
+                step.completed_at = now
         _add_log(task.id, 'canceled', '任务已取消', actor_user_id)
     task.updated_at = now
     db.session.commit()
@@ -205,9 +280,9 @@ def resume_task(task_id, actor_user_id=None):
     task.status = TASK_QUEUED
     task.next_attempt_at = now
     task.updated_at = now
-    step = _task_step(task.id)
-    if step is not None and step.status == STEP_WAITING:
-        step.status = STEP_QUEUED
+    for step in _task_steps(task.id):
+        if step.status == STEP_WAITING:
+            step.status = STEP_QUEUED
     _add_log(task.id, 'human_resumed', '人工确认继续执行', actor_user_id)
     db.session.commit()
     return task
@@ -219,6 +294,20 @@ def retry_task(task_id, actor_user_id=None):
         raise ValueError('任务不存在')
     if original.status not in (TASK_FAILED, TASK_CANCELED):
         raise ValueError('只有失败或已取消任务可以重新创建')
+    original_steps = _task_steps(original.id)
+    code_by_id = {step.id: step.step_code for step in original_steps}
+    step_defs = []
+    for step in original_steps:
+        definition = {
+            'step_code': step.step_code,
+            'step_name': step.step_name,
+            'step_order': step.step_order,
+        }
+        if step.depends_on_step_id and step.depends_on_step_id in code_by_id:
+            definition['depends_on_step_code'] = code_by_id[step.depends_on_step_id]
+        if step.input_reference:
+            definition['input_payload'] = _from_json(step.input_reference, {})
+        step_defs.append(definition)
     new_task = create_task(
         project_id=original.project_id,
         initiator_user_id=actor_user_id or original.initiator_user_id,
@@ -233,6 +322,7 @@ def retry_task(task_id, actor_user_id=None):
         input_summary=original.input_summary,
         max_retries=original.max_retries,
         retry_of_task_id=original.id,
+        steps=step_defs or None,
     )
     _add_log(original.id, 'retry_created', f'已创建重试任务 #{new_task.id}', actor_user_id)
     db.session.commit()
@@ -270,13 +360,22 @@ def claim_next_task():
         if result.rowcount != 1:
             continue
         db.session.refresh(task)
-        step = _task_step(task.id)
-        if step is not None and step.status in (STEP_PENDING, STEP_QUEUED, STEP_WAITING):
-            step.status = STEP_RUNNING
-            if step.started_at is None:
-                step.started_at = now
-            step.updated_at = now
-        _add_log(task.id, 'started', '调度器已领取任务')
+        step, steps = _ready_step(task.id)
+        if step is None:
+            if steps and all(item.status == STEP_DONE for item in steps):
+                task.status = TASK_DONE
+                task.completed_at = now
+                task.updated_at = now
+                _add_log(task.id, 'completed', '全部步骤已完成')
+                db.session.commit()
+            else:
+                _mark_failure(task, None, '没有可执行的就绪步骤', False)
+            continue
+        step.status = STEP_RUNNING
+        if step.started_at is None:
+            step.started_at = now
+        step.updated_at = now
+        _add_log(task.id, 'started', f'调度器已领取任务（步骤 {step.step_code}）')
         db.session.commit()
         return task
     return None
@@ -287,7 +386,7 @@ def _retry_delay(task):
     return base * (2 ** max(0, task.retry_count - 1))
 
 
-def _mark_failure(task, run, error, retryable):
+def _mark_failure(task, run, error, retryable, step=None):
     now = now_utc()
     message = str(error)
     task.error_message = message
@@ -296,15 +395,22 @@ def _mark_failure(task, run, error, retryable):
         run.status = 'failed'
         run.error_message = message
         run.completed_at = now
-    step = _task_step(task.id)
+    if step is None:
+        ready, steps = _ready_step(task.id)
+        step = ready or next(
+            (item for item in steps if item.status not in (STEP_DONE, STEP_FAILED, STEP_CANCELED)),
+            None,
+        )
     if task.cancel_requested:
         task.status = TASK_CANCELED
         task.completed_at = now
         task.next_attempt_at = None
-        if step is not None:
-            step.status = STEP_CANCELED
-            step.error_message = message
-            step.completed_at = now
+        for item in _task_steps(task.id):
+            if item.status != STEP_DONE:
+                item.status = STEP_CANCELED
+                item.completed_at = now
+                if step is not None and item.id == step.id:
+                    item.error_message = message
         _add_log(task.id, 'canceled', '任务取消后执行失败，已取消')
     elif retryable and task.retry_count < task.max_retries:
         task.retry_count += 1
@@ -334,17 +440,30 @@ def execute_task(task_id, client=None):
     if task is None or task.status != TASK_RUNNING:
         raise ValueError('任务不存在或未处于执行中')
     now = now_utc()
-    inputs = _from_json(task.input_payload, {})
+    all_steps = _task_steps(task.id)
+    step = next((item for item in all_steps if item.status == STEP_RUNNING), None)
+    if step is None:
+        step, all_steps = _ready_step(task.id)
+    if step is None:
+        return _mark_failure(task, None, '没有可执行的就绪步骤', False)
+    step.status = STEP_RUNNING
+    if step.started_at is None:
+        step.started_at = now
+    step.updated_at = now
+    inputs = _from_json(step.input_reference, {}) if step.input_reference else _from_json(task.input_payload, {})
     workflow_code = task.workflow_code or current_app.config.get('DIFY_WORKFLOW_CODE') or task.task_type
 
     run = WorkflowRun(
         task_id=task.id,
+        step_id=step.id,
         workflow_code=workflow_code,
         workflow_version=task.workflow_version,
         status='运行中',
         input_snapshot=_to_json({
             'inputs': inputs,
             'task_id': task.id,
+            'step_id': step.id,
+            'step_code': step.step_code,
             'project_id': task.project_id,
             'initiator_user_id': task.initiator_user_id,
             'task_type': task.task_type,
@@ -359,9 +478,9 @@ def execute_task(task_id, client=None):
             client = DifyClient.from_config(current_app.config)
         result = client.run_workflow(inputs, f'xmglxtv5:{task.initiator_user_id}')
     except DifyError as error:
-        return _mark_failure(task, run, error, error.retryable)
+        return _mark_failure(task, run, error, error.retryable, step=step)
     except Exception as error:  # 未预期的执行异常不自动重试，避免重复副作用
-        return _mark_failure(task, run, f'AI 执行异常: {error}', False)
+        return _mark_failure(task, run, f'AI 执行异常: {error}', False, step=step)
 
     finished = now_utc()
     workflow_status = result.get('status') or 'unknown'
@@ -372,7 +491,7 @@ def execute_task(task_id, client=None):
     if workflow_status not in ('succeeded', 'success') or result.get('error'):
         run.status = 'failed'
         run.error_message = result.get('error') or f'Dify 工作流状态：{workflow_status}'
-        return _mark_failure(task, run, run.error_message, True)
+        return _mark_failure(task, run, run.error_message, True, step=step)
 
     run.status = 'succeeded'
     task.result_payload = _to_json(outputs)
@@ -382,31 +501,39 @@ def execute_task(task_id, client=None):
     task.error_message = None
     task.updated_at = finished
     task.next_attempt_at = None
-    step = _task_step(task.id)
     requires_human = any(
         outputs.get(flag) for flag in ('requires_human', 'need_human', 'needs_human', 'requires_manual_review')
     )
     if task.cancel_requested:
         task.status = TASK_CANCELED
         task.completed_at = finished
-        if step is not None:
-            step.status = STEP_CANCELED
-            step.completed_at = finished
+        for item in _task_steps(task.id):
+            if item.status != STEP_DONE:
+                item.status = STEP_CANCELED
+                item.completed_at = finished
         _add_log(task.id, 'canceled', '任务取消，工作流结果已丢弃为取消状态')
     elif requires_human:
         task.status = TASK_WAITING
-        if step is not None:
-            step.status = STEP_WAITING
-            step.output_reference = task.result_payload
+        step.status = STEP_WAITING
+        step.output_reference = task.result_payload
         _add_log(task.id, 'waiting_human', '工作流需要人工确认')
     else:
-        task.status = TASK_DONE
-        task.completed_at = finished
-        if step is not None:
-            step.status = STEP_DONE
-            step.completed_at = finished
-            step.output_reference = task.result_payload
-        _add_log(task.id, 'completed', '任务执行完成')
+        step.status = STEP_DONE
+        step.completed_at = finished
+        step.output_reference = task.result_payload
+        remaining = [
+            item for item in _task_steps(task.id)
+            if item.status not in (STEP_DONE, STEP_CANCELED)
+        ]
+        if remaining:
+            task.status = TASK_QUEUED
+            task.completed_at = None
+            task.next_attempt_at = finished
+            _add_log(task.id, 'step_completed', f'步骤 {step.step_code} 已完成，后续步骤排队')
+        else:
+            task.status = TASK_DONE
+            task.completed_at = finished
+            _add_log(task.id, 'completed', '任务执行完成')
     db.session.commit()
     return task
 
@@ -466,6 +593,7 @@ def run_to_dict(run):
     return {
         'id': run.id,
         'task_id': run.task_id,
+        'step_id': run.step_id,
         'workflow_code': run.workflow_code,
         'workflow_version': run.workflow_version,
         'external_run_id': run.external_run_id,

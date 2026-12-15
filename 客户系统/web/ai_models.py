@@ -54,6 +54,7 @@ class WorkflowRun(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     task_id = db.Column(db.Integer, db.ForeignKey('ai_task.id'), nullable=False, index=True)
+    step_id = db.Column(db.Integer, db.ForeignKey('ai_task_step.id'))
     workflow_code = db.Column(db.String(100))
     workflow_version = db.Column(db.String(50))
     external_run_id = db.Column(db.String(200), index=True)

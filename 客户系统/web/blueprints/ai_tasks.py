@@ -113,6 +113,7 @@ def create_task_api():
             max_retries=data.get('max_retries'),
             idempotency_key=idempotency_key,
             file_ids=data.get('file_ids'),
+            steps=data.get('steps'),
         )
     except ValueError as error:
         db.session.rollback()

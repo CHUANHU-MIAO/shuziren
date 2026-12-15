@@ -289,6 +289,40 @@ class Stage1AiTaskTest(unittest.TestCase):
         self.assertIn('项目详情展示任务', body)
         self.assertIn(f'#{task_id}', body)
 
+    def test_step_dependency_and_resume_from_completed_step(self):
+        task_id = self._create_direct(
+            task_name='多步骤任务',
+            steps=[
+                {'step_code': 'step1', 'step_name': '第一步'},
+                {'step_code': 'step2', 'step_name': '第二步', 'depends_on_step_code': 'step1'},
+            ],
+        )
+        fake = FakeDifyClient([
+            ok_result({'summary': '第一步完成'}),
+            DifyError('temporary', retryable=True),
+            ok_result({'summary': '第二步完成'}),
+        ])
+        with self.app.app_context():
+            first = process_next_task(client=fake)
+            self.assertEqual(first.status, '排队中')
+            steps = AiTaskStep.query.filter_by(task_id=task_id).order_by(AiTaskStep.step_order.asc()).all()
+            self.assertEqual([step.status for step in steps], ['已完成', '待执行'])
+            self.assertEqual(len(fake.calls), 1)
+
+            second = process_next_task(client=fake)
+            self.assertEqual(second.status, '排队中')
+            self.assertEqual(second.retry_count, 1)
+            steps = AiTaskStep.query.filter_by(task_id=task_id).order_by(AiTaskStep.step_order.asc()).all()
+            self.assertEqual([step.status for step in steps], ['已完成', '排队中'])
+            self.assertEqual(len(fake.calls), 2)
+
+            third = process_next_task(client=fake)
+            self.assertEqual(third.status, '已完成')
+            steps = AiTaskStep.query.filter_by(task_id=task_id).order_by(AiTaskStep.step_order.asc()).all()
+            self.assertEqual([step.status for step in steps], ['已完成', '已完成'])
+            self.assertEqual(len(fake.calls), 3)
+            self.assertEqual(WorkflowRun.query.filter_by(task_id=task_id).count(), 3)
+
 
 if __name__ == '__main__':
     unittest.main()
