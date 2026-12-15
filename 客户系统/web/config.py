@@ -1,5 +1,9 @@
 import os
 
+from env_loader import load_env_file
+
+load_env_file()
+
 
 class Config:
     BASEDIR = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))

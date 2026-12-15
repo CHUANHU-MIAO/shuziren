@@ -59,6 +59,7 @@ class Stage1AiTaskTest(unittest.TestCase):
             'ADMIN_INITIAL_PASSWORD': Config.ADMIN_INITIAL_PASSWORD,
             'AI_TASK_RETRY_BACKOFF_SECONDS': Config.AI_TASK_RETRY_BACKOFF_SECONDS,
             'AI_TASK_MAX_RETRIES': Config.AI_TASK_MAX_RETRIES,
+            'AI_TASK_SCHEDULER_ENABLED': Config.AI_TASK_SCHEDULER_ENABLED,
         }
         Config.BASEDIR = cls._tempdir.name
         test_db = os.path.join(cls._tempdir.name, 'stage1.db').replace('\\', '/')
@@ -69,6 +70,7 @@ class Stage1AiTaskTest(unittest.TestCase):
         Config.ADMIN_INITIAL_PASSWORD = 'stage1-init-admin-pass'
         Config.AI_TASK_RETRY_BACKOFF_SECONDS = 0
         Config.AI_TASK_MAX_RETRIES = 2
+        Config.AI_TASK_SCHEDULER_ENABLED = False
 
         cls.app = create_app()
         cls.app.config.update(TESTING=True)

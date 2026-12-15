@@ -33,6 +33,7 @@ class FileAccessTest(unittest.TestCase):
         Config.STANDARD_FILES_FOLDER = os.path.join(Config.UPLOAD_FOLDER, 'standard_files')
         Config.SECRET_KEY = 'r1-test-secret'
         Config.ADMIN_INITIAL_PASSWORD = 'r1-init-admin-pass'
+        Config.AI_TASK_SCHEDULER_ENABLED = False
 
         cls.app = create_app()
         cls.app.config.update(TESTING=True)

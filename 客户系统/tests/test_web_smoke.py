@@ -38,6 +38,7 @@ class WebSmokeTest(unittest.TestCase):
         Config.STANDARD_FILES_FOLDER = os.path.join(Config.UPLOAD_FOLDER, 'standard_files')
         Config.SECRET_KEY = 'smoke-test-only-secret'
         Config.ADMIN_INITIAL_PASSWORD = cls.INITIAL_ADMIN_PASSWORD
+        Config.AI_TASK_SCHEDULER_ENABLED = False
 
         cls.app = create_app()
         cls.app.config.update(TESTING=True)
