@@ -23,6 +23,7 @@ from web.services.dify_client import DifyClient, DifyError
 def main():
     parser = argparse.ArgumentParser(description='检查 Dify 工作流 API 连通性')
     parser.add_argument('--inputs', default='{}', help='传给 Dify 工作流的 JSON 输入')
+    parser.add_argument('--workflow-code', default=Config.DIFY_WORKFLOW_CODE, help='用于选择工作流 API Key 的逻辑工作流代码')
     parser.add_argument('--user', default='xmglxtv5-connectivity-check', help='Dify user 标识')
     args = parser.parse_args()
     try:
@@ -36,8 +37,9 @@ def main():
         client = DifyClient.from_config({
             'DIFY_BASE_URL': Config.DIFY_BASE_URL,
             'DIFY_API_KEY': Config.DIFY_API_KEY,
+            'DIFY_WORKFLOW_API_KEYS': Config.DIFY_WORKFLOW_API_KEYS,
             'DIFY_TIMEOUT_SECONDS': Config.DIFY_TIMEOUT_SECONDS,
-        })
+        }, workflow_code=args.workflow_code)
         result = client.run_workflow(inputs, args.user)
     except DifyError as error:
         print(f'Dify 连通性检查失败：{error}')

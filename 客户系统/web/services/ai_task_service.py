@@ -1,6 +1,7 @@
 """阶段 1：AI 任务状态机、数据库队列与 Dify 执行服务。"""
 
 import json
+import re
 from datetime import datetime, timedelta
 
 from flask import current_app
@@ -29,6 +30,8 @@ STEP_WAITING = '等待人工'
 STEP_DONE = '已完成'
 STEP_FAILED = '失败'
 STEP_CANCELED = '已取消'
+STAGE2_WORKFLOW_CODES = {'wf-01-project-analysis', 'wf-02-completeness-check'}
+MAX_DIFY_DOCUMENT_CHARS = 60000
 
 
 def now_utc():
@@ -92,6 +95,51 @@ def _from_json(value, default):
     except (TypeError, ValueError):
         return default
     return parsed if isinstance(parsed, type(default)) else default
+
+
+def _clean_model_text(text):
+    if not text:
+        return ''
+    cleaned = re.sub(r'<think>.*?</think>', '', str(text), flags=re.IGNORECASE | re.DOTALL)
+    cleaned = cleaned.replace('<!--dify-deepseek-reasoning-->', '')
+    return cleaned.strip()
+
+
+def _enrich_stage2_inputs(task, inputs):
+    """为阶段2业务工作流补充业务系统已解析的项目资料文本。"""
+    if task.workflow_code not in STAGE2_WORKFLOW_CODES:
+        return inputs
+    enriched = dict(inputs or {})
+    project = Project.query.get(task.project_id)
+    if project is not None:
+        enriched.setdefault('project_name', project.name)
+        enriched['project_id'] = task.project_id
+    if not enriched.get('document_text'):
+        from web.document_models import FileParseTask, ProjectDocumentIndex
+        from web.services.document_service import load_parse_result
+
+        indexes = ProjectDocumentIndex.query.filter_by(
+            project_id=task.project_id, parse_status='已完成'
+        ).order_by(ProjectDocumentIndex.updated_at.desc()).all()
+        documents = []
+        file_list = []
+        for index in indexes:
+            parse_task = FileParseTask.query.get(index.parse_task_id)
+            parsed = load_parse_result(parse_task) if parse_task is not None else None
+            text = (parsed or {}).get('text', '').strip()
+            if not text:
+                continue
+            documents.append(f'【文件：{index.file_title or "未命名文件"}】\n{text}')
+            file_list.append(index.file_title or '未命名文件')
+        if documents:
+            combined = '\n\n'.join(documents)
+            if len(combined) > MAX_DIFY_DOCUMENT_CHARS:
+                combined = combined[:MAX_DIFY_DOCUMENT_CHARS] + '\n\n[资料文本过长已截断]'
+            enriched['document_text'] = combined
+            enriched.setdefault('file_list', '\n'.join(file_list))
+    if task.workflow_code == 'wf-02-completeness-check' and not enriched.get('knowledge_query'):
+        enriched['knowledge_query'] = '政府投资项目可行性研究报告编写通用大纲对项目资料和可研报告内容有哪些要求？'
+    return enriched
 
 
 def create_task(
@@ -451,6 +499,7 @@ def execute_task(task_id, client=None):
         step.started_at = now
     step.updated_at = now
     inputs = _from_json(step.input_reference, {}) if step.input_reference else _from_json(task.input_payload, {})
+    inputs = _enrich_stage2_inputs(task, inputs)
     workflow_code = task.workflow_code or current_app.config.get('DIFY_WORKFLOW_CODE') or task.task_type
 
     run = WorkflowRun(
@@ -475,7 +524,7 @@ def execute_task(task_id, client=None):
 
     try:
         if client is None:
-            client = DifyClient.from_config(current_app.config)
+            client = DifyClient.from_config(current_app.config, workflow_code=workflow_code)
         result = client.run_workflow(inputs, f'xmglxtv5:{task.initiator_user_id}')
     except DifyError as error:
         return _mark_failure(task, run, error, error.retryable, step=step)
@@ -495,9 +544,9 @@ def execute_task(task_id, client=None):
 
     run.status = 'succeeded'
     task.result_payload = _to_json(outputs)
-    task.result_summary = str(
+    task.result_summary = _clean_model_text(
         outputs.get('summary') or outputs.get('result') or _to_json(outputs)
-    )[:1000]
+    )[:5000]
     task.error_message = None
     task.updated_at = finished
     task.next_attempt_at = None

@@ -22,6 +22,7 @@ class Config:
     # 阶段 1：Dify 与 AI 任务调度（Dify Key 只从服务端环境变量读取）
     DIFY_BASE_URL = os.environ.get('DIFY_BASE_URL')
     DIFY_API_KEY = os.environ.get('DIFY_API_KEY')
+    DIFY_WORKFLOW_API_KEYS = os.environ.get('DIFY_WORKFLOW_API_KEYS', '')
     DIFY_WORKFLOW_CODE = os.environ.get('DIFY_WORKFLOW_CODE', '')
     DIFY_TIMEOUT_SECONDS = int(os.environ.get('DIFY_TIMEOUT_SECONDS', '120'))
     AI_TASK_SCHEDULER_ENABLED = os.environ.get('AI_TASK_SCHEDULER_ENABLED', '').lower() in ('1', 'true', 'yes', 'on')

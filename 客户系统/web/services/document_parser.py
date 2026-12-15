@@ -40,6 +40,33 @@ def _make_result(parser_type, *, page_count=None, needs_ocr=False, text='', chun
     }
 
 
+def _configure_ocr(pytesseract):
+    """读取服务端 OCR 配置；Windows 默认路径仅作本机自动发现。"""
+    command = os.environ.get('TESSERACT_CMD')
+    if not command and os.name == 'nt':
+        candidate = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+        if os.path.isfile(candidate):
+            command = candidate
+    if command:
+        pytesseract.pytesseract.tesseract_cmd = command
+    tessdata_dir = os.environ.get('TESSERACT_TESSDATA_DIR')
+    lang = os.environ.get('TESSERACT_LANG', 'chi_sim+eng')
+    config = f'--tessdata-dir {tessdata_dir}' if tessdata_dir else ''
+    return lang, config
+
+
+def _ocr_pil_image(image):
+    try:
+        import pytesseract
+    except ImportError:
+        return ''
+    try:
+        lang, config = _configure_ocr(pytesseract)
+        return pytesseract.image_to_string(image, lang=lang, config=config).strip()
+    except Exception:
+        return ''
+
+
 def _parse_docx(path):
     try:
         from docx import Document
@@ -99,6 +126,7 @@ def _parse_pdf(path):
             raise DocumentParseError('缺少 PyMuPDF，无法解析 PDF') from error
     chunks = []
     pages = []
+    ocr_pages = {}
     try:
         with pymupdf.open(str(path)) as document:
             page_count = document.page_count
@@ -107,17 +135,35 @@ def _parse_pdf(path):
                 pages.append({'page': index, 'text': text})
                 if text:
                     chunks.append({'location': f'第 {index} 页', 'text': text})
+            if page_count > 0 and len('\n'.join(chunk['text'] for chunk in chunks).strip()) < 20:
+                # 扫描型 PDF：渲染页面后交给本地 OCR。
+                try:
+                    from PIL import Image
+                except ImportError:
+                    Image = None
+                if Image is not None:
+                    for index, page in enumerate(document, start=1):
+                        try:
+                            pixmap = page.get_pixmap(dpi=200)
+                            image = Image.open(io.BytesIO(pixmap.tobytes('png')))
+                            ocr_text = _ocr_pil_image(image)
+                        except Exception:
+                            ocr_text = ''
+                        if ocr_text:
+                            ocr_pages[index] = ocr_text
+                            chunks.append({'location': f'第 {index} 页（OCR）', 'text': ocr_text})
     except Exception as error:
         raise DocumentParseError(f'PDF 解析失败：{error}') from error
     text = '\n'.join(chunk['text'] for chunk in chunks)
     needs_ocr = page_count > 0 and len(text.strip()) < 20
+    ocr_used = bool(ocr_pages)
     return _make_result(
-        'pdf',
+        'pdf-ocr' if ocr_used else 'pdf',
         page_count=page_count,
         needs_ocr=needs_ocr,
         text=text,
         chunks=chunks,
-        structured={'pages': pages},
+        structured={'pages': pages, 'ocr_pages': ocr_pages, 'ocr_used': ocr_used},
     )
 
 
@@ -209,10 +255,10 @@ def _parse_text(path, parser_type='text'):
 def _parse_image(path):
     """图片默认进入 OCR 流程；如本机已安装 pytesseract 与 Tesseract，可尝试识别。"""
     try:
-        import pytesseract
         from PIL import Image
 
-        text = pytesseract.image_to_string(Image.open(path), lang='chi_sim+eng').strip()
+        with Image.open(path) as image:
+            text = _ocr_pil_image(image)
         if text:
             return _make_result(
                 'ocr',

@@ -32,10 +32,21 @@ class DifyClient:
         self.timeout = timeout
 
     @classmethod
-    def from_config(cls, config):
+    def from_config(cls, config, workflow_code=None):
+        api_key = None
+        raw_mapping = config.get('DIFY_WORKFLOW_API_KEYS') or ''
+        if workflow_code and raw_mapping:
+            try:
+                mapping = json.loads(raw_mapping) if isinstance(raw_mapping, str) else raw_mapping
+            except (TypeError, ValueError):
+                mapping = {}
+            if isinstance(mapping, dict):
+                api_key = mapping.get(workflow_code)
+        if not api_key:
+            api_key = config.get('DIFY_API_KEY')
         return cls(
             config.get('DIFY_BASE_URL'),
-            config.get('DIFY_API_KEY'),
+            api_key,
             timeout=config.get('DIFY_TIMEOUT_SECONDS', 120),
         )
 

@@ -80,6 +80,17 @@ class DifyClientTest(unittest.TestCase):
         self.assertFalse(ctx.exception.retryable)
         self.assertEqual(ctx.exception.code, 'DIFY_NOT_CONFIGURED')
 
+    def test_workflow_code_selects_mapped_api_key(self):
+        config = {
+            'DIFY_BASE_URL': 'http://dify.local',
+            'DIFY_API_KEY': 'fallback-key',
+            'DIFY_WORKFLOW_API_KEYS': '{"wf-01-project-analysis":"wf-key"}',
+        }
+        mapped = DifyClient.from_config(config, workflow_code='wf-01-project-analysis')
+        self.assertEqual(mapped.api_key, 'wf-key')
+        fallback = DifyClient.from_config(config, workflow_code='unknown-code')
+        self.assertEqual(fallback.api_key, 'fallback-key')
+
 
 if __name__ == '__main__':
     unittest.main()

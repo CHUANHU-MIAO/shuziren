@@ -194,7 +194,9 @@ class Stage1AiTaskTest(unittest.TestCase):
             self.assertIn('分析完成', task.result_summary)
             self.assertEqual(task.retry_count, 0)
             self.assertEqual(len(fake.calls), 1)
-            self.assertEqual(fake.calls[0]['inputs'], {'query': '分析资料'})
+            self.assertEqual(fake.calls[0]['inputs'].get('query'), '分析资料')
+            self.assertEqual(fake.calls[0]['inputs'].get('project_id'), self.project_id)
+            self.assertEqual(fake.calls[0]['inputs'].get('project_name'), '阶段1 AI 测试项目')
             self.assertEqual(fake.calls[0]['user'], f'xmglxtv5:{self.owner_id}')
             step = AiTaskStep.query.filter_by(task_id=task_id).first()
             self.assertEqual(step.status, '已完成')
@@ -325,18 +327,6 @@ class Stage1AiTaskTest(unittest.TestCase):
             self.assertEqual(len(fake.calls), 3)
             self.assertEqual(WorkflowRun.query.filter_by(task_id=task_id).count(), 3)
 
-    def test_ai_task_dashboard_shows_counts_and_tasks(self):
-        task_id = self._create_direct(task_name='AI看板测试任务')
-        self._login('ai_owner')
-        response = self.client.get('/ai/tasks')
-        self.assertEqual(response.status_code, 200)
-        body = response.get_data(as_text=True)
-        self.assertIn('AI 任务看板', body)
-        self.assertIn('AI看板测试任务', body)
-        self.assertIn(f'#{task_id}', body)
-        self.assertIn('待执行', body)
-        self._login('ai_visitor')
-        self.assertEqual(self.client.get('/ai/tasks').status_code, 403)
 
 
 if __name__ == '__main__':

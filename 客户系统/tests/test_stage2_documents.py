@@ -239,6 +239,49 @@ class Stage2DocumentTest(unittest.TestCase):
         self.assertIn('已完成', body)
         self.assertIn(f'parseAttachment({file_id}', body)
 
+    def test_stage2_workflow_inputs_include_parsed_project_document(self):
+        from tests.test_stage1_ai_tasks import FakeDifyClient, ok_result
+        from web.services.ai_task_service import create_task, process_next_task
+
+        file_id = self._add_attachment('建设方案.docx', self._write_docx)
+        with self.app.app_context():
+            parse_attachment(file_id)
+            task = create_task(
+                self.project_id,
+                self.owner_id,
+                '资料分析',
+                '注入解析资料测试',
+                input_payload={'project_id': self.project_id},
+                workflow_code='wf-01-project-analysis',
+            )
+            fake = FakeDifyClient([ok_result({'summary': '<think>内部推理</think>已收到项目资料分析任务。'})])
+            result = process_next_task(client=fake)
+            self.assertEqual(result.status, '已完成')
+            inputs = fake.calls[0]['inputs']
+            self.assertIn('消防及护理能力提升项目', inputs['document_text'])
+            self.assertIn('建设方案.docx', inputs['file_list'])
+            self.assertEqual(inputs['project_id'], self.project_id)
+            self.assertNotIn('内部推理', result.result_summary)
+            self.assertIn('已收到项目资料分析任务', result.result_summary)
+
+    def test_wf02_inputs_get_default_knowledge_query(self):
+        from tests.test_stage1_ai_tasks import FakeDifyClient, ok_result
+        from web.services.ai_task_service import create_task, process_next_task
+
+        with self.app.app_context():
+            task = create_task(
+                self.project_id,
+                self.owner_id,
+                '资料完整性检查',
+                'WF-02输入测试',
+                input_payload={'project_id': self.project_id},
+                workflow_code='wf-02-completeness-check',
+            )
+            fake = FakeDifyClient([ok_result({'summary': '检查完成'})])
+            result = process_next_task(client=fake)
+            self.assertEqual(result.status, '已完成')
+            self.assertIn('knowledge_query', fake.calls[0]['inputs'])
+
     def test_fact_defaults_pending_and_verify_flow(self):
         file_id = self._add_attachment('建设方案.docx', self._write_docx)
         with self.app.app_context():
@@ -282,6 +325,64 @@ class Stage2DocumentTest(unittest.TestCase):
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(listed.get_json()['data'][0]['id'], fact_id)
         self.assertEqual(self.client.post(f'/api/ai/projects/{self.project_id}/facts', json={'fact_name': '访客事实'}).status_code, 403)
+
+    def _make_synthetic_ocr_image(self, tmpdir):
+        try:
+            import pytesseract
+            from PIL import ImageDraw, ImageFont
+            from web.services.document_parser import _configure_ocr
+
+            _configure_ocr(pytesseract)
+            pytesseract.get_tesseract_version()
+            lang, config = _configure_ocr(pytesseract)
+        except Exception as error:
+            self.skipTest(f'本机 OCR 不可用：{error}')
+        font_path = next((path for path in (
+            r'C:\Windows\Fonts\msyh.ttc',
+            r'C:\Windows\Fonts\simhei.ttf',
+            '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+            '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
+        ) if os.path.isfile(path)), None)
+        if not font_path:
+            self.skipTest('没有可用于合成测试的中文字体')
+        image = Image.new('RGB', (1200, 360), 'white')
+        draw = ImageDraw.Draw(image)
+        draw.text((40, 30), '可行性研究报告', font=ImageFont.truetype(font_path, 46), fill='black')
+        draw.text((40, 140), '项目总投资120万元，建设工期6个月', font=ImageFont.truetype(font_path, 36), fill='black')
+        path = os.path.join(tmpdir, 'synthetic-ocr.png')
+        image.save(path)
+        probe = pytesseract.image_to_string(image, lang=lang, config=config)
+        if '可行性' not in probe or '120' not in probe:
+            self.skipTest('本机 Tesseract 中文语言包不可用或识别效果不足')
+        return path
+
+    def test_local_ocr_recognizes_synthetic_chinese_image(self):
+        from web.services.document_parser import parse_file
+
+        with tempfile.TemporaryDirectory(prefix='xmglxtv5-ocr-') as tmpdir:
+            path = self._make_synthetic_ocr_image(tmpdir)
+            result = parse_file(path)
+            self.assertEqual(result['parser_type'], 'ocr')
+            self.assertFalse(result['needs_ocr'])
+            self.assertIn('可行性', result['text'])
+            self.assertIn('120', result['text'])
+
+    def test_local_ocr_recognizes_synthetic_scanned_pdf(self):
+        from web.services.document_parser import parse_file
+
+        with tempfile.TemporaryDirectory(prefix='xmglxtv5-ocr-') as tmpdir:
+            image_path = self._make_synthetic_ocr_image(tmpdir)
+            pdf_path = os.path.join(tmpdir, 'synthetic-scan.pdf')
+            pdf = pymupdf.open()
+            page = pdf.new_page(width=595, height=842)
+            page.insert_image(pymupdf.Rect(30, 60, 565, 760), filename=image_path)
+            pdf.save(pdf_path)
+            pdf.close()
+            result = parse_file(pdf_path)
+            self.assertEqual(result['parser_type'], 'pdf-ocr')
+            self.assertFalse(result['needs_ocr'])
+            self.assertIn('120', result['text'])
+            self.assertIn(1, result['structured']['ocr_pages'])
 
 
 if __name__ == '__main__':
