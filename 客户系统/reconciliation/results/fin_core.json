@@ -1,0 +1,78 @@
+{
+  "engine": "finance",
+  "source": "core/finance/calculator.py",
+  "results": [
+    {
+      "sample_id": "FIN-01",
+      "npv": 324.85073601773274,
+      "irr_pct": 21.86227,
+      "payback_years": 2.5
+    },
+    {
+      "sample_id": "FIN-02",
+      "npv": 500.0,
+      "irr_pct": 23.375193,
+      "payback_years": 2.0
+    },
+    {
+      "sample_id": "FIN-03",
+      "npv": -5.259203606311189,
+      "irr_pct": 9.701026,
+      "payback_years": 2.5
+    },
+    {
+      "sample_id": "FIN-04",
+      "npv": 128.0991735537189,
+      "irr_pct": 34.833148,
+      "payback_years": 0.8333333333333334
+    },
+    {
+      "sample_id": "FIN-05",
+      "npv": -1173.5537190082646,
+      "irr_pct": null,
+      "payback_years": null
+    },
+    {
+      "sample_id": "FIN-06",
+      "npv": 33.05785123966939,
+      "irr_pct": -0.0,
+      "payback_years": 0.4
+    },
+    {
+      "sample_id": "FIN-07",
+      "npv": -94.88463289100534,
+      "irr_pct": 24.888336,
+      "payback_years": 2.6
+    },
+    {
+      "sample_id": "FIN-08",
+      "npv": 208.0261154244086,
+      "irr_pct": 8.144166,
+      "payback_years": 6.666666666666667
+    },
+    {
+      "sample_id": "FIN-09",
+      "npv": 29.88430011892456,
+      "irr_pct": 15.238237,
+      "payback_years": 3.3333333333333335
+    },
+    {
+      "sample_id": "FIN-10",
+      "npv": 13.835299744897753,
+      "irr_pct": 12.745216,
+      "payback_years": 3.142857142857143
+    },
+    {
+      "sample_id": "FIN-11",
+      "npv": 16.69329238805426,
+      "irr_pct": 8.568355,
+      "payback_years": 3.625
+    },
+    {
+      "sample_id": "FIN-12",
+      "npv": 281.8455023563962,
+      "irr_pct": 24.136915,
+      "payback_years": 2.6666666666666665
+    }
+  ]
+}

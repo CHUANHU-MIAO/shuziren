@@ -1,0 +1,14 @@
+[
+  {"sample_id": "INV-01", "scene": "零值", "engineering_total_wan": 0},
+  {"sample_id": "INV-02", "scene": "低于设计费首档200万", "engineering_total_wan": 100},
+  {"sample_id": "INV-03", "scene": "管理费一档边界1000万", "engineering_total_wan": 1000},
+  {"sample_id": "INV-04", "scene": "管理费二档内2000万", "engineering_total_wan": 2000},
+  {"sample_id": "INV-05", "scene": "管理费二档边界5000万", "engineering_total_wan": 5000},
+  {"sample_id": "INV-06", "scene": "咨询费档内500万", "engineering_total_wan": 500},
+  {"sample_id": "INV-07", "scene": "招标代理费档内300万", "engineering_total_wan": 300},
+  {"sample_id": "INV-08", "scene": "管理费三档边界10000万", "engineering_total_wan": 10000},
+  {"sample_id": "INV-09", "scene": "设计费表内50000万", "engineering_total_wan": 50000},
+  {"sample_id": "INV-10", "scene": "设计费超表60000万(外推vs截断)", "engineering_total_wan": 60000},
+  {"sample_id": "INV-11", "scene": "超大额100000万", "engineering_total_wan": 100000},
+  {"sample_id": "INV-12", "scene": "负值异常", "engineering_total_wan": -100}
+]
