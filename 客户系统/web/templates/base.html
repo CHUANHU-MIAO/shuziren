@@ -77,6 +77,19 @@
                         </a>
                     </li>
                     {% block nav_right %}
+                    {% if current_user.is_authenticated and role != 'visitor' %}
+                    <!-- 站内通知（阶段5：REPORT-001 §6.3 影响标记通知入口） -->
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" id="notifBell" onclick="loadNotifications()">
+                            <i class="bi bi-bell"></i><span class="badge bg-danger ms-1 d-none" id="notifBadge"></span>
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end shadow" style="min-width:320px; max-height:420px; overflow-y:auto;">
+                            <li><h6 class="dropdown-header">通知</h6></li>
+                            <li id="notifEmpty" class="px-3 text-muted small">暂无通知</li>
+                            <div id="notifList"></div>
+                        </ul>
+                    </li>
+                    {% endif %}
                     <li class="nav-item dropdown">
                         <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">
                             <i class="bi bi-person-circle"></i> {{ current_user.username|default('未知用户') }}
@@ -113,6 +126,50 @@
     <!-- 脚本 -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="/static/app.js"></script>
+    <script>
+    // 站内通知（阶段5）：仅登录非访客时 fetch；失败静默不影响页面
+    (function () {
+        const bell = document.getElementById('notifBell');
+        if (!bell) return;
+        window.loadNotifications = async function () {
+            try {
+                const resp = await fetch('/api/ai/notifications');
+                if (!resp.ok) return;
+                const result = await resp.json();
+                const data = result.data || {};
+                const badge = document.getElementById('notifBadge');
+                if (data.unread_count > 0) {
+                    badge.textContent = data.unread_count > 99 ? '99+' : data.unread_count;
+                    badge.classList.remove('d-none');
+                } else {
+                    badge.classList.add('d-none');
+                }
+                const list = document.getElementById('notifList');
+                const empty = document.getElementById('notifEmpty');
+                list.innerHTML = '';
+                const rows = data.notifications || [];
+                empty.style.display = rows.length ? 'none' : 'block';
+                for (const n of rows.slice(0, 30)) {
+                    const li = document.createElement('li');
+                    const item = document.createElement('a');
+                    item.className = 'dropdown-item small ' + (n.is_read ? 'text-muted' : 'fw-semibold');
+                    item.href = n.link_ref || '#';
+                    item.innerHTML = '<span class="badge bg-secondary me-1">' + n.category + '</span>' + n.title
+                        + '<div class="text-muted" style="font-size:.75rem">' + (n.created_at || '').replace('T', ' ').slice(0, 16) + '</div>';
+                    if (!n.is_read) {
+                        item.addEventListener('click', function () {
+                            fetch('/api/ai/notifications/' + n.id + '/read', {method: 'POST'}).catch(function () {});
+                        });
+                    }
+                    li.appendChild(item);
+                    list.appendChild(li);
+                }
+            } catch (e) { /* 静默 */ }
+        };
+        // 打开页面即拉一次未读数；点击铃铛刷新列表
+        loadNotifications();
+    })();
+    </script>
     {% block extra_scripts %}{% endblock %}
 </body>
 </html>
