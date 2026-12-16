@@ -251,6 +251,9 @@
                 <li class="nav-item" role="presentation">
                     <button class="nav-link" id="facts-tab" data-bs-toggle="tab" data-bs-target="#factsPane" type="button">候选事实</button>
                 </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="calcs-tab" data-bs-toggle="tab" data-bs-target="#calcsPane" type="button">计算记录</button>
+                </li>
             </ul>
             <div class="tab-content">
                 <div class="tab-pane fade show active" id="docsPane">
@@ -323,6 +326,10 @@
                     {% else %}
                     <p class="text-muted mb-0">暂无候选事实。可通过「项目事实提取（WF-FACT）」AI 任务生成。</p>
                     {% endif %}
+                </div>
+                <div class="tab-pane fade" id="calcsPane">
+                    <p class="text-muted small mb-2">AI 受控计算留痕：数值只能引用、不能编造；失败记录需人工确认参数后重新计算。</p>
+                    <div id="calcsTableWrap"><p class="text-muted mb-0">加载中…</p></div>
                 </div>
             </div>
         </div>
@@ -606,6 +613,76 @@
         const btn = event && event.target ? event.target : null;
         await window.parseAttachment(fileId, btn || {disabled: false, innerHTML: '', set innerHTML(v) {}, set disabled(v) {}});
     };
+
+    // 计算记录分区：动态加载 + 人工确认（DEV-001 阶段4 第9项）
+    const _CALC_ENGINE_NAMES = {investment: '投资估算', finance: '财务测算', energy: '能耗测算'};
+    function calcBadgeClass(status, needsConfirm) {
+        if (status === '成功' && !needsConfirm) return 'bg-success';
+        if (status === '成功') return 'bg-warning text-dark';
+        return 'bg-danger';
+    }
+    function calcSummary(row) {
+        const d = row.display_result || {};
+        if (row.engine === 'investment') {
+            return d.fees_total_wan != null ? ('其他费用五项合计 ' + d.fees_total_wan + ' 万元') : '—';
+        }
+        if (row.engine === 'finance') {
+            return d.irr_display ? ('IRR ' + d.irr_display + ' / 回收期 ' + (d.payback_display || '—')) : '—';
+        }
+        if (row.engine === 'energy') {
+            return d.total_eq_tce != null ? ('当量值合计 ' + d.total_eq_tce + ' tce') : '—';
+        }
+        return '—';
+    }
+    function renderCalcRows(rows) {
+        const wrap = document.getElementById('calcsTableWrap');
+        if (!rows.length) {
+            wrap.innerHTML = '<p class="text-muted mb-0">暂无计算记录。AI 任务或预览试算产生记录后在此展示。</p>';
+            return;
+        }
+        const canManage = {{ 'true' if current_user.role == 'admin' or current_user.id == p.user_id else 'false' }};
+        let html = '<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr>'
+            + '<th>引擎</th><th>口径版本</th><th>结果摘要</th><th>状态</th><th>时间</th>'
+            + (canManage ? '<th>操作</th>' : '') + '</tr></thead><tbody>';
+        rows.forEach(function(row) {
+            const needsConfirm = row.needs_human_confirm && !row.confirmed_at;
+            html += '<tr>'
+                + '<td>' + (_CALC_ENGINE_NAMES[row.engine] || row.engine) + '</td>'
+                + '<td><small class="text-muted">' + (row.formula_version || '—') + '</small></td>'
+                + '<td><small>' + (row.status === '成功' ? calcSummary(row) : (row.error_code || '失败')) + '</small></td>'
+                + '<td><span class="badge ' + calcBadgeClass(row.status, needsConfirm) + '">'
+                + (row.status === '成功' ? (needsConfirm ? '需人工确认' : '成功') : '失败')
+                + '</span></td>'
+                + '<td><small class="text-muted">' + (row.created_at || '').replace('T', ' ').slice(0, 16) + '</small></td>';
+            if (canManage) {
+                html += '<td>' + (needsConfirm
+                    ? '<button class="btn btn-sm btn-outline-success" onclick="confirmCalc(' + row.id + ')">确认</button>'
+                    : '<small class="text-muted">' + (row.confirmed_at ? '已确认' : '—') + '</small>') + '</td>';
+            }
+            html += '</tr>';
+        });
+        html += '</tbody></table></div>';
+        wrap.innerHTML = html;
+    }
+    async function loadProjectCalcs() {
+        const wrap = document.getElementById('calcsTableWrap');
+        try {
+            const response = await fetch('/api/service/projects/{{ p.id }}/calculations');
+            const result = await response.json();
+            if (response.ok && result.success) renderCalcRows(result.data);
+            else wrap.innerHTML = '<p class="text-danger mb-0">' + (result.error || '加载失败') + '</p>';
+        } catch (err) {
+            wrap.innerHTML = '<p class="text-danger mb-0">加载失败：' + err + '</p>';
+        }
+    }
+    window.confirmCalc = async function(recordId) {
+        if (!confirm('确认已核实该计算记录的参数缺口？修正后须重新发起计算，确认不改变数值。')) return;
+        const response = await fetch('/api/service/calculations/' + recordId + '/confirm', {method: 'POST'});
+        const result = await response.json();
+        if (response.ok && result.success) loadProjectCalcs();
+        else alert(result.error || '确认失败');
+    };
+    document.getElementById('calcs-tab').addEventListener('shown.bs.tab', loadProjectCalcs);
 
     // 事实确认/退回待确认
     window.factAction = async function(factId, action) {
