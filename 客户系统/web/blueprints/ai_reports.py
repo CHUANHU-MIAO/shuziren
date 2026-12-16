@@ -460,3 +460,50 @@ def download_deliverable_api(report_id, deliverable_id):
         as_attachment=True,
         download_name='%s-%s.docx' % (report_id, deliverable.deliverable_code),
     )
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/pdf',
+                     methods=['POST'])
+@login_required
+def generate_deliverable_pdf_api(report_id, deliverable_id):
+    """从正式成果 Word 转换 PDF（REPORT-001 §9.5）。
+
+    限管理员/项目负责人（正式业务动作，同成果生成口径）；复用
+    seal_engine.docx_to_pdf（LibreOffice 无头）。LibreOffice 不可用时
+    返回明确错误（503）；转换后程序化基础检查结果记入生成记录。
+    """
+    try:
+        report, _project = _report_for_user(report_id)
+        if current_user.role not in ('admin', 'engineer') or \
+                not can_upload_project_files(current_user, _project):
+            raise ReportError('仅管理员或项目负责人可生成 PDF 成果', 403)
+        from web.services import deliverable_service
+        deliverable = deliverable_service.generate_deliverable_pdf(
+            report_id, deliverable_id, operated_by=current_user.id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True,
+                    'data': deliverable_service.deliverable_to_dict(deliverable)})
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/archive',
+                     methods=['PATCH'])
+@login_required
+def archive_deliverable_api(report_id, deliverable_id):
+    """正式成果归档登记（REPORT-001 §10.2 系统内部分）。
+
+    状态流转：已生成 → 已归档；重复归档拒绝（400）。归档时间/操作人
+    记入 generation_log（§10.3）。只做成果级归档，不改报告整体状态。
+    """
+    try:
+        report, _project = _report_for_user(report_id)
+        if current_user.role not in ('admin', 'engineer') or \
+                not can_upload_project_files(current_user, _project):
+            raise ReportError('仅管理员或项目负责人可归档正式成果', 403)
+        from web.services import deliverable_service
+        deliverable = deliverable_service.archive_deliverable(
+            report_id, deliverable_id, operated_by=current_user.id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True,
+                    'data': deliverable_service.deliverable_to_dict(deliverable)})

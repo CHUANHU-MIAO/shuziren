@@ -363,7 +363,20 @@ def change_report_status(report_id, new_status):
                              '、'.join(sorted(allowed)) or '无'))
     report.report_status = new_status
     db.session.commit()
+    if new_status == '已完成':
+        # DEV-001 阶段6 第9条：报告完成后约 4—5 天触发定时跟进任务
+        # （"已完成"是终态，状态流转成功即调度；防御性，不影响状态流转主流程）
+        _schedule_followup_after_completion(report_id)
     return report
+
+
+def _schedule_followup_after_completion(report_id):
+    """报告状态变为"已完成"后调度定时跟进（阶段6 第二期挂钩，防御性）。"""
+    try:
+        from web.services.followup_service import schedule_followup_for_report
+        schedule_followup_for_report(report_id)
+    except Exception:
+        db.session.rollback()  # 调度/通知失败不影响报告状态流转结果
 
 
 # ---- 版本差异比较（REPORT-001 §7.3） ----

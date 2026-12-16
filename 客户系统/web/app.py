@@ -48,6 +48,7 @@ def create_app():
     from web.blueprints.ai_service_api import ai_service_bp
     from web.blueprints.ai_calc import ai_calc_bp  # 阶段4：服务级受控计算
     from web.blueprints.ai_reports import ai_reports_bp  # 阶段5：报告章节编制
+    from web.blueprints.ai_followup import ai_followup_bp  # 阶段6：报告定时跟进
 
     @app.route('/')
     def landing():
@@ -72,6 +73,7 @@ def create_app():
     app.register_blueprint(ai_service_bp)
     app.register_blueprint(ai_calc_bp)
     app.register_blueprint(ai_reports_bp)
+    app.register_blueprint(ai_followup_bp)
 
     from flask_login import current_user
     from web.security import password_change_required

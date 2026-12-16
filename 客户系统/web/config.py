@@ -29,6 +29,8 @@ class Config:
     AI_TASK_POLL_INTERVAL_SECONDS = float(os.environ.get('AI_TASK_POLL_INTERVAL_SECONDS', '2'))
     AI_TASK_MAX_RETRIES = int(os.environ.get('AI_TASK_MAX_RETRIES', '2'))
     AI_TASK_RETRY_BACKOFF_SECONDS = int(os.environ.get('AI_TASK_RETRY_BACKOFF_SECONDS', '30'))
+    # 阶段 6 第二期：报告定时跟进调度线程（DEV-001 阶段6 第9条），默认关闭
+    FOLLOWUP_SCHEDULER_ENABLED = os.environ.get('FOLLOWUP_SCHEDULER_ENABLED', '').lower() in ('1', 'true', 'yes', 'on')
     # 阶段 1：AI 服务身份（只从服务端环境变量读取；未配置时服务级请求一律拒绝，不回落默认口令）
     AI_SERVICE_TOKEN = os.environ.get('AI_SERVICE_TOKEN')
     AI_SERVICE_ID = os.environ.get('AI_SERVICE_ID', 'xmglxtv5-ai-service')
