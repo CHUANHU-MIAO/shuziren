@@ -19,11 +19,12 @@ import sys
 def run_energy(samples):
     results = []
     for s in samples:
-        # 复现修复后 estimation.py 导出口径：按 include_in_total 过滤（!== false）
+        # 复现修复后 estimation.py 导出口径：tce 合计按 include_in_total 过滤（!== false），
+        # 年费用合计与前端一致不过滤（工质费用仍计入成本）
         counted = [r for r in s['rows'] if r.get('include_in_total') is not False]
         total_eq = sum(float(r.get('annual_qty', 0)) * float(r.get('equivalent_coef', 0)) for r in counted)
         total_ev = sum(float(r.get('annual_qty', 0)) * float(r.get('equivalent_coef_val', 0)) for r in counted)
-        total_cost = sum(float(r.get('annual_qty', 0)) * float(r.get('unit_price', 0)) / 10000 for r in counted)
+        total_cost = sum(float(r.get('annual_qty', 0)) * float(r.get('unit_price', 0)) / 10000 for r in s['rows'])
         results.append({
             'sample_id': s['sample_id'],
             'totalEq': round(total_eq, 2),

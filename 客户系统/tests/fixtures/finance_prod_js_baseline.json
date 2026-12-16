@@ -1,0 +1,90 @@
+{
+  "source": "_finance_shared_js.html (真实提取)",
+  "extracted_at": "2026-12-16 (D07修正后重提取)",
+  "results": [
+    {
+      "sample_id": "FIN-01",
+      "npv": 324.8507360177327,
+      "irr_pct": 21.86,
+      "payback_years": 2.5,
+      "scene": "常规正现金流"
+    },
+    {
+      "sample_id": "FIN-02",
+      "npv": 500,
+      "irr_pct": 23.38,
+      "payback_years": 2,
+      "scene": "零折现率"
+    },
+    {
+      "sample_id": "FIN-03",
+      "npv": -5.259203606311189,
+      "irr_pct": 9.7,
+      "payback_years": 2.5,
+      "scene": "回收期差异经典案例"
+    },
+    {
+      "sample_id": "FIN-04",
+      "npv": 128.0991735537189,
+      "irr_pct": 34.83,
+      "payback_years": 0.83,
+      "scene": "首年即回正"
+    },
+    {
+      "sample_id": "FIN-05",
+      "npv": -1173.5537190082646,
+      "irr_pct": -50,
+      "payback_years": null,
+      "scene": "负收益全负现金流(IRR无解)"
+    },
+    {
+      "sample_id": "FIN-06",
+      "npv": 33.05785123966939,
+      "irr_pct": null,
+      "payback_years": 0.4,
+      "scene": "非常规现金流多解候选"
+    },
+    {
+      "sample_id": "FIN-07",
+      "npv": -94.88463289100534,
+      "irr_pct": 24.89,
+      "payback_years": 2.6,
+      "scene": "高折现率0.3"
+    },
+    {
+      "sample_id": "FIN-08",
+      "npv": 208.0261154244086,
+      "irr_pct": 8.14,
+      "payback_years": 6.67,
+      "scene": "长期项目10年"
+    },
+    {
+      "sample_id": "FIN-09",
+      "npv": 29.88430011892456,
+      "irr_pct": 15.24,
+      "payback_years": 3.33,
+      "scene": "小额现金流"
+    },
+    {
+      "sample_id": "FIN-10",
+      "npv": 13.835299744897753,
+      "irr_pct": 12.75,
+      "payback_years": 3.14,
+      "scene": "折现率0.12标准"
+    },
+    {
+      "sample_id": "FIN-11",
+      "npv": 16.69329238805426,
+      "irr_pct": 8.57,
+      "payback_years": 3.63,
+      "scene": "现金流含零年份"
+    },
+    {
+      "sample_id": "FIN-12",
+      "npv": 281.84550235639614,
+      "irr_pct": 24.14,
+      "payback_years": 2.67,
+      "scene": "回收期跨两年累积"
+    }
+  ]
+}

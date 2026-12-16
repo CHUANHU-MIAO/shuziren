@@ -24,13 +24,13 @@
       "sample_id": "ENE-04",
       "totalEq": 12290.0,
       "totalEv": 28500.0,
-      "totalCost": 8.0
+      "totalCost": 28.0
     },
     {
       "sample_id": "ENE-05",
       "totalEq": 24580.0,
       "totalEv": 57000.0,
-      "totalCost": 16.0
+      "totalCost": 48.2
     },
     {
       "sample_id": "ENE-06",
@@ -66,7 +66,7 @@
       "sample_id": "ENE-11",
       "totalEq": 0,
       "totalEv": 0,
-      "totalCost": 0
+      "totalCost": 20.0
     },
     {
       "sample_id": "ENE-12",

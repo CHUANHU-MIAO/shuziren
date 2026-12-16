@@ -19,6 +19,8 @@ SERVICE_ALLOWED_ACTIONS = frozenset({
     'run_investment_calculation',   # 阶段4：投资估算受控计算（DATA-001 附录A）
     'read_calculation_record',      # 阶段4：查询计算记录
     'read_formula_versions',        # 阶段4：查询公式口径版本
+    'run_finance_calculation',      # 阶段4：财务测算受控计算（确认项2/3定稿口径）
+    'run_energy_calculation',       # 阶段4：能耗测算受控计算（确认项4/5定稿口径）
 })
 AI_SERVICE_ID_DEFAULT = 'xmglxtv5-ai-service'
 BEARER_PREFIX = 'Bearer '

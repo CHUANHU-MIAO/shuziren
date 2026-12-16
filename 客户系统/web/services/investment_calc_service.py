@@ -73,8 +73,13 @@ TENDER_TIERS = [
 
 
 def round2(value):
-    """与生产 JS round2 一致：四舍五入保留两位。"""
-    return round((value or 0) * 100) / 100
+    """与生产 JS round2（Math.round(n*100)/100）逐位一致：半值向上（toward +∞）。
+
+    不能用 Python round()（银行家舍入，3.625→3.62，JS 得 3.63）；
+    floor(v+0.5) 与 Math.round 等价（2026-12-16 财务引擎对拍 FIN-11 揭示后统一修正）。
+    """
+    v = (value or 0) * 100
+    return math.floor(v + 0.5) / 100
 
 
 def calc_rounding_target(total, mode):
