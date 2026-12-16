@@ -187,7 +187,17 @@
                                 <td></td>
                                 <td></td>
                                 <td>一+二+三</td>
-                                <td></td>
+                                <td>
+                                    <select id="roundingMode" class="form-select form-select-sm" style="width:auto;font-size:.8rem;" title="总投资取整方式：差额通过调整已市场化的工程建设其他费实现；默认不取整，保留两位小数">
+                                        <option value="none">不取整(两位)</option>
+                                        <option value="ceil1">向上取整-元</option>
+                                        <option value="floor1">向下取整-元</option>
+                                        <option value="ceil10">向上取整-十元</option>
+                                        <option value="floor10">向下取整-十元</option>
+                                        <option value="ceil100">向上取整-百元</option>
+                                        <option value="floor100">向下取整-百元</option>
+                                    </select>
+                                </td>
                             </tr>
                         </tbody>
                     </table>
@@ -1893,6 +1903,42 @@
             return Math.round((n || 0) * 100) / 100;
         }
 
+        // ===== 总投资取整（差额通过调整已市场化的工程建设其他费实现） =====
+        // 说明：默认不取整，保留两位小数（沿用 round2 / toFixed(2) 四舍五入）。
+        // 取整只作用于「一+二+三」的项目总投资合计；差额计入「二」下第一个
+        // 手动填写、无政府定价规则（非 data-auto-calc）的市场化费用行，便于追溯。
+        function calcRoundingTarget(rawTotal, mode) {
+            if (!mode || mode === 'none') return { target: round2(rawTotal), delta: 0, mode: 'none' };
+            let unit = 1, upward = true;
+            if (mode === 'ceil1') { unit = 1; upward = true; }
+            else if (mode === 'floor1') { unit = 1; upward = false; }
+            else if (mode === 'ceil10') { unit = 10; upward = true; }
+            else if (mode === 'floor10') { unit = 10; upward = false; }
+            else if (mode === 'ceil100') { unit = 100; upward = true; }
+            else if (mode === 'floor100') { unit = 100; upward = false; }
+            const target = upward
+                ? Math.ceil((rawTotal - 1e-9) / unit) * unit
+                : Math.floor((rawTotal + 1e-9) / unit) * unit;
+            const t = round2(target);
+            return { target: t, delta: round2(t - round2(rawTotal)), mode: mode };
+        }
+
+        // 返回「二」工程建设其他费用下、可承载调整额的市场化费用行：
+        // 序号以 2. 开头、有 cost-input、且非政府定价自动计算行（无 data-auto-calc）。
+        function findMarketAdjustRow() {
+            let rows = document.querySelectorAll('.estimate-table tbody tr');
+            for (const row of rows) {
+                const sn = row.querySelector('td:first-child')?.textContent.trim() || '';
+                if (!/^2\./.test(sn)) continue;
+                const input = row.querySelector('.cost-input');
+                if (!input) continue;
+                if (row.getAttribute('data-market-adjust') === '1') continue; // 已是调节行则不重复
+                if (row.getAttribute('data-auto-calc')) continue;            // 政府定价/自动计算行不动
+                return row;
+            }
+            return null;
+        }
+
         function updateTotals() {
             const rows = document.querySelectorAll('.estimate-table tbody tr');
             const rowMap = {};
@@ -2273,6 +2319,51 @@
                 rowMap['一'].total = round2(sumBuilding + sumInstallation + sumEquipment + sumOther);
             }
 
+            // 总投资取整：把差额计入「二」下第一个市场化费用行（无政府定价规则）。
+            // 先清除上次取整遗留的差额，再按需重新计算，保证幂等。
+            const roundingSelect = document.getElementById('roundingMode');
+            const roundingMode = roundingSelect ? roundingSelect.value : 'none';
+            // 回滚上一次调节：读取记录的原始值
+            document.querySelectorAll('.estimate-table tbody tr[data-market-adjust="1"]').forEach(row => {
+                const input = row.querySelector('.cost-input');
+                const original = row.getAttribute('data-market-original');
+                if (input && original !== null) input.value = original;
+                row.removeAttribute('data-market-adjust');
+                row.removeAttribute('data-market-original');
+            });
+            if (roundingMode && roundingMode !== 'none') {
+                const rawTotal = round2((rowMap['一'] ? rowMap['一'].total : 0) +
+                                        (rowMap['二'] ? rowMap['二'].total : 0) +
+                                        (rowMap['三'] ? rowMap['三'].total : 0));
+                const r = calcRoundingTarget(rawTotal, roundingMode);
+                const adjustRow = findMarketAdjustRow();
+                if (adjustRow && Math.abs(r.delta) > 0) {
+                    const input = adjustRow.querySelector('.cost-input');
+                    const current = round2(parseFloat(input.value) || 0);
+                    const adjusted = round2(current + r.delta);
+                    if (adjusted >= 0) {
+                        adjustRow.setAttribute('data-market-original', String(current));
+                        adjustRow.setAttribute('data-market-adjust', '1');
+                        input.value = adjusted.toFixed(2);
+                        const sn = adjustRow.querySelector('td:first-child')?.textContent.trim();
+                        if (sn && rowMap[sn]) {
+                            rowMap[sn].otherCost = adjusted;
+                            rowMap[sn].total = adjusted;
+                        }
+                        // 重算「二」小计与「一」建设投资
+                        const childSerials = childrenMap['2'] || [];
+                        let sum2 = 0;
+                        childSerials.forEach(cs => { if (rowMap[cs]) sum2 += rowMap[cs].total; });
+                        if (rowMap['2']) rowMap['2'].total = round2(sum2);
+                        if (rowMap['一']) {
+                            rowMap['一'].total = round2((rowMap['1'] ? rowMap['1'].total : 0) +
+                                                        (rowMap['2'] ? rowMap['2'].total : 0) +
+                                                        (rowMap['3'] ? rowMap['3'].total : 0));
+                        }
+                    }
+                }
+            }
+
             rows.forEach(row => {
                 const serialNumber = row.querySelector('td:first-child').textContent;
                 const isSubtotalRow = row.classList.contains('subtotal-row');
@@ -2577,6 +2668,12 @@
             });
         }
         
+        // 取整方式变更时重新汇总
+        const roundingModeEl = document.getElementById('roundingMode');
+        if (roundingModeEl) {
+            roundingModeEl.addEventListener('change', function() { updateTotals(); });
+        }
+
         // 导出到Excel
         function exportToExcel() {
             const projectId = getProjectId();
