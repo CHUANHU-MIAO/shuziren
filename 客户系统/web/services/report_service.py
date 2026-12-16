@@ -20,6 +20,7 @@ from web.report_models import (
     Report,
     ReportSection,
     ReportSectionVersion,
+    ReportSnapshot,
     SECTION_STATUSES,
 )
 
@@ -389,4 +390,173 @@ def diff_versions(section_id, version_a, version_b, context_lines=3):
                              if row.startswith('+') and not row.startswith('+++')
                              or row.startswith('-') and not row.startswith('---')),
         'diff': diff_rows,
+    }
+
+
+# ---- 报告工作版本快照（REPORT-001 §7.1/7.2/7.3） ----
+
+def create_snapshot(report_id, created_by=None, note=None):
+    """创建报告工作版本快照：记录各章节当前版本组合（Rn = Rn-1 + 1）。
+
+    快照只增不改——历史事实不随章节后续修改变化；报告 current_version 同步推进。
+    """
+    report = get_report_or_error(report_id)
+    items = []
+    sections = ReportSection.query.filter_by(report_id=report.id).order_by(
+        ReportSection.section_code.asc()).all()
+    for section in sections:
+        version = ReportSectionVersion.query.get(section.current_version_id) \
+            if section.current_version_id else None
+        items.append({
+            'section_id': section.id,
+            'section_code': section.section_code,
+            'section_title': section.section_title,
+            'version_id': version.id if version else None,
+            'version_number': version.version_number if version else None,
+            'section_status': section.section_status,
+        })
+    last = ReportSnapshot.query.filter_by(report_id=report.id).order_by(
+        ReportSnapshot.id.desc()).first()
+    code = 'R%d' % ((int(last.snapshot_code[1:]) if last and last.snapshot_code[1:].isdigit() else 0) + 1)
+    snapshot = ReportSnapshot(
+        report_id=report.id,
+        snapshot_code=code,
+        snapshot_items=json.dumps(items, ensure_ascii=False),
+        note=(note or '')[:300],
+        created_by=created_by,
+    )
+    report.current_version = code
+    db.session.add(snapshot)
+    db.session.commit()
+    return snapshot
+
+
+def snapshot_to_dict(snapshot):
+    return {
+        'id': snapshot.id,
+        'report_id': snapshot.report_id,
+        'snapshot_code': snapshot.snapshot_code,
+        'items': json.loads(snapshot.snapshot_items),
+        'note': snapshot.note,
+        'created_by': snapshot.created_by,
+        'created_at': snapshot.created_at.isoformat() + 'Z' if snapshot.created_at else None,
+    }
+
+
+def list_snapshots(report_id):
+    rows = ReportSnapshot.query.filter_by(report_id=report_id).order_by(
+        ReportSnapshot.id.desc()).all()
+    return [snapshot_to_dict(row) for row in rows]
+
+
+def _snapshot_or_error(report_id, snapshot_id):
+    snapshot = ReportSnapshot.query.get(snapshot_id)
+    if snapshot is None or snapshot.report_id != int(report_id):
+        raise ReportError('快照不存在或不属于该报告', 404)
+    return snapshot
+
+
+def diff_snapshots(report_id, snapshot_a_id, snapshot_b_id):
+    """比较两个工作版本快照：章节版本推进、状态变化、章节增删。
+
+    返回 {'added': [], 'removed': [], 'changed': [{section_code, title, a:{...}, b:{...}}]}。
+    """
+    sa = _snapshot_or_error(report_id, snapshot_a_id)
+    sb = _snapshot_or_error(report_id, snapshot_b_id)
+    a_map = {item['section_id']: item for item in json.loads(sa.snapshot_items)}
+    b_map = {item['section_id']: item for item in json.loads(sb.snapshot_items)}
+    changed = []
+    for section_id, b_item in b_map.items():
+        a_item = a_map.get(section_id)
+        if a_item is None:
+            continue
+        if (a_item['version_id'] != b_item['version_id']
+                or a_item['section_status'] != b_item['section_status']):
+            changed.append({
+                'section_id': section_id,
+                'section_code': b_item['section_code'],
+                'section_title': b_item['section_title'],
+                'a': {key: a_item[key] for key in ('version_id', 'version_number', 'section_status')},
+                'b': {key: b_item[key] for key in ('version_id', 'version_number', 'section_status')},
+            })
+    return {
+        'a': {'id': sa.id, 'snapshot_code': sa.snapshot_code},
+        'b': {'id': sb.id, 'snapshot_code': sb.snapshot_code},
+        'added': [{'section_id': sid, 'section_code': item['section_code'],
+                   'section_title': item['section_title']}
+                  for sid, item in b_map.items() if sid not in a_map],
+        'removed': [{'section_id': sid, 'section_code': item['section_code'],
+                     'section_title': item['section_title']}
+                    for sid, item in a_map.items() if sid not in b_map],
+        'changed': sorted(changed, key=lambda row: row['section_code']),
+    }
+
+
+# ---- 报告一致性检查（REPORT-001 §8.3 前置清单，规则版） ----
+
+def check_report_consistency(report_id):
+    """报告级规则检查（供"审核中→待确认"提交前人工核对）：
+
+    1. 审核状态齐备性：叶子章节是否全部已审核/已锁定（根章节除外）；
+    2. 引用来源空缺：已审核/已锁定章节的当前版本 source_reference 为空；
+    3. 依赖影响未处理：章节存在"可能受影响/确认受影响/待重新计算/待重新编制"依赖；
+    4. 章节状态汇总：各状态计数。
+
+    只读不改任何状态；结果供项目负责人与最终审核参考。
+    """
+    report = get_report_or_error(report_id)
+    sections = ReportSection.query.filter_by(report_id=report.id).all()
+    section_ids = {section.id for section in sections}
+    parent_ids = {section.parent_section_id for section in sections
+                  if section.parent_section_id}
+    leaf_sections = [section for section in sections if section.id not in parent_ids]
+
+    unreviewed = [{'section_id': section.id, 'section_code': section.section_code,
+                   'section_title': section.section_title,
+                   'section_status': section.section_status}
+                  for section in leaf_sections
+                  if section.section_status not in ('已审核', '已锁定')]
+
+    missing_refs = []
+    for section in leaf_sections:
+        if section.section_status not in ('已审核', '已锁定') or not section.current_version_id:
+            continue
+        version = ReportSectionVersion.query.get(section.current_version_id)
+        if version is not None and not json.loads(version.source_reference or '[]'):
+            missing_refs.append({'section_id': section.id,
+                                 'section_code': section.section_code,
+                                 'section_title': section.section_title})
+
+    unhandled_deps = []
+    if section_ids:
+        from web.report_models import SectionDataDependency
+        dep_rows = SectionDataDependency.query.filter(
+            SectionDataDependency.section_id.in_(section_ids),
+            SectionDataDependency.impact_status.in_(
+                ('可能受影响', '确认受影响', '待重新计算', '待重新编制'))).all()
+        section_map = {section.id: section for section in sections}
+        for dep in dep_rows:
+            section = section_map.get(dep.section_id)
+            unhandled_deps.append({
+                'dependency_id': dep.id,
+                'section_id': dep.section_id,
+                'section_code': section.section_code if section else None,
+                'data_type': dep.data_type,
+                'data_ref_id': dep.data_ref_id,
+                'impact_status': dep.impact_status,
+            })
+
+    status_counts = {}
+    for section in leaf_sections:
+        status_counts[section.section_status] = status_counts.get(section.section_status, 0) + 1
+
+    return {
+        'report_id': report.id,
+        'report_status': report.report_status,
+        'leaf_section_count': len(leaf_sections),
+        'unreviewed_sections': unreviewed,
+        'missing_source_refs': missing_refs,
+        'unhandled_dependencies': unhandled_deps,
+        'status_counts': status_counts,
+        'ready_for_confirm': not (unreviewed or unhandled_deps),
     }

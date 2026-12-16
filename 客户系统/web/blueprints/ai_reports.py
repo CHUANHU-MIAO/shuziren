@@ -342,3 +342,60 @@ def mark_notification_read_api(notification_id):
     row.is_read = True
     db.session.commit()
     return jsonify({'success': True, 'data': notification_to_dict(row)})
+
+
+# ---- 报告工作版本快照（REPORT-001 §7.1）与一致性检查（§8.3 规则版） ----
+
+@ai_reports_bp.route('/reports/<int:report_id>/snapshots', methods=['GET'])
+@login_required
+def snapshots_api(report_id):
+    """快照列表（最新在前）。"""
+    try:
+        _report_for_user(report_id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True,
+                    'data': report_service.list_snapshots(report_id)})
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/snapshots', methods=['POST'])
+@login_required
+def create_snapshot_api(report_id):
+    """创建工作版本快照（限管理员/项目负责人）；报告 current_version 同步推进 Rn。"""
+    try:
+        report, _project = _report_for_user(report_id)
+        if current_user.role not in ('admin', 'engineer') or \
+                not can_upload_project_files(current_user, _project):
+            raise ReportError('仅管理员或项目负责人可创建快照', 403)
+        snapshot = report_service.create_snapshot(
+            report_id, created_by=current_user.id,
+            note=(request.get_json(silent=True) or {}).get('note'))
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True,
+                    'data': report_service.snapshot_to_dict(snapshot)}), 201
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/snapshots/<int:snapshot_a>/diff/<int:snapshot_b>',
+                     methods=['GET'])
+@login_required
+def snapshot_diff_api(report_id, snapshot_a, snapshot_b):
+    """两个工作版本快照对比：章节版本推进/状态变化/章节增删。"""
+    try:
+        _report_for_user(report_id)
+        result = report_service.diff_snapshots(report_id, snapshot_a, snapshot_b)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': result})
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/consistency', methods=['GET'])
+@login_required
+def consistency_check_api(report_id):
+    """报告级规则检查（§8.3 前置清单，只读）：审核齐备性/引用空缺/依赖未处理/状态汇总。"""
+    try:
+        _report_for_user(report_id)
+        result = report_service.check_report_consistency(report_id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': result})

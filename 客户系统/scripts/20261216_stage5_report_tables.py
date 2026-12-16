@@ -36,6 +36,7 @@ REPORT_TABLES = [
     report_models.ReportSectionVersion.__table__,
     report_models.AiReviewRecord.__table__,
     report_models.SectionDataDependency.__table__,
+    report_models.ReportSnapshot.__table__,
     notification_models.Notification.__table__,
 ]
 

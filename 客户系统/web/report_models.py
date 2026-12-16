@@ -115,6 +115,26 @@ class SectionDataDependency(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.utcnow)
 
 
+class ReportSnapshot(db.Model):
+    """报告工作版本快照（REPORT-001 §7.1）：记录一组章节在某一时间点的组合状态。
+
+    snapshot_items JSON 数组，元素形如
+      {"section_id": int, "section_code": str, "section_title": str,
+       "version_id": int|None, "version_number": int|None, "section_status": str}
+    只增不改：快照是历史事实，不随章节后续修改变化。
+    """
+
+    __tablename__ = 'report_snapshot'
+
+    id = db.Column(db.Integer, primary_key=True)
+    report_id = db.Column(db.Integer, db.ForeignKey('report.id'), nullable=False, index=True)
+    snapshot_code = db.Column(db.String(20), nullable=False)  # R1、R2、R3…
+    snapshot_items = db.Column(db.Text, nullable=False)
+    note = db.Column(db.String(300))
+    created_by = db.Column(db.Integer, db.ForeignKey('users.id'))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.utcnow)
+
+
 # ---- 304号大纲种子（政府投资/企业投资通用结构，REPORT-001 §3.2 说明：实际结构可按项目调整） ----
 
 OUTLINE_SEEDS = {
