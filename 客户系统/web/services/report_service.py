@@ -48,11 +48,16 @@ _ALLOWED_REPORT_TRANSITIONS = {
 
 
 class ReportError(ValueError):
-    """业务规则错误，message 可直接返回给用户；status 为建议 HTTP 状态码。"""
+    """业务规则错误，message 可直接返回给用户；status 为建议 HTTP 状态码。
 
-    def __init__(self, message, status=400):
+    payload 可选：结构化附加数据（如成果生成前置检查的 problems 清单），
+    端点可直接并入响应体，不必再从 message 文本解析。
+    """
+
+    def __init__(self, message, status=400, payload=None):
         super().__init__(message)
         self.status = status
+        self.payload = payload
 
 
 # ---- 报告 ----

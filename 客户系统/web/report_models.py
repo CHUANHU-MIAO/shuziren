@@ -31,6 +31,9 @@ IMPACT_STATUSES = ('无影响', '可能受影响', '确认受影响', '待重新
 # 大纲模板类型（304号：政府投资/企业投资）
 OUTLINE_TEMPLATE_TYPES = ('government', 'enterprise')
 
+# 正式成果状态（REPORT-001 §7：只增不改；修订=新记录，原版本保留）
+DELIVERABLE_STATUSES = ('已生成', '已归档')
+
 
 class Report(db.Model):
     __tablename__ = 'report'
@@ -132,6 +135,31 @@ class ReportSnapshot(db.Model):
     snapshot_items = db.Column(db.Text, nullable=False)
     note = db.Column(db.String(300))
     created_by = db.Column(db.Integer, db.ForeignKey('users.id'))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.utcnow)
+
+
+class ReportDeliverable(db.Model):
+    """正式成果版本（REPORT-001 §7/§9/§10、DEV-001 阶段6）。
+
+    只增不改：每次生成都是新记录（正式版 V1.0 → 修订版 V2.0），原版本保留；
+    正式成果一经生成，普通 AI 任务不得覆盖其来源章节（成果保护，REPORT-001 §10.3）。
+    generation_log JSON 记录 §9.6 要求的生成记录：前置检查结果、模板版本、
+    使用的章节版本清单（含 snapshot 关联）、生成时间、操作人、文件标识。
+    """
+
+    __tablename__ = 'report_deliverable'
+
+    id = db.Column(db.Integer, primary_key=True)
+    report_id = db.Column(db.Integer, db.ForeignKey('report.id'), nullable=False, index=True)
+    project_id = db.Column(db.Integer, db.ForeignKey('projects.id'), nullable=False, index=True)
+    deliverable_code = db.Column(db.String(20), nullable=False)  # 正式版 V1.0、修订版 V2.0…
+    snapshot_id = db.Column(db.Integer, db.ForeignKey('report_snapshot.id'), index=True)
+    word_path = db.Column(db.String(500))       # 相对 storage 根目录的文件标识
+    pdf_path = db.Column(db.String(500))
+    file_size = db.Column(db.Integer)           # Word 文件字节数
+    generation_log = db.Column(db.Text)         # JSON：§9.6 生成记录
+    deliverable_status = db.Column(db.String(20), nullable=False, default='已生成', index=True)
+    generated_by = db.Column(db.Integer, db.ForeignKey('users.id'))
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.utcnow)
 
 

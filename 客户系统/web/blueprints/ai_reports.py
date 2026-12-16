@@ -399,3 +399,64 @@ def consistency_check_api(report_id):
     except ReportError as err:
         return _guard_error(err)
     return jsonify({'success': True, 'data': result})
+
+
+# ---- 正式成果生成与版本管理（阶段6，REPORT-001 §8.3/§9/§10） ----
+
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables', methods=['GET'])
+@login_required
+def deliverables_api(report_id):
+    """正式成果列表（最新在前）。"""
+    try:
+        _report_for_user(report_id)
+    except ReportError as err:
+        return _guard_error(err)
+    from web.services import deliverable_service
+    return jsonify({'success': True,
+                    'data': deliverable_service.list_deliverables(report_id)})
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables', methods=['POST'])
+@login_required
+def generate_deliverable_api(report_id):
+    """生成正式成果（§8.3/§9.3 前置检查不过即 409，问题清单随响应返回）。
+
+    限管理员/项目负责人（成果生成属正式业务动作）；生成即自动创建
+    工作版本快照并落 §9.6 生成记录；正式成果存在后 AI 任务回写被拒。
+    """
+    try:
+        report, _project = _report_for_user(report_id)
+        if current_user.role not in ('admin', 'engineer') or \
+                not can_upload_project_files(current_user, _project):
+            raise ReportError('仅管理员或项目负责人可生成正式成果', 403)
+        from web.services import deliverable_service
+        deliverable = deliverable_service.generate_report_deliverable(
+            report_id, created_by=current_user.id,
+            note=(request.get_json(silent=True) or {}).get('note'))
+    except ReportError as err:
+        body = {'success': False, 'error': str(err)}
+        if getattr(err, 'payload', None):
+            body.update(err.payload)
+        return jsonify(body), getattr(err, 'status', 400)
+    return jsonify({'success': True,
+                    'data': deliverable_service.deliverable_to_dict(deliverable)}), 201
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/download',
+                     methods=['GET'])
+@login_required
+def download_deliverable_api(report_id, deliverable_id):
+    """下载正式成果 Word 文件（send_file，附件下载）。"""
+    try:
+        _report_for_user(report_id)
+        from web.services import deliverable_service
+        deliverable, absolute_path = deliverable_service.get_deliverable_file(
+            report_id, deliverable_id)
+    except ReportError as err:
+        return _guard_error(err)
+    from flask import send_file
+    return send_file(
+        absolute_path,
+        as_attachment=True,
+        download_name='%s-%s.docx' % (report_id, deliverable.deliverable_code),
+    )

@@ -16,6 +16,7 @@ from flask import Blueprint, jsonify, g, request
 
 from web.ai_models import AiTask
 from web.report_models import Report, ReportSection
+from web.services.deliverable_service import has_active_deliverable
 from web.services.report_service import (
     ReportError,
     get_report_or_error,
@@ -108,6 +109,12 @@ def write_section_content_api(section_id):
         if payload is None:
             raise ReportError('请求体必须是 JSON')
         task = _task_scoped(payload.get('task_id'), section.project_id)
+        if has_active_deliverable(section.report_id):
+            # 成果保护（REPORT-001 §10.3）：正式成果已生成/已归档时，
+            # 普通 AI 任务不得覆盖来源章节；修订须走人工修订流程
+            raise ReportError(
+                '该报告已存在正式成果，AI 任务不可回写章节（成果保护）；'
+                '如需修订请走人工修订流程后重新生成修订版', 409)
         if section.section_status not in AI_WRITABLE_SECTION_STATUSES:
             raise ReportError(
                 '章节当前状态为 %s，不允许 AI 写入（草稿态：%s）'

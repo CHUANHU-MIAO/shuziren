@@ -1,8 +1,10 @@
-"""阶段 5：创建报告章节编制工作流数据表（DATA-001 §3.8–3.10、DEC-001 附录C）。
+"""阶段 5/6：创建报告章节编制工作流数据表（DATA-001 §3.8–3.10、DEC-001 附录C）。
 
 只新增 report、report_section、report_section_version、ai_review_record、
-section_data_dependency、notification 六张表，不修改任何现有业务表。
-（notification 为第三期补充：影响标记站内通知，REPORT-001 §6.3 第6步。）
+section_data_dependency、notification、report_snapshot、report_deliverable
+八张表，不修改任何现有业务表。
+（notification 为阶段5第三期补充；report_snapshot 为阶段5第四期补充；
+ report_deliverable 为阶段6第一期补充：正式成果版本，REPORT-001 §9/§10。）
 脚本执行前会备份数据库；预览模式默认，加 --apply 才执行。
 
 用法：
@@ -38,6 +40,8 @@ REPORT_TABLES = [
     report_models.SectionDataDependency.__table__,
     report_models.ReportSnapshot.__table__,
     notification_models.Notification.__table__,
+    # 阶段6第一期补充：正式成果版本（REPORT-001 §9/§10）
+    report_models.ReportDeliverable.__table__,
 ]
 
 
