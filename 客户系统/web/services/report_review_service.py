@@ -1,0 +1,154 @@
+"""阶段 5：章节人工审核与数据依赖索引服务（DATA-001 §3.10、REPORT-001 §6、DEC-001 附录C）。
+
+口径（DEC-001 附录C 定稿）：
+- 依赖索引三类：fact（项目事实）/ calculation（计算记录）/ file（资料文件）→ 章节反向索引；
+- 数据变更影响：标记"可能受影响"，不自动重新生成任何内容；由项目负责人确认后
+  创建重新编制任务（符合 DEV-001 首期"不完全自主发布"边界）；
+- 审核结果区分：通过 / 退回修改 / 需要补充资料；审核记录保留历史不覆盖。
+"""
+
+import datetime
+
+from web.extensions import db
+from web.report_models import (
+    AiReviewRecord,
+    DEPENDENCY_DATA_TYPES,
+    DEPENDENCY_TYPES,
+    IMPACT_STATUSES,
+    ReportSection,
+    ReportSectionVersion,
+    SectionDataDependency,
+)
+from web.services.report_service import ReportError, _section_or_error, section_to_dict
+
+REVIEW_RESULTS = ('通过', '退回修改', '需要补充资料')
+
+
+# ---- 人工审核（DATA-001 §3.10） ----
+
+def review_section_version(section_id, version_id, reviewer_user_id, payload):
+    """人工审核某章节版本。
+
+    result:
+      通过       → 章节 已审核、版本 review_status=已审核；
+      退回修改   → 章节 退回修改、版本 review_status=退回修改；
+      需要补充资料 → 章节 待资料、版本 review_status=需要补充资料。
+    审核记录写入 ai_review_record，保留全部历史。
+    """
+    section = _section_or_error(section_id)
+    version = ReportSectionVersion.query.get(version_id)
+    if version is None or version.section_id != section.id:
+        raise ReportError('版本不存在或不属于该章节', 404)
+    result = payload.get('review_result')
+    if result not in REVIEW_RESULTS:
+        raise ReportError('审核结果必须是：' + '、'.join(REVIEW_RESULTS))
+    if section.section_status not in ('待人工审核', 'AI审查中', '已审核'):
+        raise ReportError('章节当前状态为 %s，不允许审核（须先进入待人工审核）'
+                          % section.section_status)
+
+    section.section_status = {'通过': '已审核',
+                              '退回修改': '退回修改',
+                              '需要补充资料': '待资料'}[result]
+    version.review_status = result
+
+    record = AiReviewRecord(
+        task_id=version.generated_by_task_id,
+        section_version_id=version.id,
+        reviewer_user_id=reviewer_user_id,
+        review_type=payload.get('review_type') or '人工审核',
+        review_result=result,
+        review_comment=payload.get('review_comment'),
+    )
+    db.session.add(record)
+    db.session.commit()
+    return record, section
+
+
+# ---- 依赖索引（REPORT-001 §6、DEC-001 附录C 口径4） ----
+
+def add_dependency(section_id, payload):
+    """登记一条数据依赖：章节 ← 某事实/计算记录/资料文件。"""
+    section = _section_or_error(section_id)
+    data_type = payload.get('data_type')
+    data_ref_id = payload.get('data_ref_id')
+    if data_type not in DEPENDENCY_DATA_TYPES:
+        raise ReportError('依赖类型必须是：' + '、'.join(DEPENDENCY_DATA_TYPES))
+    if data_ref_id is None:
+        raise ReportError('data_ref_id 不能为空')
+    dependency_type = payload.get('dependency_type') or 'direct'
+    if dependency_type not in DEPENDENCY_TYPES:
+        raise ReportError('依赖关系类型必须是：' + '、'.join(DEPENDENCY_TYPES))
+    exists = SectionDataDependency.query.filter_by(
+        section_id=section.id, data_type=data_type, data_ref_id=int(data_ref_id)).first()
+    if exists is not None:
+        raise ReportError('该依赖已登记（同章节同数据对象）')
+    dep = SectionDataDependency(
+        section_id=section.id,
+        data_type=data_type,
+        data_ref_id=int(data_ref_id),
+        dependency_type=dependency_type,
+        impact_status='无影响',
+    )
+    db.session.add(dep)
+    db.session.commit()
+    return dep
+
+
+def dependency_to_dict(dep):
+    return {
+        'id': dep.id,
+        'section_id': dep.section_id,
+        'data_type': dep.data_type,
+        'data_ref_id': dep.data_ref_id,
+        'dependency_type': dep.dependency_type,
+        'impact_status': dep.impact_status,
+        'impact_note': dep.impact_note,
+        'marked_at': dep.marked_at.isoformat() + 'Z' if dep.marked_at else None,
+        'resolved_at': dep.resolved_at.isoformat() + 'Z' if dep.resolved_at else None,
+    }
+
+
+def list_dependencies(section_id):
+    rows = SectionDataDependency.query.filter_by(section_id=section_id).order_by(
+        SectionDataDependency.id.asc()).all()
+    return [dependency_to_dict(d) for d in rows]
+
+
+def mark_impacted(data_type, data_ref_ids, note=None):
+    """数据变更影响标记入口（供事实更新/计算新记录/文件变化处调用）。
+
+    把引用了这些数据对象的依赖行标记为"可能受影响"，同时把对应章节
+    的状态标记动作留给人工（不自动退回、不自动重新生成）。
+    返回受影响的章节 id 列表（去重）。
+    """
+    if data_type not in DEPENDENCY_DATA_TYPES:
+        raise ReportError('依赖类型必须是：' + '、'.join(DEPENDENCY_DATA_TYPES))
+    if not data_ref_ids:
+        return []
+    rows = SectionDataDependency.query.filter(
+        SectionDataDependency.data_type == data_type,
+        SectionDataDependency.data_ref_id.in_([int(i) for i in data_ref_ids]),
+        SectionDataDependency.impact_status.in_(('无影响', '已重新审核'))).all()
+    impacted_sections = set()
+    for dep in rows:
+        dep.impact_status = '可能受影响'
+        dep.impact_note = note or '数据对象发生变化，请核实本章节内容是否需要更新'
+        dep.marked_at = datetime.datetime.utcnow()
+        impacted_sections.add(dep.section_id)
+    db.session.commit()
+    return sorted(impacted_sections)
+
+
+def resolve_dependency(dep_id, reviewer_user_id, payload):
+    """人工确认影响：确认受影响 / 待重新计算 / 待重新编制 / 排除（无影响）。"""
+    dep = SectionDataDependency.query.get(dep_id)
+    if dep is None:
+        raise ReportError('依赖记录不存在', 404)
+    new_status = payload.get('impact_status')
+    if new_status not in ('无影响', '确认受影响', '待重新计算', '待重新编制', '已重新审核'):
+        raise ReportError('影响状态必须是：' + '、'.join(IMPACT_STATUSES))
+    dep.impact_status = new_status
+    dep.impact_note = payload.get('impact_note') or dep.impact_note
+    dep.resolved_at = datetime.datetime.utcnow() if new_status != '无影响' else None
+    db.session.commit()
+    return dep

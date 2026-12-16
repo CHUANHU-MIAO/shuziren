@@ -1,0 +1,360 @@
+"""阶段 5：报告与章节管理服务（DATA-001 §3.8–3.9、REPORT-001、DEC-001 附录C）。
+
+口径（DEC-001 附录C 定稿）：
+- 章节结构：304号大纲一键初始化（government/enterprise 两套种子），界面可调；
+- 章节内容：Markdown（content_format='markdown'）；
+- 版本：每次 AI 生成、人工编辑保存、退回重编均落新版本（V1、V2…），只增不删。
+
+边界：
+- 报告整体状态只由业务系统用户操作变更，AI 不得变更（REPORT-001 §4.1）；
+- AI 生成的章节内容默认是草稿（AI初稿完成），须经人工审核通过。
+"""
+
+import json
+
+from web.extensions import db
+from web.report_models import (
+    OUTLINE_SEEDS,
+    OUTLINE_TEMPLATE_TYPES,
+    REPORT_STATUSES,
+    Report,
+    ReportSection,
+    ReportSectionVersion,
+    SECTION_STATUSES,
+)
+
+_ALLOWED_SECTION_TRANSITIONS = {
+    '待编制': {'待资料', '编制中'},
+    '待资料': {'编制中'},
+    '编制中': {'待人工审核', 'AI初稿完成'},
+    'AI初稿完成': {'AI审查中', '待人工审核'},
+    'AI审查中': {'待人工审核', '退回修改'},
+    '待人工审核': {'已审核', '退回修改'},
+    '退回修改': {'编制中'},
+    '已审核': {'已锁定'},
+    '已锁定': set(),
+}
+
+_ALLOWED_REPORT_TRANSITIONS = {
+    '待编制': {'资料准备中', '编制中', '已暂停'},
+    '资料准备中': {'编制中', '已暂停'},
+    '编制中': {'审核中', '已暂停'},
+    '审核中': {'待确认', '编制中', '已暂停'},
+    '待确认': {'已完成', '审核中'},
+    '已完成': set(),
+    '已暂停': {'编制中', '资料准备中'},
+}
+
+
+class ReportError(ValueError):
+    """业务规则错误，message 可直接返回给用户；status 为建议 HTTP 状态码。"""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+# ---- 报告 ----
+
+def create_report(project_id, payload, created_by=None):
+    """创建报告并按大纲种子初始化章节树。
+
+    返回 (report, created_sections)；同一项目同名报告拒绝重复创建。
+    """
+    name = (payload.get('report_name') or '').strip()
+    template_type = payload.get('template_type') or 'government'
+    if not name:
+        raise ReportError('报告名称不能为空')
+    if template_type not in OUTLINE_TEMPLATE_TYPES:
+        raise ReportError('模板类型必须是 government 或 enterprise')
+    exists = Report.query.filter_by(project_id=project_id, report_name=name).first()
+    if exists is not None:
+        raise ReportError('该项目已存在同名报告：%s' % name)
+    report = Report(
+        project_id=project_id,
+        report_name=name,
+        report_type=payload.get('report_type') or '可行性研究报告',
+        template_type=template_type,
+        template_version='304号-2023',
+        report_status='待编制',
+        current_version='R1',
+        responsible_user_id=payload.get('responsible_user_id') or created_by,
+    )
+    db.session.add(report)
+    db.session.flush()
+    created = _seed_sections(report, OUTLINE_SEEDS[template_type])
+    db.session.commit()
+    return report, created
+
+
+def _seed_sections(report, outline):
+    """按大纲种子（章→节两级）生成章节树，返回章节 id 列表。"""
+    ids = []
+    for chapter_no, (chapter_title, subsections) in enumerate(outline, start=1):
+        chapter = ReportSection(
+            project_id=report.project_id,
+            report_id=report.id,
+            section_code=str(chapter_no),
+            section_title=chapter_title,
+            section_order=chapter_no,
+            section_status='待编制',
+        )
+        db.session.add(chapter)
+        db.session.flush()
+        ids.append(chapter.id)
+        for sub_no, sub_title in enumerate(subsections, start=1):
+            sub = ReportSection(
+                project_id=report.project_id,
+                report_id=report.id,
+                parent_section_id=chapter.id,
+                section_code='%d.%d' % (chapter_no, sub_no),
+                section_title=sub_title,
+                section_order=sub_no,
+                section_status='待编制',
+            )
+            db.session.add(sub)
+            ids.append(sub.id)
+    db.session.flush()
+    return ids
+
+
+def get_report_or_error(report_id):
+    report = Report.query.get(report_id)
+    if report is None:
+        raise ReportError('报告不存在', 404)
+    return report
+
+
+def report_to_dict(report):
+    return {
+        'id': report.id,
+        'project_id': report.project_id,
+        'report_name': report.report_name,
+        'report_type': report.report_type,
+        'template_type': report.template_type,
+        'template_version': report.template_version,
+        'report_status': report.report_status,
+        'current_version': report.current_version,
+        'responsible_user_id': report.responsible_user_id,
+        'created_at': report.created_at.isoformat() + 'Z' if report.created_at else None,
+        'updated_at': report.updated_at.isoformat() + 'Z' if report.updated_at else None,
+    }
+
+
+def section_to_dict(section, with_content=False):
+    data = {
+        'id': section.id,
+        'report_id': section.report_id,
+        'parent_section_id': section.parent_section_id,
+        'section_code': section.section_code,
+        'section_title': section.section_title,
+        'section_order': section.section_order,
+        'section_status': section.section_status,
+        'current_version_id': section.current_version_id,
+        'assigned_task_id': section.assigned_task_id,
+        'required_inputs': json.loads(section.required_inputs) if section.required_inputs else None,
+        'updated_at': section.updated_at.isoformat() + 'Z' if section.updated_at else None,
+    }
+    if with_content and section.current_version_id:
+        version = ReportSectionVersion.query.get(section.current_version_id)
+        if version is not None:
+            data['content'] = version.content
+            data['current_version_number'] = version.version_number
+    return data
+
+
+def section_tree(report_id):
+    """返回章节树（章→子节两级嵌套）。"""
+    rows = ReportSection.query.filter_by(report_id=report_id).order_by(
+        ReportSection.section_code.asc(), ReportSection.section_order.asc()).all()
+    by_parent = {}
+    for row in rows:
+        by_parent.setdefault(row.parent_section_id, []).append(row)
+    tree = []
+    for chapter in by_parent.get(None, []):
+        node = section_to_dict(chapter)
+        node['children'] = [section_to_dict(sub) for sub in by_parent.get(chapter.id, [])]
+        tree.append(node)
+    return tree
+
+
+# ---- 章节 ----
+
+def _section_or_error(section_id):
+    section = ReportSection.query.get(section_id)
+    if section is None:
+        raise ReportError('章节不存在', 404)
+    return section
+
+
+def create_section(report_id, payload):
+    """新增章节（可挂在某章下作为子节，section_code 自动编号）。"""
+    report = get_report_or_error(report_id)
+    title = (payload.get('section_title') or '').strip()
+    if not title:
+        raise ReportError('章节标题不能为空')
+    parent_id = payload.get('parent_section_id')
+    if parent_id is not None:
+        parent = _section_or_error(parent_id)
+        if parent.report_id != report.id:
+            raise ReportError('父章节不属于该报告')
+        if parent.parent_section_id is not None:
+            raise ReportError('首期只支持两级章节结构（章→节）')
+        siblings = ReportSection.query.filter_by(parent_section_id=parent.id).count()
+        code = '%s.%d' % (parent.section_code, siblings + 1)
+        order = siblings + 1
+    else:
+        siblings = ReportSection.query.filter(
+            ReportSection.report_id == report.id,
+            ReportSection.parent_section_id.is_(None)).count()
+        code = str(siblings + 1)
+        order = siblings + 1
+    section = ReportSection(
+        project_id=report.project_id,
+        report_id=report.id,
+        parent_section_id=parent_id,
+        section_code=code,
+        section_title=title,
+        section_order=order,
+        section_status='待编制',
+    )
+    db.session.add(section)
+    db.session.commit()
+    return section
+
+
+def update_section(section_id, payload):
+    """编辑章节标题/顺序/所需输入；状态流转走 change_section_status。"""
+    section = _section_or_error(section_id)
+    if 'section_title' in payload:
+        title = (payload.get('section_title') or '').strip()
+        if not title:
+            raise ReportError('章节标题不能为空')
+        section.section_title = title
+    if 'section_order' in payload:
+        section.section_order = int(payload['section_order'])
+    if 'required_inputs' in payload:
+        section.required_inputs = json.dumps(payload['required_inputs'], ensure_ascii=False)
+    db.session.commit()
+    return section
+
+
+def change_section_status(section_id, new_status):
+    """章节状态流转（REPORT-001 §4.2 状态机），非法流转报错。"""
+    section = _section_or_error(section_id)
+    if new_status not in SECTION_STATUSES:
+        raise ReportError('未知章节状态：%s' % new_status)
+    allowed = _ALLOWED_SECTION_TRANSITIONS.get(section.section_status, set())
+    if new_status not in allowed:
+        raise ReportError('章节状态不允许从 %s 变更为 %s（允许：%s）'
+                          % (section.section_status, new_status,
+                             '、'.join(sorted(allowed)) or '无'))
+    section.section_status = new_status
+    db.session.commit()
+    return section
+
+
+def delete_section(section_id):
+    """删除章节：有子章节或已锁定时拒绝；有版本时一并保留版本行（版本表随 section_id 删除）。"""
+    section = _section_or_error(section_id)
+    if section.section_status == '已锁定':
+        raise ReportError('已锁定章节不可删除')
+    children = ReportSection.query.filter_by(parent_section_id=section.id).count()
+    if children:
+        raise ReportError('该章节包含子章节，请先删除子章节')
+    ReportSectionVersion.query.filter_by(section_id=section.id).delete()
+    db.session.delete(section)
+    db.session.commit()
+    return section.id
+
+
+# ---- 版本（DEC-001 附录C 口径3：每次保存均落新版本） ----
+
+def save_section_version(section_id, payload, created_by=None, generated_by_task_id=None):
+    """保存章节内容为新的工作版本（Vn+1），并更新章节当前版本指针。
+
+    source_reference：JSON 数组，元素形如
+      {"type": "fact"|"file"|"calculation", "ref_id": int, "label": str}
+    AI 生成时 section 状态自动流转为 AI初稿完成（从编制中）。
+    """
+    section = _section_or_error(section_id)
+    content = payload.get('content')
+    if content is None:
+        raise ReportError('章节内容不能为空')
+    last = ReportSectionVersion.query.filter_by(section_id=section.id).order_by(
+        ReportSectionVersion.version_number.desc()).first()
+    version = ReportSectionVersion(
+        section_id=section.id,
+        version_number=(last.version_number + 1) if last else 1,
+        content=content,
+        content_format=payload.get('content_format') or 'markdown',
+        source_reference=json.dumps(payload.get('source_reference') or [], ensure_ascii=False),
+        generated_by_task_id=generated_by_task_id,
+        change_summary=(payload.get('change_summary') or '')[:300],
+        review_status='未审核',
+        created_by=created_by,
+    )
+    db.session.add(version)
+    db.session.flush()
+    section.current_version_id = version.id
+    # AI 任务产出版本 → 章节进入 AI初稿完成；人工保存 → 编制中（保持人工在环）
+    if generated_by_task_id and section.section_status in ('编制中', '待编制'):
+        section.section_status = 'AI初稿完成'
+    elif not generated_by_task_id and section.section_status in ('待编制', '退回修改'):
+        section.section_status = '编制中'
+    db.session.commit()
+    return version
+
+
+def version_to_dict(version):
+    return {
+        'id': version.id,
+        'section_id': version.section_id,
+        'version_number': version.version_number,
+        'content': version.content,
+        'content_format': version.content_format,
+        'source_reference': json.loads(version.source_reference) if version.source_reference else [],
+        'generated_by_task_id': version.generated_by_task_id,
+        'change_summary': version.change_summary,
+        'review_status': version.review_status,
+        'created_by': version.created_by,
+        'created_at': version.created_at.isoformat() + 'Z' if version.created_at else None,
+    }
+
+
+def list_section_versions(section_id):
+    rows = ReportSectionVersion.query.filter_by(section_id=section_id).order_by(
+        ReportSectionVersion.version_number.desc()).all()
+    return [version_to_dict(v) for v in rows]
+
+
+def restore_section_version(section_id, version_id, created_by=None):
+    """把某个历史版本内容恢复为新的工作版本（不删除、不回写历史版本）。"""
+    section = _section_or_error(section_id)
+    if section.section_status == '已锁定':
+        raise ReportError('已锁定章节不可恢复版本')
+    version = ReportSectionVersion.query.get(version_id)
+    if version is None or version.section_id != section.id:
+        raise ReportError('版本不存在或不属于该章节')
+    return save_section_version(
+        section_id,
+        {'content': version.content, 'content_format': version.content_format,
+         'change_summary': '恢复自 V%d' % version.version_number},
+        created_by=created_by,
+    )
+
+
+# ---- 报告状态 ----
+
+def change_report_status(report_id, new_status):
+    if new_status not in REPORT_STATUSES:
+        raise ReportError('未知报告状态：%s' % new_status)
+    report = get_report_or_error(report_id)
+    allowed = _ALLOWED_REPORT_TRANSITIONS.get(report.report_status, set())
+    if new_status not in allowed:
+        raise ReportError('报告状态不允许从 %s 变更为 %s（允许：%s）'
+                          % (report.report_status, new_status,
+                             '、'.join(sorted(allowed)) or '无'))
+    report.report_status = new_status
+    db.session.commit()
+    return report

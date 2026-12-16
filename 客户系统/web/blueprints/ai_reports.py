@@ -1,0 +1,295 @@
+"""阶段 5：报告与章节编制 API（DATA-001 §3.8–3.9、REPORT-001、DEC-001 附录C）。
+
+会话鉴权侧（浏览器登录用户）：
+- POST /api/ai/projects/<id>/reports —— 创建报告并按 304号大纲初始化章节树（限管理员/项目负责人）；
+- GET  /api/ai/projects/<id>/reports —— 报告列表；
+- GET  /api/ai/reports/<id> —— 报告详情（含章节树）；
+- PATCH /api/ai/reports/<id>/status —— 报告整体状态流转（限管理员/项目负责人）；
+- POST /api/ai/reports/<id>/sections —— 新增章节；
+- PATCH /api/ai/sections/<sid> —— 编辑章节标题/顺序/所需输入；
+- POST /api/ai/sections/<sid>/status —— 章节状态流转；
+- DELETE /api/ai/sections/<sid> —— 删除叶子章节；
+- POST /api/ai/sections/<sid>/versions —— 保存内容落新版本（Markdown，每次保存均落版本）；
+- GET  /api/ai/sections/<sid>/versions —— 版本列表；
+- POST /api/ai/sections/<sid>/versions/<vid>/restore —— 恢复历史版本为新工作版本。
+
+红线：
+- AI 任务产出的章节内容一律为草稿，人工审核通过前不得成为已审核状态；
+- AI 服务身份不提供本蓝图任何端点（报告状态由业务系统用户管理）。
+"""
+
+from flask import Blueprint, jsonify, request
+from flask_login import current_user, login_required
+
+from web.extensions import db
+from web.models import Project
+from web.security import can_upload_project_files, can_view_project_files
+from web.services import report_service
+from web.services.report_service import ReportError
+
+ai_reports_bp = Blueprint('ai_reports', __name__, url_prefix='/api/ai')
+
+
+def _error(message, status=400):
+    return jsonify({'success': False, 'error': message}), status
+
+
+def _guard_error(error):
+    db.session.rollback()
+    return _error(str(error), getattr(error, 'status', 400))
+
+
+def _project_with_write_or_error(project_id):
+    """报告编制写操作：限管理员/项目负责人，且具备项目上传权限。"""
+    project = Project.query.get(project_id)
+    if project is None:
+        return None, _error('项目不存在', 404)
+    if current_user.role not in ('admin', 'engineer') or not can_upload_project_files(current_user, project):
+        return None, _error('仅管理员或项目负责人可操作报告编制', 403)
+    return project, None
+
+
+def _report_for_user(report_id):
+    report = report_service.get_report_or_error(report_id)
+    project = Project.query.get(report.project_id)
+    if not can_view_project_files(current_user, project):
+        raise ReportError('无权限访问该报告', 403)
+    return report, project
+
+
+@ai_reports_bp.route('/projects/<int:project_id>/reports', methods=['POST'])
+@login_required
+def create_report_api(project_id):
+    project, error = _project_with_write_or_error(project_id)
+    if error:
+        return error
+    try:
+        report, _ = report_service.create_report(project_id, request.get_json(silent=True) or {},
+                                                 created_by=current_user.id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': report_service.report_to_dict(report)}), 201
+
+
+@ai_reports_bp.route('/projects/<int:project_id>/reports', methods=['GET'])
+@login_required
+def list_reports_api(project_id):
+    from web.report_models import Report
+    project = Project.query.get(project_id)
+    if project is None:
+        return _error('项目不存在', 404)
+    if not can_view_project_files(current_user, project):
+        return _error('无权限查看该项目报告', 403)
+    rows = Report.query.filter_by(project_id=project_id).order_by(Report.id.desc()).all()
+    return jsonify({'success': True, 'data': [report_service.report_to_dict(r) for r in rows]})
+
+
+@ai_reports_bp.route('/reports/<int:report_id>', methods=['GET'])
+@login_required
+def report_detail_api(report_id):
+    try:
+        report, _ = _report_for_user(report_id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': {
+        'report': report_service.report_to_dict(report),
+        'sections': report_service.section_tree(report.id),
+    }})
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/status', methods=['PATCH'])
+@login_required
+def report_status_api(report_id):
+    try:
+        report, project = _report_for_user(report_id)
+    except ReportError as err:
+        return _guard_error(err)
+    if current_user.role not in ('admin', 'engineer') or not can_upload_project_files(current_user, project):
+        return _error('仅管理员或项目负责人可变更报告状态', 403)
+    payload = request.get_json(silent=True) or {}
+    try:
+        report = report_service.change_report_status(report_id, payload.get('report_status'))
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': report_service.report_to_dict(report)})
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/sections', methods=['POST'])
+@login_required
+def create_section_api(report_id):
+    try:
+        report, project = _report_for_user(report_id)
+    except ReportError as err:
+        return _guard_error(err)
+    if current_user.role not in ('admin', 'engineer') or not can_upload_project_files(current_user, project):
+        return _error('仅管理员或项目负责人可编辑章节结构', 403)
+    try:
+        section = report_service.create_section(report_id, request.get_json(silent=True) or {})
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': report_service.section_to_dict(section)}), 201
+
+
+@ai_reports_bp.route('/sections/<int:section_id>', methods=['PATCH'])
+@login_required
+def update_section_api(section_id):
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if not can_upload_project_files(current_user, project):
+            raise ReportError('仅管理员或项目负责人可编辑章节', 403)
+        section = report_service.update_section(section_id, request.get_json(silent=True) or {})
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': report_service.section_to_dict(section)})
+
+
+@ai_reports_bp.route('/sections/<int:section_id>/status', methods=['POST'])
+@login_required
+def section_status_api(section_id):
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if current_user.role not in ('admin', 'engineer') or not can_upload_project_files(current_user, project):
+            raise ReportError('仅管理员或项目负责人可变更章节状态', 403)
+        payload = request.get_json(silent=True) or {}
+        section = report_service.change_section_status(section_id, payload.get('section_status'))
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': report_service.section_to_dict(section)})
+
+
+@ai_reports_bp.route('/sections/<int:section_id>', methods=['DELETE'])
+@login_required
+def delete_section_api(section_id):
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if current_user.role not in ('admin', 'engineer') or not can_upload_project_files(current_user, project):
+            raise ReportError('仅管理员或项目负责人可删除章节', 403)
+        section_id = report_service.delete_section(section_id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': {'deleted_section_id': section_id}})
+
+
+@ai_reports_bp.route('/sections/<int:section_id>/versions', methods=['POST'])
+@login_required
+def save_section_version_api(section_id):
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if current_user.role not in ('admin', 'engineer') or not can_upload_project_files(current_user, project):
+            raise ReportError('仅管理员或项目负责人可保存章节内容', 403)
+        if section.section_status == '已锁定':
+            raise ReportError('已锁定章节不可编辑')
+        version = report_service.save_section_version(
+            section_id, request.get_json(silent=True) or {}, created_by=current_user.id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': report_service.version_to_dict(version)}), 201
+
+
+@ai_reports_bp.route('/sections/<int:section_id>/versions', methods=['GET'])
+@login_required
+def list_versions_api(section_id):
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if not can_view_project_files(current_user, project):
+            raise ReportError('无权限查看该章节', 403)
+        rows = report_service.list_section_versions(section_id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': rows})
+
+
+@ai_reports_bp.route('/sections/<int:section_id>/versions/<int:version_id>/restore', methods=['POST'])
+@login_required
+def restore_version_api(section_id, version_id):
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if current_user.role not in ('admin', 'engineer') or not can_upload_project_files(current_user, project):
+            raise ReportError('仅管理员或项目负责人可恢复版本', 403)
+        version = report_service.restore_section_version(section_id, version_id,
+                                                         created_by=current_user.id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': report_service.version_to_dict(version)}), 201
+
+
+# ---- 人工审核（DATA-001 §3.10：审核记录保留历史） ----
+
+@ai_reports_bp.route('/sections/<int:section_id>/versions/<int:version_id>/review', methods=['POST'])
+@login_required
+def review_version_api(section_id, version_id):
+    """人工审核章节版本：通过 / 退回修改 / 需要补充资料。限管理员或该项目创建者。"""
+    from web.services import report_review_service
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if not (current_user.role == 'admin' or project.user_id == current_user.id):
+            raise ReportError('只有管理员或该项目创建者可以审核章节', 403)
+        record, section = report_review_service.review_section_version(
+            section_id, version_id, current_user.id, request.get_json(silent=True) or {})
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': {
+        'review_record_id': record.id,
+        'section': report_service.section_to_dict(section),
+    }})
+
+
+# ---- 数据依赖索引与影响标记（REPORT-001 §6、DEC-001 附录C 口径4） ----
+
+@ai_reports_bp.route('/sections/<int:section_id>/dependencies', methods=['GET'])
+@login_required
+def list_dependencies_api(section_id):
+    from web.services import report_review_service
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if not can_view_project_files(current_user, project):
+            raise ReportError('无权限查看该章节', 403)
+        rows = report_review_service.list_dependencies(section_id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': rows})
+
+
+@ai_reports_bp.route('/sections/<int:section_id>/dependencies', methods=['POST'])
+@login_required
+def add_dependency_api(section_id):
+    from web.services import report_review_service
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if current_user.role not in ('admin', 'engineer') or not can_upload_project_files(current_user, project):
+            raise ReportError('仅管理员或项目负责人可登记依赖', 403)
+        dep = report_review_service.add_dependency(section_id, request.get_json(silent=True) or {})
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True,
+                    'data': report_review_service.dependency_to_dict(dep)}), 201
+
+
+@ai_reports_bp.route('/dependencies/<int:dep_id>/resolve', methods=['POST'])
+@login_required
+def resolve_dependency_api(dep_id):
+    """人工确认影响状态（确认受影响/待重新计算/待重新编制/排除/已重新审核）。"""
+    from web.services import report_review_service
+    try:
+        dep = report_review_service.SectionDataDependency.query.get(dep_id)  # noqa
+        if dep is None:
+            raise ReportError('依赖记录不存在', 404)
+        section = report_service._section_or_error(dep.section_id)
+        project = Project.query.get(section.project_id)
+        if not (current_user.role == 'admin' or project.user_id == current_user.id):
+            raise ReportError('只有管理员或该项目创建者可以确认影响', 403)
+        dep = report_review_service.resolve_dependency(dep_id, current_user.id,
+                                                       request.get_json(silent=True) or {})
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True,
+                    'data': report_review_service.dependency_to_dict(dep)})

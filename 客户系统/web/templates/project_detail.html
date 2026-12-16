@@ -336,6 +336,33 @@
     </div>
 
     {% if role != 'visitor' %}
+    <!-- 报告编制（阶段5：304号大纲初始化 + 章节版本管理） -->
+    <div class="info-card" id="reportCard">
+        <div class="info-header">
+            <i class="bi bi-file-earmark-text"></i> 报告编制
+            <small class="text-muted" style="float:right;">章节内容为草稿，须人工审核后才算已审核</small>
+        </div>
+        <div class="info-body">
+            {% set report_can_manage = current_user.role in ('admin', 'engineer') %}
+            <div class="d-flex gap-2 align-items-center mb-3">
+                <select id="reportSelect" class="form-select form-select-sm" style="max-width:360px;" onchange="loadReportTree(this.value)">
+                    <option value="">— 选择报告 —</option>
+                </select>
+                {% if report_can_manage %}
+                <select id="reportTemplate" class="form-select form-select-sm" style="max-width:220px;">
+                    <option value="government">304号·政府投资项目大纲</option>
+                    <option value="enterprise">304号·企业投资项目大纲</option>
+                </select>
+                <input id="reportName" class="form-control form-control-sm" style="max-width:240px;" placeholder="报告名称">
+                <button class="btn btn-sm btn-primary" onclick="createReport()">创建报告</button>
+                {% endif %}
+            </div>
+            <div id="reportTreeWrap"><p class="text-muted mb-0">请选择或创建报告。</p></div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if role != 'visitor' %}
     <!-- 项目日志 -->
     <div class="info-card">
         <div class="info-header"><i class="bi bi-clock-history"></i> 操作日志</div>
@@ -683,6 +710,106 @@
         else alert(result.error || '确认失败');
     };
     document.getElementById('calcs-tab').addEventListener('shown.bs.tab', loadProjectCalcs);
+
+    // ---- 报告编制分区（阶段5） ----
+    const _SECTION_STATUS_BADGE = {
+        '待编制': 'bg-secondary', '待资料': 'bg-warning text-dark', '编制中': 'bg-primary',
+        'AI初稿完成': 'bg-info text-dark', 'AI审查中': 'bg-info text-dark',
+        '待人工审核': 'bg-warning text-dark', '退回修改': 'bg-danger', '已审核': 'bg-success', '已锁定': 'bg-dark'
+    };
+    async function loadReports() {
+        const select = document.getElementById('reportSelect');
+        if (!select) return;
+        try {
+            const response = await fetch('/api/ai/projects/{{ p.id }}/reports');
+            const result = await response.json();
+            if (!response.ok || !result.success) return;
+            select.innerHTML = '<option value="">— 选择报告 —</option>' +
+                result.data.map(r => '<option value="' + r.id + '">' + r.report_name
+                    + '（' + r.report_status + ' ' + (r.current_version || '') + '）</option>').join('');
+        } catch (err) { /* 首次加载失败静默，用户可手动刷新 */ }
+    }
+    async function createReport() {
+        const name = document.getElementById('reportName').value.trim();
+        if (!name) { alert('请输入报告名称'); return; }
+        const template = document.getElementById('reportTemplate').value;
+        const response = await fetch('/api/ai/projects/{{ p.id }}/reports', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({report_name: name, template_type: template})});
+        const result = await response.json();
+        if (response.ok && result.success) { document.getElementById('reportName').value = ''; await loadReports(); document.getElementById('reportSelect').value = result.data.id; loadReportTree(result.data.id); }
+        else alert(result.error || '创建失败');
+    }
+    function sectionNodeHtml(s) {
+        const badge = _SECTION_STATUS_BADGE[s.section_status] || 'bg-secondary';
+        let html = '<div class="border rounded p-2 mb-2" style="background:rgba(0,0,0,0.02);">'
+            + '<div class="d-flex align-items-center gap-2">'
+            + '<span class="fw-bold">' + s.section_code + ' ' + s.section_title + '</span>'
+            + '<span class="badge ' + badge + '">' + s.section_status + '</span>';
+        html += '</div><div style="margin-left:1.25rem;">';
+        (s.children || []).forEach(function(sub) {
+            const sb = _SECTION_STATUS_BADGE[sub.section_status] || 'bg-secondary';
+            html += '<div class="d-flex align-items-center gap-2 mt-1">'
+                + '<small>' + sub.section_code + ' ' + sub.section_title + '</small>'
+                + '<span class="badge ' + sb + '">' + sub.section_status + '</span>'
+                + '<a href="javascript:void(0)" class="small" onclick="viewSection(' + sub.id + ')">查看</a>'
+                {% if report_can_manage %}
+                + '<a href="javascript:void(0)" class="small" onclick="editSection(' + sub.id + ')">编辑</a>'
+                {% endif %}
+                + '</div>'
+                + '<div id="sectionView' + sub.id + '" class="mt-1" style="display:none;"></div>';
+        });
+        html += '</div></div>';
+        return html;
+    }
+    async function loadReportTree(reportId) {
+        const wrap = document.getElementById('reportTreeWrap');
+        if (!reportId) { wrap.innerHTML = '<p class="text-muted mb-0">请选择或创建报告。</p>'; return; }
+        try {
+            const response = await fetch('/api/ai/reports/' + reportId);
+            const result = await response.json();
+            if (!response.ok || !result.success) { wrap.innerHTML = '<p class="text-danger mb-0">' + (result.error || '加载失败') + '</p>'; return; }
+            wrap.innerHTML = result.data.sections.map(sectionNodeHtml).join('');
+        } catch (err) { wrap.innerHTML = '<p class="text-danger mb-0">加载失败：' + err + '</p>'; }
+    }
+    async function viewSection(sectionId) {
+        const box = document.getElementById('sectionView' + sectionId);
+        if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+        box.style.display = 'block';
+        const response = await fetch('/api/ai/sections/' + sectionId + '/versions');
+        const result = await response.json();
+        if (!response.ok || !result.success) { box.innerHTML = '<small class="text-danger">' + (result.error || '加载失败') + '</small>'; return; }
+        const versions = result.data;
+        if (!versions.length) { box.innerHTML = '<small class="text-muted">暂无版本内容。</small>'; return; }
+        const current = versions[0];
+        const rows = versions.map(v => '<span class="badge bg-light text-dark border">V' + v.version_number + ' · ' + v.review_status + '</span>').join(' ');
+        box.innerHTML = '<div class="mb-1">' + rows + '</div>'
+            + '<pre class="border rounded p-2 bg-white" style="max-height:260px;overflow:auto;white-space:pre-wrap;font-size:0.82rem;">' + (current.content || '').replace(/</g, '&lt;') + '</pre>';
+    }
+    async function editSection(sectionId) {
+        const box = document.getElementById('sectionView' + sectionId);
+        box.style.display = 'block';
+        box.innerHTML = '<textarea id="sectionEdit' + sectionId + '" class="form-control form-control-sm" rows="8"></textarea>'
+            + '<div class="mt-1"><button class="btn btn-sm btn-primary" onclick="saveSection(' + sectionId + ')">保存为新版本</button> '
+            + '<button class="btn btn-sm btn-secondary" onclick="loadReportTree(document.getElementById(\'reportSelect\').value)">取消</button></div>';
+        let current = '';
+        try {
+            const response = await fetch('/api/ai/sections/' + sectionId + '/versions');
+            const result = await response.json();
+            if (response.ok && result.success && result.data.length) current = result.data[0].content || '';
+        } catch (err) { /* 无版本时编辑空内容 */ }
+        document.getElementById('sectionEdit' + sectionId).value = current;
+    }
+    async function saveSection(sectionId) {
+        const content = document.getElementById('sectionEdit' + sectionId).value;
+        if (!content.trim()) { alert('内容不能为空'); return; }
+        const response = await fetch('/api/ai/sections/' + sectionId + '/versions', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({content: content})});
+        const result = await response.json();
+        if (response.ok && result.success) { alert('已保存为新版本 V' + result.data.version_number); loadReportTree(document.getElementById('reportSelect').value); }
+        else alert(result.error || '保存失败');
+    }
+    loadReports();
 
     // 事实确认/退回待确认
     window.factAction = async function(factId, action) {
