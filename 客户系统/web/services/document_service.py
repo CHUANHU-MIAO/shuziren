@@ -159,13 +159,17 @@ def parse_attachment(attachment_id, actor_username=None):
         with open(text_path, 'w', encoding='utf-8') as handle:
             handle.write(result.get('text') or '')
         with open(json_path, 'w', encoding='utf-8') as handle:
+            structured = result.get('structured') or {}
             json.dump({
                 'parser_type': result.get('parser_type'),
                 'parser_version': result.get('parser_version'),
                 'page_count': result.get('page_count'),
                 'needs_ocr': result.get('needs_ocr'),
+                'ocr_confidence_avg': structured.get('ocr_confidence_avg'),
+                'ocr_confidence_min': structured.get('ocr_confidence_min'),
+                'error_message': result.get('error_message'),
                 'chunks': result.get('chunks') or [],
-                'structured': result.get('structured') or {},
+                'structured': structured,
             }, handle, ensure_ascii=False, default=str)
         upload_folder = os.path.abspath(current_app.config['UPLOAD_FOLDER'])
         task.extracted_content_reference = os.path.relpath(text_path, upload_folder).replace('\\', '/')
@@ -197,6 +201,9 @@ def load_parse_result(task):
         'text': '',
         'structured': None,
         'parsed_metadata': None,
+        'ocr_confidence_avg': None,
+        'ocr_confidence_min': None,
+        'error_message': None,
         'extracted_content_reference': task.extracted_content_reference,
         'structured_result_reference': task.structured_result_reference,
     }
@@ -220,6 +227,10 @@ def load_parse_result(task):
                 parsed = json.loads(content)
                 result['parsed_metadata'] = parsed
                 result['structured'] = parsed.get('structured') if isinstance(parsed, dict) else None
+                if isinstance(parsed, dict):
+                    result['ocr_confidence_avg'] = parsed.get('ocr_confidence_avg')
+                    result['ocr_confidence_min'] = parsed.get('ocr_confidence_min')
+                    result['error_message'] = parsed.get('error_message')
             except ValueError:
                 result['structured'] = None
         else:

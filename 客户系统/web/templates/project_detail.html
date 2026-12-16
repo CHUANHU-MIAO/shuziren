@@ -208,6 +208,7 @@
                         <td><small>{% if task.error_message %}<span class="text-danger">{{ task.error_message }}</span>{% elif task.result_summary %}{{ task.result_summary[:160] }}{% else %}—{% endif %}</small></td>
                         <td><small class="text-muted">{{ task.created_at.strftime('%m-%d %H:%M') if task.created_at else '—' }}</small></td>
                         <td>
+                            <button class="btn btn-sm btn-outline-info" onclick="showCitations({{ task.id }})">引用</button>
                             {% if can_manage_ai %}
                                 {% if task.status in ('待执行', '排队中', '等待人工') %}
                                 <button class="btn btn-sm btn-outline-danger" onclick="aiTaskAction({{ task.id }}, 'cancel')">取消</button>
@@ -228,6 +229,102 @@
             {% else %}
             <p class="text-muted mb-0">暂无 AI 任务。</p>
             {% endif %}
+        </div>
+        <!-- 引用展示面板（阶段3：知识来源/版本/有效性/命中片段） -->
+        <div class="info-body d-none" id="citationPanel" style="border-top:1px solid #eee;">
+            <h6 class="mb-3"><i class="bi bi-link-45deg"></i> 任务引用与知识来源 <span id="citationTaskLabel" class="text-muted"></span></h6>
+            <div id="citationContent"></div>
+        </div>
+    </div>
+
+    <!-- 资料与事实（同页分区，不新建页面） -->
+    <div class="info-card" id="factsCard">
+        <div class="info-header">
+            <i class="bi bi-collection"></i> 资料与事实
+            <small class="float-end text-muted">候选事实需人工确认，AI 推断不自动成为正式事实</small>
+        </div>
+        <div class="info-body">
+            <ul class="nav nav-tabs mb-3" id="factsTabs" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" id="docs-tab" data-bs-toggle="tab" data-bs-target="#docsPane" type="button">已解析资料</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="facts-tab" data-bs-toggle="tab" data-bs-target="#factsPane" type="button">候选事实</button>
+                </li>
+            </ul>
+            <div class="tab-content">
+                <div class="tab-pane fade show active" id="docsPane">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                            <thead><tr><th>文件</th><th>解析状态</th><th>OCR 置信度</th><th>失败原因</th>{% if role != 'visitor' %}<th>操作</th>{% endif %}</tr></thead>
+                            <tbody>
+                            {% set has_doc = false %}
+                            {% for att in attachments if doc_index_by_file.get(att.id) %}
+                            {% set has_doc = true %}
+                            {% set ds = document_status_by_file.get(att.id) or {} %}
+                            <tr>
+                                <td><small>{{ att.filename }}</small></td>
+                                <td><span class="badge {% if ds.parse_status == '已完成' %}bg-success{% elif ds.parse_status in ('失败','需OCR') %}bg-danger{% else %}bg-secondary{% endif %}">{{ ds.parse_status|default('待解析') }}</span></td>
+                                <td><small>{% if ds.ocr_confidence_avg is not none %}均值 {{ ds.ocr_confidence_avg }} / 最低 {{ ds.ocr_confidence_min }}{% else %}—{% endif %}</small></td>
+                                <td><small class="text-danger">{{ ds.error_message|default('') }}</small></td>
+                                {% if role != 'visitor' %}
+                                <td>
+                                    {% if ds.parse_status in ('失败', '需OCR') %}
+                                    <button class="btn btn-sm btn-outline-primary" onclick="reparseFile({{ att.id }})">重试解析</button>
+                                    {% endif %}
+                                </td>
+                                {% endif %}
+                            </tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                        {% if not has_doc %}<p class="text-muted mb-0">暂无已解析资料，可在项目附件区上传后发起解析。</p>{% endif %}
+                    </div>
+                </div>
+                <div class="tab-pane fade" id="factsPane">
+                    {% if project_facts %}
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                            <thead><tr><th>事实名称</th><th>值</th><th>来源文件 / 位置</th><th>状态</th>{% if role != 'visitor' %}<th>操作</th>{% endif %}</tr></thead>
+                            <tbody>
+                            {% for fact in project_facts %}
+                            {% set fact_can_manage = current_user.role == 'admin' or current_user.id == p.user_id %}
+                            <tr>
+                                <td><span class="fw-bold">{{ fact.fact_name }}</span><br><small class="text-muted">{{ fact.fact_type or '—' }}</small></td>
+                                <td><small>{{ fact.fact_value|default('—') }} {{ fact.unit or '' }}</small></td>
+                                <td>
+                                    <small class="text-muted">
+                                        {% if fact.source_file_id %}
+                                            {{ (attachments|selectattr('id','equalto',fact.source_file_id)|map(attribute='filename')|first) or '文件 #' ~ fact.source_file_id }}
+                                        {% else %}来源待确认{% endif %}
+                                        / {{ fact.source_location or '位置待确认' }}
+                                    </small>
+                                </td>
+                                <td><span class="badge {% if fact.verification_status == '已确认' %}bg-success{% else %}bg-warning text-dark{% endif %}" id="factStatus{{ fact.id }}">{{ fact.verification_status }}</span></td>
+                                {% if role != 'visitor' %}
+                                <td>
+                                    {% if fact_can_manage %}
+                                        {% if fact.verification_status != '已确认' %}
+                                        <button class="btn btn-sm btn-outline-success" onclick="factAction({{ fact.id }}, 'verify')">确认</button>
+                                        {% else %}
+                                        <button class="btn btn-sm btn-outline-secondary" onclick="factAction({{ fact.id }}, 'revert')">退回待确认</button>
+                                        {% endif %}
+                                        <button class="btn btn-sm btn-outline-primary" onclick="editFact({{ fact.id }})">编辑</button>
+                                    {% else %}
+                                        <small class="text-muted">只读</small>
+                                    {% endif %}
+                                </td>
+                                {% endif %}
+                            </tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <p class="text-muted mb-0">暂无候选事实。可通过「项目事实提取（WF-FACT）」AI 任务生成。</p>
+                    {% endif %}
+                </div>
+            </div>
         </div>
     </div>
 
@@ -436,6 +533,107 @@
             alert('解析请求失败');
             button.innerHTML = original;
             button.disabled = false;
+        }
+    };
+
+    // 阶段3：展示任务引用（只读，从工作流真实输出归一化，缺项显式留空）
+    window.showCitations = async function(taskId) {
+        const panel = document.getElementById('citationPanel');
+        const content = document.getElementById('citationContent');
+        const label = document.getElementById('citationTaskLabel');
+        content.textContent = '加载中...';
+        panel.classList.remove('d-none');
+        try {
+            const response = await fetch('/api/ai/tasks/' + taskId);
+            const result = await response.json();
+            if (!response.ok || !result.success) { content.textContent = result.error || '加载失败'; return; }
+            const data = result.data;
+            label.textContent = '（任务 #' + taskId + ' · ' + (data.status || '') + '）';
+            content.textContent = '';
+
+            const cite = data.citations || {items: [], text_sources: [], note: ''};
+            if (cite.items && cite.items.length) {
+                const h = document.createElement('h6'); h.textContent = '检索命中引用：'; content.appendChild(h);
+                const t = document.createElement('table'); t.className = 'table table-sm';
+                const head = document.createElement('thead');
+                head.innerHTML = '<tr><th>来源/标题</th><th>版本文号</th><th>有效性</th><th>命中片段</th></tr>';
+                t.appendChild(head);
+                const tb = document.createElement('tbody');
+                cite.items.forEach(function(item) {
+                    const tr = document.createElement('tr');
+                    [item.title, item.version, item.validity, item.snippet].forEach(function(v) {
+                        const td = document.createElement('td');
+                        td.textContent = v || '—（输出未提供）';
+                        tr.appendChild(td);
+                    });
+                    tb.appendChild(tr);
+                });
+                t.appendChild(tb); content.appendChild(t);
+            }
+            if (cite.text_sources && cite.text_sources.length) {
+                const h2 = document.createElement('h6'); h2.textContent = '文本来源说明：'; content.appendChild(h2);
+                cite.text_sources.forEach(function(s) {
+                    const p = document.createElement('p'); p.className = 'small text-muted';
+                    p.textContent = s.label + '：' + s.text; content.appendChild(p);
+                });
+            }
+            const note = document.createElement('p'); note.className = 'small text-warning';
+            note.textContent = cite.note || ''; content.appendChild(note);
+
+            const kb = data.knowledge_base || {sources: [], note: ''};
+            const h3 = document.createElement('h6'); h3.textContent = '当前知识库收录来源（非本次命中）：'; content.appendChild(h3);
+            const ul = document.createElement('ul');
+            (kb.sources || []).forEach(function(src) {
+                const li = document.createElement('li'); li.className = 'small';
+                li.textContent = src.name + '｜' + src.version + '｜' + src.validity;
+                ul.appendChild(li);
+            });
+            content.appendChild(ul);
+            if (kb.policy_standard_lookup) {
+                const p2 = document.createElement('p'); p2.className = 'small text-muted';
+                p2.textContent = '政策标准查询渠道：' + kb.policy_standard_lookup.name + ' — ' + kb.policy_standard_lookup.role;
+                content.appendChild(p2);
+            }
+            const note2 = document.createElement('p'); note2.className = 'small text-muted';
+            note2.textContent = kb.note || ''; content.appendChild(note2);
+        } catch (err) {
+            content.textContent = '加载引用失败：' + err;
+        }
+    };
+
+    // 资料与事实分区：重试解析（复用上方解析接口）
+    window.reparseFile = async function(fileId) {
+        const btn = event && event.target ? event.target : null;
+        await window.parseAttachment(fileId, btn || {disabled: false, innerHTML: '', set innerHTML(v) {}, set disabled(v) {}});
+    };
+
+    // 事实确认/退回待确认
+    window.factAction = async function(factId, action) {
+        if (action === 'verify' && !confirm('确认该事实为正式事实？')) return;
+        if (action === 'revert' && !confirm('退回为待确认？')) return;
+        const response = await fetch('/api/ai/facts/' + factId + '/' + action, {method: 'POST'});
+        const result = await response.json();
+        if (response.ok && result.success) {
+            window.location.reload();
+        } else {
+            alert(result.error || '操作失败');
+        }
+    };
+
+    // 事实编辑：原地提示输入新值，PATCH 到事实 API
+    window.editFact = async function(factId) {
+        const newValue = prompt('输入新的事实值（留空取消）：');
+        if (newValue === null || newValue === '') return;
+        const response = await fetch('/api/ai/facts/' + factId, {
+            method: 'PATCH',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({fact_value: newValue})
+        });
+        const result = await response.json();
+        if (response.ok && result.success) {
+            window.location.reload();
+        } else {
+            alert(result.error || '编辑失败');
         }
     };
 </script>

@@ -10,6 +10,7 @@ from web.security import can_upload_project_files, can_view_project_files
 from web.services.project_fact_service import (
     create_fact,
     fact_to_dict,
+    revert_fact,
     update_fact,
     verify_fact,
 )
@@ -96,4 +97,19 @@ def verify_fact_api(fact_id):
     ):
         return _error('只有管理员或该项目创建者可以确认项目事实', 403)
     fact = verify_fact(fact, current_user.id)
+    return jsonify({'success': True, 'data': fact_to_dict(fact)})
+
+
+@ai_facts_bp.route('/facts/<int:fact_id>/revert', methods=['POST'])
+@login_required
+def revert_fact_api(fact_id):
+    """已确认事实退回待确认；仅管理员或该项目创建者可执行。"""
+    fact, project, error = _fact_for_user(fact_id)
+    if error:
+        return error
+    if current_user.role not in ('admin', 'engineer') or not (
+        current_user.role == 'admin' or project.user_id == current_user.id
+    ):
+        return _error('只有管理员或该项目创建者可以退回项目事实', 403)
+    fact = revert_fact(fact)
     return jsonify({'success': True, 'data': fact_to_dict(fact)})

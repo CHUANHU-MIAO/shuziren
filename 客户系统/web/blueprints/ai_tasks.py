@@ -162,6 +162,12 @@ def task_detail_api(task_id):
         log_to_dict(log)
         for log in AiTaskLog.query.filter_by(task_id=task.id).order_by(AiTaskLog.created_at.asc()).all()
     ]
+    # 阶段3：引用归一化展示（只取自工作流真实输出，不造假引用）
+    from web.services.citation_service import knowledge_base_status, normalize_citations
+
+    outputs = _json_or_none(task.result_payload)
+    data['citations'] = normalize_citations(outputs if isinstance(outputs, dict) else None)
+    data['knowledge_base'] = knowledge_base_status()
     return jsonify({'success': True, 'data': data})
 
 

@@ -4,10 +4,11 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from flask_login import login_required, current_user
 from web.models import Project, User, Log, Attachment
 from web.ai_models import AiTask
-from web.document_models import ProjectDocumentIndex
+from web.document_models import ProjectDocumentIndex, ProjectFact, FileParseTask
 from web.extensions import db
 from sqlalchemy import func, case
 from web.services.project_service import get_index_statistics
+from web.services.document_service import load_parse_result
 
 projects_bp = Blueprint('projects', __name__)
 
@@ -311,6 +312,29 @@ def project_detail(project_id):
     ai_tasks = AiTask.query.filter_by(project_id=project.id).order_by(AiTask.created_at.desc()).limit(20).all()
     document_indexes = ProjectDocumentIndex.query.filter_by(project_id=project.id).order_by(ProjectDocumentIndex.id.asc()).all()
     doc_index_by_file = {row.file_id: row for row in document_indexes}
+    project_facts = ProjectFact.query.filter_by(project_id=project.id).order_by(
+        ProjectFact.updated_at.desc(), ProjectFact.id.desc()
+    ).limit(100).all()
+    parse_task_by_id = {
+        row.id: row for row in FileParseTask.query.filter_by(project_id=project.id).all()
+    }
+    # 供「资料与事实」分区展示：每个文件的解析状态、OCR 置信度与失败原因
+    document_status_by_file = {}
+    for index in document_indexes:
+        parse_task = parse_task_by_id.get(index.parse_task_id)
+        confidence_avg = None
+        confidence_min = None
+        if parse_task is not None:
+            parsed = load_parse_result(parse_task)
+            if parsed:
+                confidence_avg = parsed.get('ocr_confidence_avg')
+                confidence_min = parsed.get('ocr_confidence_min')
+        document_status_by_file[index.file_id] = {
+            'parse_status': index.parse_status,
+            'error_message': (parse_task.error_message if parse_task else None),
+            'ocr_confidence_avg': confidence_avg,
+            'ocr_confidence_min': confidence_min,
+        }
 
     is_owner = (current_user.id == project.user_id)
     can_edit = is_owner or (current_user.role == 'admin')
@@ -322,6 +346,9 @@ def project_detail(project_id):
                            logs=logs,
                            ai_tasks=ai_tasks,
                            doc_index_by_file=doc_index_by_file,
+                           project_facts=project_facts,
+                           parse_task_by_id=parse_task_by_id,
+                           document_status_by_file=document_status_by_file,
                            can_delete=can_delete,
                            can_edit=can_edit,
                            is_owner=is_owner,

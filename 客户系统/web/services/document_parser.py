@@ -55,14 +55,54 @@ def _configure_ocr(pytesseract):
     return lang, config
 
 
-def _ocr_pil_image(image):
+def _ocr_confidence(image, lang, config):
+    """尽量从 Tesseract 取逐词置信度，返回 (平均, 最小)。不可用返回 (None, None)。
+
+    置信度只作参考信号写入解析元数据，不影响 needs_ocr 判定，也不冒充识别准确度承诺。
+    """
+    try:
+        import pytesseract
+
+        data = pytesseract.image_to_data(
+            image, lang=lang, config=config, output_type=pytesseract.Output.DICT
+        )
+        values = []
+        for raw in data.get('conf', []):
+            try:
+                confidence = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if confidence >= 0:
+                values.append(confidence)
+        if not values:
+            return None, None
+        return round(sum(values) / len(values), 2), round(min(values), 2)
+    except Exception:
+        return None, None
+
+
+def _summarize_ocr_confidence(confidence_out_list):
+    """汇总多页 OCR 置信度：平均取各页平均值的均值，最小取全局最小。"""
+    avgs = [item.get('ocr_confidence_avg') for item in confidence_out_list if item.get('ocr_confidence_avg') is not None]
+    mins = [item.get('ocr_confidence_min') for item in confidence_out_list if item.get('ocr_confidence_min') is not None]
+    return {
+        'avg': round(sum(avgs) / len(avgs), 2) if avgs else None,
+        'min': round(min(mins), 2) if mins else None,
+    }
+
+
+def _ocr_pil_image(image, confidence_out=None):
     try:
         import pytesseract
     except ImportError:
         return ''
     try:
         lang, config = _configure_ocr(pytesseract)
-        return pytesseract.image_to_string(image, lang=lang, config=config).strip()
+        text = pytesseract.image_to_string(image, lang=lang, config=config).strip()
+        if confidence_out is not None:
+            avg, minimum = _ocr_confidence(image, lang, config)
+            confidence_out.update({'ocr_confidence_avg': avg, 'ocr_confidence_min': minimum})
+        return text
     except Exception:
         return ''
 
@@ -127,6 +167,7 @@ def _parse_pdf(path):
     chunks = []
     pages = []
     ocr_pages = {}
+    ocr_confidences = []
     try:
         with pymupdf.open(str(path)) as document:
             page_count = document.page_count
@@ -146,7 +187,9 @@ def _parse_pdf(path):
                         try:
                             pixmap = page.get_pixmap(dpi=200)
                             image = Image.open(io.BytesIO(pixmap.tobytes('png')))
-                            ocr_text = _ocr_pil_image(image)
+                            confidence_out = {}
+                            ocr_text = _ocr_pil_image(image, confidence_out=confidence_out)
+                            ocr_confidences.append(confidence_out)
                         except Exception:
                             ocr_text = ''
                         if ocr_text:
@@ -157,13 +200,18 @@ def _parse_pdf(path):
     text = '\n'.join(chunk['text'] for chunk in chunks)
     needs_ocr = page_count > 0 and len(text.strip()) < 20
     ocr_used = bool(ocr_pages)
+    ocr_meta = _summarize_ocr_confidence(ocr_confidences)
     return _make_result(
         'pdf-ocr' if ocr_used else 'pdf',
         page_count=page_count,
         needs_ocr=needs_ocr,
         text=text,
         chunks=chunks,
-        structured={'pages': pages, 'ocr_pages': ocr_pages, 'ocr_used': ocr_used},
+        structured={
+            'pages': pages, 'ocr_pages': ocr_pages, 'ocr_used': ocr_used,
+            'ocr_confidence_avg': ocr_meta['avg'],
+            'ocr_confidence_min': ocr_meta['min'],
+        },
     )
 
 
@@ -258,14 +306,19 @@ def _parse_image(path):
         from PIL import Image
 
         with Image.open(path) as image:
-            text = _ocr_pil_image(image)
+            confidence_out = {}
+            text = _ocr_pil_image(image, confidence_out=confidence_out)
         if text:
             return _make_result(
                 'ocr',
                 needs_ocr=False,
                 text=text,
                 chunks=[{'location': 'OCR 文本', 'text': text}],
-                structured={'ocr_engine': 'pytesseract'},
+                structured={
+                    'ocr_engine': 'pytesseract',
+                    'ocr_confidence_avg': confidence_out.get('ocr_confidence_avg'),
+                    'ocr_confidence_min': confidence_out.get('ocr_confidence_min'),
+                },
             )
     except Exception:
         pass

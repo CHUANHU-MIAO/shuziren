@@ -10,6 +10,7 @@ from web.security import can_upload_project_files, can_view_project_files
 from web.services.document_service import (
     get_latest_document_index,
     get_latest_parse_task,
+    load_parse_result,
     parse_attachment,
 )
 
@@ -45,6 +46,20 @@ def task_to_dict(task):
 def index_to_dict(index):
     if index is None:
         return None
+    ocr_confidence_avg = None
+    ocr_confidence_min = None
+    error_message = None
+    if index.parse_task_id:
+        from web.document_models import FileParseTask
+
+        parse_task = FileParseTask.query.get(index.parse_task_id)
+        if parse_task is not None:
+            error_message = parse_task.error_message
+            parsed = load_parse_result(parse_task)
+            if parsed:
+                ocr_confidence_avg = parsed.get('ocr_confidence_avg')
+                ocr_confidence_min = parsed.get('ocr_confidence_min')
+                error_message = error_message or parsed.get('error_message')
     return {
         'id': index.id,
         'project_id': index.project_id,
@@ -58,6 +73,9 @@ def index_to_dict(index):
         'parse_status': index.parse_status,
         'source_location': index.source_location,
         'index_version': index.index_version,
+        'ocr_confidence_avg': ocr_confidence_avg,
+        'ocr_confidence_min': ocr_confidence_min,
+        'error_message': error_message,
         'updated_at': index.updated_at.isoformat() if index.updated_at else None,
     }
 

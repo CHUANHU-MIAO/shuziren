@@ -203,3 +203,14 @@ def verify_fact(fact, verifier_user_id):
     fact.updated_at = now_utc()
     db.session.commit()
     return fact
+
+
+def revert_fact(fact):
+    """把已确认事实退回待确认；清空确认人并递增版本，保留来源。"""
+    fact.verification_status = FACT_PENDING
+    fact.verified_by = None
+    fact.verified_at = None
+    fact.version = (fact.version or 1) + 1
+    fact.updated_at = now_utc()
+    db.session.commit()
+    return fact
