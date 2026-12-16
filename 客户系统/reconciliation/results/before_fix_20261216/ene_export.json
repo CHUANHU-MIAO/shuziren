@@ -1,0 +1,78 @@
+{
+  "engine": "energy",
+  "source": "estimation.py:508-510 (导出重算，不含include过滤)",
+  "results": [
+    {
+      "sample_id": "ENE-01",
+      "totalEq": 12290.0,
+      "totalEv": 28500.0,
+      "totalCost": 8.0
+    },
+    {
+      "sample_id": "ENE-02",
+      "totalEq": 78790.0,
+      "totalEv": 95000.0,
+      "totalCost": 25.5
+    },
+    {
+      "sample_id": "ENE-03",
+      "totalEq": 24560.6,
+      "totalEv": 37528.6,
+      "totalCost": 169.9
+    },
+    {
+      "sample_id": "ENE-04",
+      "totalEq": 16575.0,
+      "totalEv": 32785.0,
+      "totalCost": 28.0
+    },
+    {
+      "sample_id": "ENE-05",
+      "totalEq": 31836.0,
+      "totalEv": 64256.0,
+      "totalCost": 48.2
+    },
+    {
+      "sample_id": "ENE-06",
+      "totalEq": 0.0,
+      "totalEv": 0.0,
+      "totalCost": 0.0
+    },
+    {
+      "sample_id": "ENE-07",
+      "totalEq": 0.0,
+      "totalEv": 0.0,
+      "totalCost": 8.0
+    },
+    {
+      "sample_id": "ENE-08",
+      "totalEq": 39900.0,
+      "totalEv": 39900.0,
+      "totalCost": 0.0
+    },
+    {
+      "sample_id": "ENE-09",
+      "totalEq": 15000.0,
+      "totalEv": 30000.0,
+      "totalCost": 8.0
+    },
+    {
+      "sample_id": "ENE-10",
+      "totalEq": 500.0,
+      "totalEv": 600.0,
+      "totalCost": 0.2
+    },
+    {
+      "sample_id": "ENE-11",
+      "totalEq": 4285.0,
+      "totalEv": 4285.0,
+      "totalCost": 20.0
+    },
+    {
+      "sample_id": "ENE-12",
+      "totalEq": 1517.28,
+      "totalEv": 3518.52,
+      "totalCost": 0.94
+    }
+  ]
+}

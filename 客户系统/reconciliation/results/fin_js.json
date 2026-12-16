@@ -6,25 +6,25 @@
       "sample_id": "FIN-01",
       "npv": 324.8507360177327,
       "irr_pct": 21.86,
-      "payback_years": 3.5
+      "payback_years": 2.5
     },
     {
       "sample_id": "FIN-02",
       "npv": 500,
       "irr_pct": 23.38,
-      "payback_years": 3
+      "payback_years": 2
     },
     {
       "sample_id": "FIN-03",
       "npv": -5.259203606311189,
       "irr_pct": 9.7,
-      "payback_years": 3.5
+      "payback_years": 2.5
     },
     {
       "sample_id": "FIN-04",
       "npv": 128.0991735537189,
       "irr_pct": 34.83,
-      "payback_years": 1.83
+      "payback_years": 0.83
     },
     {
       "sample_id": "FIN-05",
@@ -35,44 +35,44 @@
     {
       "sample_id": "FIN-06",
       "npv": 33.05785123966939,
-      "irr_pct": 50,
-      "payback_years": 1.4
+      "irr_pct": null,
+      "payback_years": 0.4
     },
     {
       "sample_id": "FIN-07",
       "npv": -94.88463289100534,
       "irr_pct": 24.89,
-      "payback_years": 3.6
+      "payback_years": 2.6
     },
     {
       "sample_id": "FIN-08",
       "npv": 208.0261154244086,
       "irr_pct": 8.14,
-      "payback_years": 7.67
+      "payback_years": 6.67
     },
     {
       "sample_id": "FIN-09",
       "npv": 29.88430011892456,
       "irr_pct": 15.24,
-      "payback_years": 4.33
+      "payback_years": 3.33
     },
     {
       "sample_id": "FIN-10",
       "npv": 13.835299744897753,
       "irr_pct": 12.75,
-      "payback_years": 4.14
+      "payback_years": 3.14
     },
     {
       "sample_id": "FIN-11",
       "npv": 16.69329238805426,
       "irr_pct": 8.57,
-      "payback_years": 4.63
+      "payback_years": 3.63
     },
     {
       "sample_id": "FIN-12",
       "npv": 281.84550235639614,
       "irr_pct": 24.14,
-      "payback_years": 3.67
+      "payback_years": 2.67
     }
   ]
 }

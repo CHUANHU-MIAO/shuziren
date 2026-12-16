@@ -1,0 +1,20 @@
+{
+  "engine": "investment",
+  "source": "estimation.py (读取已保存JSON/前端sheets，不重算)",
+  "status": "not_recomputed",
+  "note": "后端导出不重新执行计算公式，无独立导出计算值可与前端/core对比",
+  "sample_ids": [
+    "INV-01",
+    "INV-02",
+    "INV-03",
+    "INV-04",
+    "INV-05",
+    "INV-06",
+    "INV-07",
+    "INV-08",
+    "INV-09",
+    "INV-10",
+    "INV-11",
+    "INV-12"
+  ]
+}

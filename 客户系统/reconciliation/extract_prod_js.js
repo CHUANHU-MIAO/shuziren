@@ -120,7 +120,7 @@ function runInvestment(samples) {
 
 function runFinance(samples) {
   const src = loadSrc('includes/_finance_shared_js.html');
-  const names = ['calcNPV', 'calcIRR', 'calcPaybackPeriod'];
+  const names = ['calcNPV', 'cashFlowSignChanges', 'calcIRR', 'calcPaybackPeriod'];
   const specs = names.map(function (n) { return { src, name: n }; });
   specs.build = `
     results = samples.map(function (s) {

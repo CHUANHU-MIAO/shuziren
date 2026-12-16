@@ -677,8 +677,8 @@ function nb_generateAllInvestmentCF() {
     var cfPreTax = years.map(function(y) { return allValues[y][15]; });
     var cfPostTax = years.map(function(y) { return allValues[y][18]; });
     var dr = val('nbDiscountRate') / 100 || 0.06;
-    document.getElementById('nbIRRPreTax').value = calcIRR(cfPreTax) !== null ? calcIRR(cfPreTax) + '%' : '-';
-    document.getElementById('nbIRRPostTax').value = calcIRR(cfPostTax) !== null ? calcIRR(cfPostTax) + '%' : '-';
+    document.getElementById('nbIRRPreTax').value = calcIRR(cfPreTax) !== null ? calcIRR(cfPreTax) + '%' : '无解';
+    document.getElementById('nbIRRPostTax').value = calcIRR(cfPostTax) !== null ? calcIRR(cfPostTax) + '%' : '无解';
     document.getElementById('nbNPVPreTax').value = fmt(calcNPV(dr, cfPreTax));
     document.getElementById('nbNPVPostTax').value = fmt(calcNPV(dr, cfPostTax));
     document.getElementById('nbPaybackPreTax').value = calcPaybackPeriod(cfPreTax) !== null ? calcPaybackPeriod(cfPreTax) + '年' : '-';
@@ -789,8 +789,8 @@ function nb_updateCFAllCellsInPlace() {
         cfPost.push(parseFloat(rows[18]?.children[yi + 2]?.textContent) || 0);
     });
     var dr = val('nbDiscountRate') / 100 || 0.06;
-    document.getElementById('nbIRRPreTax').value = calcIRR(cfPre) !== null ? calcIRR(cfPre) + '%' : '-';
-    document.getElementById('nbIRRPostTax').value = calcIRR(cfPost) !== null ? calcIRR(cfPost) + '%' : '-';
+    document.getElementById('nbIRRPreTax').value = calcIRR(cfPre) !== null ? calcIRR(cfPre) + '%' : '无解';
+    document.getElementById('nbIRRPostTax').value = calcIRR(cfPost) !== null ? calcIRR(cfPost) + '%' : '无解';
     document.getElementById('nbNPVPreTax').value = fmt(calcNPV(dr, cfPre));
     document.getElementById('nbNPVPostTax').value = fmt(calcNPV(dr, cfPost));
     document.getElementById('nbPaybackPreTax').value = calcPaybackPeriod(cfPre) !== null ? calcPaybackPeriod(cfPre) + '年' : '-';
@@ -958,7 +958,7 @@ function nb_generateEquityCF() {
     // 计算评价指标
     var cfEquity = years.map(function(y) { return allValues[y][16]; });
     var eqDR = val('nbEquityDiscountRate') / 100 || 0.08;
-    document.getElementById('nbEquityIRR').value = calcIRR(cfEquity) !== null ? calcIRR(cfEquity).toFixed(2) + '%' : '-';
+    document.getElementById('nbEquityIRR').value = calcIRR(cfEquity) !== null ? calcIRR(cfEquity).toFixed(2) + '%' : '无解';
 }
 
 // 资本金现金流量表可编辑输入事件 - 就地更新

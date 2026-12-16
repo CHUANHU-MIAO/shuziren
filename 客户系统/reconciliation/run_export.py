@@ -3,8 +3,9 @@
 用法：python reconciliation/run_export.py energy < samples/xxx.json
 
 口径说明（与 estimation.py 导出代码一致，逐行对照）：
-- 能耗导出合计：estimation.py:508-510 对所有 items 无条件累加，不按 include_in_total 过滤；
-  这与前端 computeTotals（按 include_in_total）不同，是本工具要暴露的关键差异。
+- 能耗导出合计：2026-12-16 按 DEC-001 附录B 确认项4定稿修复 estimation.py
+  导出缺陷（原 508-510 无条件累加、不按 include_in_total 过滤），现复现
+  修复后口径 = 按 include_in_total 过滤（与前端 computeTotals 一致）。
 - 投资导出：estimation.py 读取已保存 JSON，仅按行内费用输出，不重新执行费率公式
   （审计 §3.3），因此不存在独立的"导出计算值"，标记为 not_recomputed。
 - 财务 export-all：estimation.py 只把前端已计算的 sheets 写入工作簿，不重算
@@ -18,10 +19,11 @@ import sys
 def run_energy(samples):
     results = []
     for s in samples:
-        # 复现 estimation.py:508-510：无条件累加全部行，忽略 include_in_total
-        total_eq = sum(float(r.get('annual_qty', 0)) * float(r.get('equivalent_coef', 0)) for r in s['rows'])
-        total_ev = sum(float(r.get('annual_qty', 0)) * float(r.get('equivalent_coef_val', 0)) for r in s['rows'])
-        total_cost = sum(float(r.get('annual_qty', 0)) * float(r.get('unit_price', 0)) / 10000 for r in s['rows'])
+        # 复现修复后 estimation.py 导出口径：按 include_in_total 过滤（!== false）
+        counted = [r for r in s['rows'] if r.get('include_in_total') is not False]
+        total_eq = sum(float(r.get('annual_qty', 0)) * float(r.get('equivalent_coef', 0)) for r in counted)
+        total_ev = sum(float(r.get('annual_qty', 0)) * float(r.get('equivalent_coef_val', 0)) for r in counted)
+        total_cost = sum(float(r.get('annual_qty', 0)) * float(r.get('unit_price', 0)) / 10000 for r in counted)
         results.append({
             'sample_id': s['sample_id'],
             'totalEq': round(total_eq, 2),
@@ -30,7 +32,7 @@ def run_energy(samples):
         })
     return {
         'engine': 'energy',
-        'source': 'estimation.py:508-510 (导出重算，不含include过滤)',
+        'source': 'estimation.py (导出重算，已按 DEC-001 附录B 确认项4修复include过滤)',
         'results': results,
     }
 

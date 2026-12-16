@@ -1,6 +1,6 @@
 {
   "engine": "energy",
-  "source": "estimation.py:508-510 (导出重算，不含include过滤)",
+  "source": "estimation.py (导出重算，已按 DEC-001 附录B 确认项4修复include过滤)",
   "results": [
     {
       "sample_id": "ENE-01",
@@ -22,15 +22,15 @@
     },
     {
       "sample_id": "ENE-04",
-      "totalEq": 16575.0,
-      "totalEv": 32785.0,
-      "totalCost": 28.0
+      "totalEq": 12290.0,
+      "totalEv": 28500.0,
+      "totalCost": 8.0
     },
     {
       "sample_id": "ENE-05",
-      "totalEq": 31836.0,
-      "totalEv": 64256.0,
-      "totalCost": 48.2
+      "totalEq": 24580.0,
+      "totalEv": 57000.0,
+      "totalCost": 16.0
     },
     {
       "sample_id": "ENE-06",
@@ -64,9 +64,9 @@
     },
     {
       "sample_id": "ENE-11",
-      "totalEq": 4285.0,
-      "totalEv": 4285.0,
-      "totalCost": 20.0
+      "totalEq": 0,
+      "totalEv": 0,
+      "totalCost": 0
     },
     {
       "sample_id": "ENE-12",

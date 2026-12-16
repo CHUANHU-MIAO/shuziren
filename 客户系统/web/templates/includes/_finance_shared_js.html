@@ -793,7 +793,22 @@
         return npv;
     }
 
+    function cashFlowSignChanges(cashFlows) {
+        var changes = 0, lastSign = 0;
+        for (var t = 0; t < cashFlows.length; t++) {
+            var s = cashFlows[t] > 0 ? 1 : (cashFlows[t] < 0 ? -1 : 0);
+            if (s !== 0) {
+                if (lastSign !== 0 && s !== lastSign) changes++;
+                lastSign = s;
+            }
+        }
+        return changes;
+    }
+
     function calcIRR(cashFlows) {
+        // DEC-001 附录B 确认项3定稿（2026-12-16）：非常规现金流（多次变号）
+        // 可能无解/多解，二分法只取任意根属于伪值，标注"无解"（返回 null）。
+        if (cashFlowSignChanges(cashFlows) > 1) return null;
         var lo = -0.5, hi = 5.0;
         for (var iter = 0; iter < 200; iter++) {
             var mid = (lo + hi) / 2;
@@ -806,12 +821,17 @@
     }
 
     function calcPaybackPeriod(cashFlows) {
+        // DEC-001 附录B 确认项2定稿（2026-12-16）：修正生产缺陷（原 t+(-prev)/cf
+        // 多算 1 年，样本 [-1000,400,400,400] 误为 3.5）。权威公式 = 页面说明
+        // 公式 T-1+|累计负值|/当年净现金流（与 core calculate_payback_period 一致）。
         var cum = 0;
         for (var t = 0; t < cashFlows.length; t++) {
-            var prev = cum;
             cum += cashFlows[t];
-            if (cum >= 0 && prev < 0) {
-                return round2(t + (-prev) / cashFlows[t]);
+            if (cum >= 0) {
+                if (t === 0) return 0;
+                var prev = cum - cashFlows[t];
+                if (cashFlows[t] !== 0) return round2(t - 1 + (-prev) / cashFlows[t]);
+                return t;
             }
         }
         return null;

@@ -1,0 +1,20 @@
+{
+  "engine": "finance",
+  "source": "estimation.py (读取已保存JSON/前端sheets，不重算)",
+  "status": "not_recomputed",
+  "note": "后端导出不重新执行计算公式，无独立导出计算值可与前端/core对比",
+  "sample_ids": [
+    "FIN-01",
+    "FIN-02",
+    "FIN-03",
+    "FIN-04",
+    "FIN-05",
+    "FIN-06",
+    "FIN-07",
+    "FIN-08",
+    "FIN-09",
+    "FIN-10",
+    "FIN-11",
+    "FIN-12"
+  ]
+}

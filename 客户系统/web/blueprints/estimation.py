@@ -505,9 +505,14 @@ def energy_export(project_id):
                 ws.cell(row=ws.max_row, column=col_idx).alignment = cell_alignment
                 ws.cell(row=ws.max_row, column=col_idx).border = thin_border
 
-        total_eq = sum(float(it.get('annual_qty', 0)) * float(it.get('equivalent_coef', 0)) for it in items)
-        total_ev = sum(float(it.get('annual_qty', 0)) * float(it.get('equivalent_coef_val', 0)) for it in items)
-        total_cost = sum(float(it.get('annual_qty', 0)) * float(it.get('unit_price', 0)) / 10000 for it in items)
+        # DEC-001 附录B 确认项4定稿（2026-12-16）：修正生产导出缺陷——
+        # 原先对所有行无条件累加、不按 include_in_total 过滤（与前端/core 不一致，
+        # 全排除样本会多计 4285 tce）。权威口径 = 按 include_in_total 过滤
+        # （include_in_total !== false 语义：缺省视为计入，与前端一致）。
+        counted_items = [it for it in items if it.get('include_in_total') is not False]
+        total_eq = sum(float(it.get('annual_qty', 0)) * float(it.get('equivalent_coef', 0)) for it in counted_items)
+        total_ev = sum(float(it.get('annual_qty', 0)) * float(it.get('equivalent_coef_val', 0)) for it in counted_items)
+        total_cost = sum(float(it.get('annual_qty', 0)) * float(it.get('unit_price', 0)) / 10000 for it in counted_items)
         ttl_row = ws.max_row + 1
         ws.append(['合计', '', '', '', '', round(total_eq, 2), '', round(total_ev, 2), '', round(total_cost, 2), ''])
         for col_idx in range(1, 12):
