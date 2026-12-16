@@ -15,6 +15,7 @@ from web.report_models import (
     DEPENDENCY_DATA_TYPES,
     DEPENDENCY_TYPES,
     IMPACT_STATUSES,
+    Report,
     ReportSection,
     ReportSectionVersion,
     SectionDataDependency,
@@ -114,6 +115,41 @@ def list_dependencies(section_id):
     return [dependency_to_dict(d) for d in rows]
 
 
+def _notify_impact(impacted_sections, note):
+    """影响标记站内通知（REPORT-001 §6.3 第6步"通知项目负责人"）。
+
+    收件人 = 项目创建者 + 报告负责人（去重）；防御性——通知失败不影响标记结果。
+    """
+    from web.models import Project
+    from web.notification_models import create_notification
+
+    for section_id in impacted_sections:
+        try:
+            section = ReportSection.query.get(section_id)
+            if section is None:
+                continue
+            project = Project.query.get(section.project_id)
+            if project is None:
+                continue
+            recipients = {project.user_id}
+            reports = Report.query.filter_by(project_id=section.project_id).all()
+            for report in reports:
+                if report.responsible_user_id:
+                    recipients.add(report.responsible_user_id)
+            recipients.discard(None)
+            for uid in recipients:
+                create_notification(
+                    user_id=uid,
+                    project_id=section.project_id,
+                    category='依赖影响',
+                    title='章节「%s %s」标记为可能受影响' % (section.section_code, section.section_title),
+                    content=note or '引用的数据对象发生变化，请核实章节内容是否需要更新',
+                    link_ref='/projects/%d#report' % section.project_id,
+                )
+        except Exception:
+            db.session.rollback()  # 单章节通知失败不影响其他章节
+
+
 def mark_impacted(data_type, data_ref_ids, note=None):
     """数据变更影响标记入口（供事实更新/计算新记录/文件变化处调用）。
 
@@ -136,6 +172,7 @@ def mark_impacted(data_type, data_ref_ids, note=None):
         dep.marked_at = datetime.datetime.utcnow()
         impacted_sections.add(dep.section_id)
     db.session.commit()
+    _notify_impact(sorted(impacted_sections), note)
     return sorted(impacted_sections)
 
 

@@ -11,11 +11,14 @@
 - DELETE /api/ai/sections/<sid> —— 删除叶子章节；
 - POST /api/ai/sections/<sid>/versions —— 保存内容落新版本（Markdown，每次保存均落版本）；
 - GET  /api/ai/sections/<sid>/versions —— 版本列表；
-- POST /api/ai/sections/<sid>/versions/<vid>/restore —— 恢复历史版本为新工作版本。
+- POST /api/ai/sections/<sid>/versions/<vid>/restore —— 恢复历史版本为新工作版本；
+- GET  /api/ai/notifications —— 我的通知列表（可 ?unread_only=1）；
+- POST /api/ai/notifications/<id>/read —— 标记通知已读（仅本人）。
 
 红线：
 - AI 任务产出的章节内容一律为草稿，人工审核通过前不得成为已审核状态；
-- AI 服务身份不提供本蓝图任何端点（报告状态由业务系统用户管理）。
+- AI 服务身份不提供本蓝图任何端点（报告状态由业务系统用户管理；
+  AI 服务级读写走 /api/service/*，见 ai_service_api.py）。
 """
 
 from flask import Blueprint, jsonify, request
@@ -308,3 +311,34 @@ def resolve_dependency_api(dep_id):
         return _guard_error(err)
     return jsonify({'success': True,
                     'data': report_review_service.dependency_to_dict(dep)})
+
+
+# ---- 站内通知（REPORT-001 §6.3 第6步） ----
+
+@ai_reports_bp.route('/notifications', methods=['GET'])
+@login_required
+def my_notifications_api():
+    """当前用户的通知列表；?unread_only=1 只看未读。"""
+    from web.notification_models import Notification, notification_to_dict
+    query = Notification.query.filter_by(user_id=current_user.id)
+    if request.args.get('unread_only') in ('1', 'true'):
+        query = query.filter_by(is_read=False)
+    rows = query.order_by(Notification.id.desc()).limit(100).all()
+    unread = Notification.query.filter_by(user_id=current_user.id, is_read=False).count()
+    return jsonify({'success': True, 'data': {
+        'unread_count': unread,
+        'notifications': [notification_to_dict(row) for row in rows],
+    }})
+
+
+@ai_reports_bp.route('/notifications/<int:notification_id>/read', methods=['POST'])
+@login_required
+def mark_notification_read_api(notification_id):
+    """标记通知已读；只能操作本人通知。"""
+    from web.notification_models import Notification, notification_to_dict
+    row = Notification.query.get(notification_id)
+    if row is None or row.user_id != current_user.id:
+        return _error('通知不存在', 404)
+    row.is_read = True
+    db.session.commit()
+    return jsonify({'success': True, 'data': notification_to_dict(row)})

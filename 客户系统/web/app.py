@@ -29,6 +29,7 @@ def create_app():
     from web import ai_models  # noqa: F401 - 注册阶段1 AI 任务表
     from web import document_models  # noqa: F401 - 注册阶段2 资料解析/索引/事实表
     from web import calc_models  # noqa: F401 - 注册阶段4 计算记录表
+    from web import notification_models  # noqa: F401 - 注册阶段5 站内通知表
     from web import report_models  # noqa: F401 - 注册阶段5 报告章节编制表
 
     @login_manager.user_loader

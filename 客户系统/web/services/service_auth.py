@@ -23,6 +23,8 @@ SERVICE_ALLOWED_ACTIONS = frozenset({
     'run_energy_calculation',       # 阶段4：能耗测算受控计算（确认项4/5定稿口径）
     'read_calculation_records',     # 阶段4：计算记录列表（project_id/engine 过滤）
     'explain_calculation_record',   # 阶段4：AI 解释计算结果（只能引用，不得编造）
+    'read_report_context',          # 阶段5：读取报告章节树与草稿（须 task_id 且同项目）
+    'write_section_content',        # 阶段5：AI 回写章节草稿版本（不改报告整体状态）
 })
 AI_SERVICE_ID_DEFAULT = 'xmglxtv5-ai-service'
 BEARER_PREFIX = 'Bearer '

@@ -1,7 +1,8 @@
 """阶段 5：创建报告章节编制工作流数据表（DATA-001 §3.8–3.10、DEC-001 附录C）。
 
 只新增 report、report_section、report_section_version、ai_review_record、
-section_data_dependency 五张表，不修改任何现有业务表。
+section_data_dependency、notification 六张表，不修改任何现有业务表。
+（notification 为第三期补充：影响标记站内通知，REPORT-001 §6.3 第6步。）
 脚本执行前会备份数据库；预览模式默认，加 --apply 才执行。
 
 用法：
@@ -23,7 +24,7 @@ CLIENT_ROOT = Path(__file__).resolve().parents[1]
 if str(CLIENT_ROOT) not in sys.path:
     sys.path.insert(0, str(CLIENT_ROOT))
 
-from web import calc_models, report_models  # noqa: E402
+from web import calc_models, notification_models, report_models  # noqa: E402
 from web.extensions import db  # noqa: E402
 from web.models import Project, User  # noqa: E402,F401 - 确保外键目标已注册
 from web.ai_models import AiTask  # noqa: E402,F401 - 外键目标
@@ -35,6 +36,7 @@ REPORT_TABLES = [
     report_models.ReportSectionVersion.__table__,
     report_models.AiReviewRecord.__table__,
     report_models.SectionDataDependency.__table__,
+    notification_models.Notification.__table__,
 ]
 
 
