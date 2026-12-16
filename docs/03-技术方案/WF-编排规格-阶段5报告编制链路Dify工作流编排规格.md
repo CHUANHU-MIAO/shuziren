@@ -1,10 +1,10 @@
 # WF-04~12 Dify 工作流编排规格（阶段5 报告编制链路联调用）
 
-**版本：** V0.1
+**版本：** V0.2
 **日期：** 2026-12-16
-**状态：** 规格（供在 Dify 控制台照建；建好后按 §6 清单联调）
+**状态：** 已实施——8 个工作流已由脚本自动建成并发布（V0.2 变更：记录 workflow_code 命名、自动化构建方式与 SSRF 配置；联调结果见测试与验收记录）
 **依据：** AGENT-001 §5（各工作流定义）；TASK-001（任务状态机与回调）；DATA-001 附录A（工具接口契约）；DEC-001 附录B/C（计算与报告口径）；`web/blueprints/ai_service_api.py`、`ai_calc.py` 已实现的服务级 API。
-**边界：** 业务系统侧接口已全部就绪（2026-12-16）；本规格只约束 Dify 侧工作流编排，Dify 不承担正式业务状态唯一存储职责（ARCH-001 冻结决策）。
+**边界：** 业务系统侧接口已全部就绪（2026-12-16）；Dify 不承担正式业务状态唯一存储职责（ARCH-001 冻结决策）。
 
 ---
 
@@ -87,7 +87,16 @@
 6. 令牌不落日志：Dify 运行日志/LLM 提示词中不出现 Bearer 值（红线 §5.3）；
 7. 失败注入：业务系统 5xx 时工作流失败输出且任务进入重试（TASK-001）。
 
-## 七、登记
+## 七、实施记录（V0.2）
 
-- 本规格为编排约定，不是已验证能力；联调结果按 AGENTS.md 规则 5 记录到 `docs/05-测试与验收/`；
-- 联调全部通过后回填 `docs/README.md` 阶段5状态并把各 WF 标记"已实连"。
+- **自动构建**：8 个工作流由 `客户系统/scripts/build_stage5_dify_workflows.py` 经控制台 API 创建、写草稿、发布、创建 API Key 并合并写入本地 `.env` 的 `DIFY_WORKFLOW_API_KEYS`；未手工建图。可重跑更新（幂等复用同名应用）。
+- **workflow_code 命名**：`wf-04-project-background`、`wf-05-construction-conditions`、`wf-06-market-analysis`、`wf-07-investment-assist`、`wf-08-finance-assist`、`wf-09-energy-assist`、`wf-11-report-section-drafting`、`wf-12-report-quality-review`。任务创建时 `workflow_code`/`task_type` 须与之一致（调度器按 `DIFY_WORKFLOW_API_KEYS` 路由）。
+- **应用环境变量**：每应用两个——`biz_base_url`（string，业务系统基址）与 `ai_service_token`（secret）。biz_base_url 当前为开发机 `http://192.168.1.140:5005`，生产部署后须改为业务系统实际地址。
+- **服务器 SSRF**：Dify 服务器 `docker/.env` 已加 `SSRF_PROXY_ALLOW_PRIVATE_IPS=192.168.1.0/24`（工作流访问局域网业务系统必需），2026-12-16 已重启生效。
+- **Mock 联调**：`客户系统/scripts/mock_service_api.py` 复刻服务级 API 契约（含 Bearer 校验、幂等与非草稿态拒绝），用于无授权文件环境下的端到端验证。
+- **联调结果**：见 `docs/05-测试与验收/20261216-阶段5-Dify工作流自动构建与Mock联调记录.md`；8/8 工作流端到端 succeeded，幂等跳过、非草稿态拒绝、失败语义均已实测；计算数值对拍（§6 第4条）待真实业务系统部署后执行。
+
+## 八、登记
+
+- 本规格已实施并按 AGENTS.md 规则 5 记录到 `docs/05-测试与验收/`；
+- 真实数据正式验收通过后回填 `docs/README.md` 阶段5状态并把各 WF 标记"真实数据已验收"。
