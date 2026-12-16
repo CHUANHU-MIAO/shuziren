@@ -358,3 +358,35 @@ def change_report_status(report_id, new_status):
     report.report_status = new_status
     db.session.commit()
     return report
+
+
+# ---- 版本差异比较（REPORT-001 §7.3） ----
+
+def diff_versions(section_id, version_a, version_b, context_lines=3):
+    """比较同章节两个版本的文本差异（difflib unified diff）。
+
+    返回 {'a': 元信息, 'b': 元信息, 'diff': 行列表}；内容按行对比（Markdown）。
+    """
+    import difflib
+    va = ReportSectionVersion.query.get(version_a)
+    vb = ReportSectionVersion.query.get(version_b)
+    for v in (va, vb):
+        if v is None or v.section_id != section_id:
+            raise ReportError('版本不存在或不属于该章节', 404)
+    a_lines = (va.content or '').splitlines()
+    b_lines = (vb.content or '').splitlines()
+    diff_rows = list(difflib.unified_diff(
+        a_lines, b_lines,
+        fromfile='V%d' % va.version_number, tofile='V%d' % vb.version_number,
+        lineterm='', n=context_lines))
+    return {
+        'section_id': section_id,
+        'a': {'id': va.id, 'version_number': va.version_number,
+              'created_at': va.created_at.isoformat() + 'Z' if va.created_at else None},
+        'b': {'id': vb.id, 'version_number': vb.version_number,
+              'created_at': vb.created_at.isoformat() + 'Z' if vb.created_at else None},
+        'changed_lines': sum(1 for row in diff_rows
+                             if row.startswith('+') and not row.startswith('+++')
+                             or row.startswith('-') and not row.startswith('---')),
+        'diff': diff_rows,
+    }

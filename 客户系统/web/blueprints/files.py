@@ -131,6 +131,9 @@ def delete(project_id, filename):
     if os.path.exists(filepath):
         os.remove(filepath)
 
+    # 阶段5挂钩：文件删除前收集依赖引用，删除后标记受影响章节（防御性，不影响删除流程）
+    impacted_file_ids = [row.id for row in Attachment.query.filter_by(
+        project_id=project_id, filename=filename).all()]
     Attachment.query.filter_by(project_id=project_id, filename=filename).delete()
 
     log = Log(
@@ -141,6 +144,13 @@ def delete(project_id, filename):
     )
     db.session.add(log)
     db.session.commit()
+
+    if impacted_file_ids:
+        try:
+            from web.services.report_review_service import mark_impacted
+            mark_impacted('file', impacted_file_ids, note='资料文件已删除：%s' % filename)
+        except Exception:
+            current_app.logger.exception('标记报告章节依赖受影响失败：file %s', filename)
 
     flash('文件已删除')
     return redirect(url_for('projects.project_detail', project_id=project_id))

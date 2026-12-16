@@ -219,6 +219,21 @@ def restore_version_api(section_id, version_id):
     return jsonify({'success': True, 'data': report_service.version_to_dict(version)}), 201
 
 
+@ai_reports_bp.route('/sections/<int:section_id>/versions/<int:version_a>/diff/<int:version_b>', methods=['GET'])
+@login_required
+def diff_versions_api(section_id, version_a, version_b):
+    """版本差异比较（REPORT-001 §7.3）：unified diff 行列表 + 变更行数。"""
+    try:
+        section = report_service._section_or_error(section_id)
+        project = Project.query.get(section.project_id)
+        if not can_view_project_files(current_user, project):
+            raise ReportError('无权限查看该章节', 403)
+        result = report_service.diff_versions(section_id, version_a, version_b)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'data': result})
+
+
 # ---- 人工审核（DATA-001 §3.10：审核记录保留历史） ----
 
 @ai_reports_bp.route('/sections/<int:section_id>/versions/<int:version_id>/review', methods=['POST'])

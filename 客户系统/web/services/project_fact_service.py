@@ -4,6 +4,8 @@ import json
 import re
 from datetime import datetime
 
+from flask import current_app
+
 from web.ai_models import AiTask
 from web.document_models import FileParseTask, ProjectDocumentIndex, ProjectFact
 from web.extensions import db
@@ -192,7 +194,20 @@ def update_fact(fact, data):
         fact.verified_at = None
         fact.updated_at = now_utc()
         db.session.commit()
+        _mark_report_sections_impacted(fact)
     return fact
+
+
+def _mark_report_sections_impacted(fact):
+    """阶段5挂钩：事实内容更新时，标记引用该事实的报告章节依赖为可能受影响。
+
+    防御性调用：报告模块异常不影响既有事实更新流程（REPORT-001 §6.3、DEC-001 附录C）。
+    """
+    try:
+        from web.services.report_review_service import mark_impacted
+        mark_impacted('fact', [fact.id], note='项目事实内容更新（%s）' % (fact.fact_name or fact.id))
+    except Exception:
+        current_app.logger.exception('标记报告章节依赖受影响失败：fact #%s', fact.id)
 
 
 def verify_fact(fact, verifier_user_id):
