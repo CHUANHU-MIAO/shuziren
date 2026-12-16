@@ -1,0 +1,126 @@
+{
+ "source": "reconciliation/extract_prod_js.js 真实提取执行 investment_estimate.html (Node v22)",
+ "generated_from": "reconciliation/results/inv_js.json",
+ "results": [
+  {
+   "sample_id": "INV-01",
+   "engineering_total_wan": 0,
+   "project_management_fee_wan": 0,
+   "project_management_rate_pct": 2,
+   "design_fee_wan": 0,
+   "supervision_fee_wan": 0,
+   "consultation_fee_wan": 0,
+   "bidding_agent_fee_wan": 0
+  },
+  {
+   "sample_id": "INV-02",
+   "engineering_total_wan": 100,
+   "project_management_fee_wan": 2,
+   "project_management_rate_pct": 2,
+   "design_fee_wan": 4.5,
+   "supervision_fee_wan": 3.3,
+   "consultation_fee_wan": 4.8,
+   "bidding_agent_fee_wan": 1
+  },
+  {
+   "sample_id": "INV-03",
+   "engineering_total_wan": 1000,
+   "project_management_fee_wan": 20,
+   "project_management_rate_pct": 2,
+   "design_fee_wan": 38.8,
+   "supervision_fee_wan": 30.1,
+   "consultation_fee_wan": 7.5,
+   "bidding_agent_fee_wan": 6.550000000000001
+  },
+  {
+   "sample_id": "INV-04",
+   "engineering_total_wan": 2000,
+   "project_management_fee_wan": 35,
+   "project_management_rate_pct": 1.5,
+   "design_fee_wan": 71.3,
+   "supervision_fee_wan": 54.099999999999994,
+   "consultation_fee_wan": 12.75,
+   "bidding_agent_fee_wan": 10.05
+  },
+  {
+   "sample_id": "INV-05",
+   "engineering_total_wan": 5000,
+   "project_management_fee_wan": 80,
+   "project_management_rate_pct": 1.5,
+   "design_fee_wan": 163.9,
+   "supervision_fee_wan": 120.8,
+   "consultation_fee_wan": 24.857142857142858,
+   "bidding_agent_fee_wan": 20.55
+  },
+  {
+   "sample_id": "INV-06",
+   "engineering_total_wan": 500,
+   "project_management_fee_wan": 10,
+   "project_management_rate_pct": 2,
+   "design_fee_wan": 20.9,
+   "supervision_fee_wan": 16.5,
+   "consultation_fee_wan": 6,
+   "bidding_agent_fee_wan": 3.8000000000000003
+  },
+  {
+   "sample_id": "INV-07",
+   "engineering_total_wan": 300,
+   "project_management_fee_wan": 6,
+   "project_management_rate_pct": 2,
+   "design_fee_wan": 12.966666666666665,
+   "supervision_fee_wan": 9.9,
+   "consultation_fee_wan": 5.4,
+   "bidding_agent_fee_wan": 2.4000000000000004
+  },
+  {
+   "sample_id": "INV-08",
+   "engineering_total_wan": 10000,
+   "project_management_fee_wan": 140,
+   "project_management_rate_pct": 1.2,
+   "design_fee_wan": 304.8,
+   "supervision_fee_wan": 218.6,
+   "consultation_fee_wan": 42,
+   "bidding_agent_fee_wan": 30.55
+  },
+  {
+   "sample_id": "INV-09",
+   "engineering_total_wan": 50000,
+   "project_management_fee_wan": 540,
+   "project_management_rate_pct": 1,
+   "design_fee_wan": 1284.6,
+   "supervision_fee_wan": 849.8,
+   "consultation_fee_wan": 112,
+   "bidding_agent_fee_wan": 50.55
+  },
+  {
+   "sample_id": "INV-10",
+   "engineering_total_wan": 60000,
+   "project_management_fee_wan": 620,
+   "project_management_rate_pct": 0.8,
+   "design_fee_wan": 1515.2,
+   "supervision_fee_wan": 991.4,
+   "consultation_fee_wan": 122.6,
+   "bidding_agent_fee_wan": 55.55
+  },
+  {
+   "sample_id": "INV-11",
+   "engineering_total_wan": 100000,
+   "project_management_fee_wan": 940,
+   "project_management_rate_pct": 0.8,
+   "design_fee_wan": 2393.4,
+   "supervision_fee_wan": 1507,
+   "consultation_fee_wan": 165,
+   "bidding_agent_fee_wan": 75.55
+  },
+  {
+   "sample_id": "INV-12",
+   "engineering_total_wan": -100,
+   "project_management_fee_wan": -2,
+   "project_management_rate_pct": 2,
+   "design_fee_wan": 0,
+   "supervision_fee_wan": 0,
+   "consultation_fee_wan": 0,
+   "bidding_agent_fee_wan": 0
+  }
+ ]
+}

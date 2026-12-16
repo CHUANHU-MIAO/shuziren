@@ -1,0 +1,310 @@
+"""阶段 4：服务端受控投资估算计算测试。
+
+覆盖：
+1. 口径一致性：服务端 Python 实现与生产页面 JS 真实执行结果对拍
+   （基线来自 reconciliation/extract_prod_js.js 对 12 组合成样本的真实执行，
+   不使用 core/ 结果——core 口径已知不一致，见 R4 对拍报告）；
+2. 取整函数逻辑（与生产 JS calcRoundingTarget 一致）；
+3. 输入校验：单位必填、必填缺失转人工、负值拒绝、枚举未知；
+4. 服务级鉴权正负向、会话侧权限；
+5. 计算记录落库字段完整性与幂等。
+
+全部使用合成数据，不使用真实客户资料。
+"""
+
+import json
+import os
+import unittest
+from pathlib import Path
+
+BASEDIR = Path(__file__).resolve().parents[1]
+
+
+class InvestmentCalcPureLogicTest(unittest.TestCase):
+    """纯函数级口径对拍：不依赖数据库。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from web.services import investment_calc_service as svc
+        cls.svc = svc
+        fixture_path = BASEDIR / 'tests' / 'fixtures' / 'investment_prod_js_baseline.json'
+        with open(fixture_path, encoding='utf-8') as handle:
+            fixture = json.load(handle)
+        cls.baseline = fixture['results']
+        cls.fixture_source = fixture['source']
+
+    def _result_for(self, eng_total_wan):
+        result, error_code, message = self.svc.compute_investment({
+            'engineering_total': eng_total_wan,
+            'engineering_total_unit': 'wan',
+        })
+        self.assertIsNone(error_code, message)
+        return result
+
+    def test_baseline_source_is_prod_js(self):
+        self.assertIn('investment_estimate.html', self.fixture_source)
+        self.assertEqual(len(self.baseline), 12)
+
+    def test_management_fee_matches_prod_js(self):
+        for row in self.baseline:
+            expected = row['project_management_fee_wan']
+            fee, rate = self.svc.calculate_management_fee(row['engineering_total_wan'])
+            self.assertAlmostEqual(fee, expected, places=6,
+                                   msg='管理费样本 %s' % row['sample_id'])
+            self.assertAlmostEqual(rate, row['project_management_rate_pct'], places=6)
+
+    def test_design_fee_matches_prod_js(self):
+        for row in self.baseline:
+            expected = row['design_fee_wan']
+            actual = self.svc.calculate_design_fee(row['engineering_total_wan'])
+            self.assertAlmostEqual(actual, expected, places=6,
+                                   msg='设计费样本 %s' % row['sample_id'])
+
+    def test_supervision_fee_matches_prod_js(self):
+        for row in self.baseline:
+            expected = row['supervision_fee_wan']
+            actual = self.svc.calculate_supervision_fee(row['engineering_total_wan'])
+            self.assertAlmostEqual(actual, expected, places=6,
+                                   msg='监理费样本 %s' % row['sample_id'])
+
+    def test_consultation_fee_matches_prod_js(self):
+        for row in self.baseline:
+            expected = row['consultation_fee_wan']
+            actual = self.svc.calculate_consultation_fee(row['engineering_total_wan'])
+            self.assertAlmostEqual(actual, expected, places=6,
+                                   msg='咨询费样本 %s' % row['sample_id'])
+
+    def test_tender_agent_fee_matches_prod_js(self):
+        for row in self.baseline:
+            expected = row['bidding_agent_fee_wan']
+            actual = self.svc.calculate_tender_agent_fee(row['engineering_total_wan'])
+            self.assertAlmostEqual(actual, expected, places=6,
+                                   msg='招标代理样本 %s' % row['sample_id'])
+
+    def test_zero_and_negative_semantics(self):
+        self.assertEqual(self.svc.calculate_design_fee(0), 0.0)
+        self.assertEqual(self.svc.calculate_management_fee(-5), (0.0, 0.0))
+        self.assertEqual(self.svc.calculate_tender_agent_fee(0), 0.0)
+
+    def test_beyond_table_extrapolation(self):
+        """超表策略（确认项1定稿）：延续最后一档直线外推。"""
+        # 管理费 100000→940 + 超出部分*0.4%
+        fee, rate = self.svc.calculate_management_fee(200000)
+        self.assertAlmostEqual(fee, 940 + 100000 * 0.4 / 100, places=6)
+        self.assertAlmostEqual(rate, 0.4)
+        # 设计费用最后两档(80000,1960.1)/(100000,2393.4)外推
+        fee = self.svc.calculate_design_fee(120000)
+        expected = 2393.4 + (120000 - 100000) / 20000 * (2393.4 - 1960.1)
+        self.assertAlmostEqual(fee, expected, places=6)
+
+    def test_rounding_targets(self):
+        cases = [
+            (1234.56, 'none', 1234.56, 0.0),
+            (1234.56, 'ceil1', 1235.0, 0.44),
+            (1234.56, 'floor1', 1234.0, -0.56),
+            (1234.56, 'ceil10', 1240.0, 5.44),
+            (1234.56, 'floor10', 1230.0, -4.56),
+            (1234.56, 'ceil100', 1300.0, 65.44),
+            (1234.56, 'floor100', 1200.0, -34.56),
+            (1200.00, 'ceil100', 1200.0, 0.0),
+            (1200.01, 'ceil100', 1300.0, 99.99),
+        ]
+        for total, mode, target, delta in cases:
+            got_target, got_delta = self.svc.calc_rounding_target(total, mode)
+            self.assertAlmostEqual(got_target, target, places=6,
+                                   msg='取整 %s %s' % (total, mode))
+            self.assertAlmostEqual(got_delta, delta, places=6)
+
+
+class InvestmentCalcApiTest(unittest.TestCase):
+    """API 级：鉴权、校验、落库、幂等。夹具与阶段1测试同型：临时库，绝不触碰真实数据库。"""
+
+    TOKEN = 'svc-calc-token-test'
+    PASSWORD = 'CalcPass123!'
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        from web.config import Config
+        cls._tempdir = tempfile.TemporaryDirectory(prefix='xmglxtv5-stage4-calc-')
+        keys = [
+            'BASEDIR', 'SQLALCHEMY_DATABASE_URI', 'UPLOAD_FOLDER',
+            'STANDARD_FILES_FOLDER', 'SECRET_KEY', 'ADMIN_INITIAL_PASSWORD',
+            'AI_TASK_SCHEDULER_ENABLED', 'AI_SERVICE_TOKEN', 'AI_SERVICE_ID',
+        ]
+        cls._config_backup = {key: getattr(Config, key, None) for key in keys}
+        Config.BASEDIR = cls._tempdir.name
+        test_db = os.path.join(cls._tempdir.name, 'calc.db').replace('\\', '/')
+        Config.SQLALCHEMY_DATABASE_URI = f'sqlite:///{test_db}'
+        Config.UPLOAD_FOLDER = os.path.join(cls._tempdir.name, 'uploads')
+        Config.STANDARD_FILES_FOLDER = os.path.join(Config.UPLOAD_FOLDER, 'standard_files')
+        Config.SECRET_KEY = 'stage4-calc-test-secret'
+        Config.ADMIN_INITIAL_PASSWORD = cls.PASSWORD
+        Config.AI_TASK_SCHEDULER_ENABLED = False
+        Config.AI_SERVICE_TOKEN = cls.TOKEN
+        Config.AI_SERVICE_ID = 'svc-calc-test'
+
+        from web.app import create_app
+        cls.app = create_app()
+        cls.app.config['TESTING'] = True
+        cls.client = cls.app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        from web.config import Config
+        from web.extensions import db
+        with cls.app.app_context():
+            db.session.remove()
+        cls.ctx = None
+        for key, value in cls._config_backup.items():
+            setattr(Config, key, value)
+        cls._tempdir.cleanup()
+
+    def _login_as(self, role):
+        from web.extensions import db
+        from web.models import User
+        suffix = role
+        user = User.query.filter_by(username='calc-%s' % suffix).first()
+        if user is None:
+            user = User(username='calc-%s' % suffix, role=role)
+            user.set_password(self.PASSWORD)
+            db.session.add(user)
+            db.session.commit()
+        self.client.post('/login', data={'username': user.username,
+                                         'password': self.PASSWORD})
+
+    def _headers(self, token=None):
+        return {'Authorization': 'Bearer %s' % (token or self.TOKEN),
+                'Content-Type': 'application/json'}
+
+    def _payload(self, **overrides):
+        payload = {'engineering_total': 5000, 'engineering_total_unit': 'wan'}
+        payload.update(overrides)
+        return payload
+
+    def test_auth_required(self):
+        resp = self.client.post('/api/service/calculations/investment',
+                                json=self._payload(), headers={'Content-Type': 'application/json'})
+        self.assertEqual(resp.status_code, 403)
+        resp = self.client.post('/api/service/calculations/investment',
+                                json=self._payload(), headers=self._headers('wrong-token'))
+        self.assertEqual(resp.status_code, 403)
+
+    def test_not_configured_rejected(self):
+        from web.config import Config
+        backup = Config.AI_SERVICE_TOKEN
+        Config.AI_SERVICE_TOKEN = None
+        try:
+            resp = self.client.post('/api/service/calculations/investment',
+                                    json=self._payload(), headers=self._headers())
+            self.assertEqual(resp.status_code, 503)
+        finally:
+            Config.AI_SERVICE_TOKEN = backup
+
+    def test_success_creates_record(self):
+        resp = self.client.post('/api/service/calculations/investment',
+                                json=self._payload(), headers=self._headers())
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()['data']
+        self.assertEqual(data['status'], '成功')
+        self.assertFalse(data['needs_human_confirm'])
+        self.assertEqual(data['engine'], 'investment')
+        self.assertEqual(data['unit_system'], 'wan-yuan')
+        self.assertIsNotNone(data['formula_version_id'])
+        # 与生产JS口径核对：5000万 → 管理费60、设计费163.9、监理120.8、咨询42.75、招标代理26.15
+        display = data['display_result']
+        self.assertAlmostEqual(display['management_fee_wan'], 60.0, places=2)
+        self.assertAlmostEqual(display['design_fee_wan'], 163.9, places=2)
+        self.assertAlmostEqual(display['supervision_fee_wan'], 120.8, places=2)
+        self.assertAlmostEqual(display['consultation_fee_wan'], 42.75, places=2)
+        self.assertAlmostEqual(display['tender_agent_fee_wan'], 26.15, places=2)
+
+    def test_unit_required_and_missing_param(self):
+        resp = self.client.post('/api/service/calculations/investment',
+                                json={'engineering_total': 5000}, headers=self._headers())
+        self.assertEqual(resp.status_code, 422)
+        self.assertEqual(resp.get_json()['data']['error_code'], 'UNIT_REQUIRED')
+        resp = self.client.post('/api/service/calculations/investment',
+                                json={'engineering_total_unit': 'wan'}, headers=self._headers())
+        self.assertEqual(resp.status_code, 422)
+        data = resp.get_json()['data']
+        self.assertEqual(data['error_code'], 'PARAM_MISSING')
+        self.assertTrue(data['needs_human_confirm'])
+        self.assertEqual(data['status'], '失败')
+
+    def test_negative_and_bad_enum(self):
+        resp = self.client.post('/api/service/calculations/investment',
+                                json=self._payload(engineering_total=-1), headers=self._headers())
+        self.assertEqual(resp.get_json()['data']['error_code'], 'VALUE_OUT_OF_RANGE')
+        resp = self.client.post('/api/service/calculations/investment',
+                                json=self._payload(engineering_total_unit='kw'),
+                                headers=self._headers())
+        self.assertEqual(resp.get_json()['data']['error_code'], 'ENUM_UNKNOWN')
+        resp = self.client.post('/api/service/calculations/investment',
+                                json=self._payload(rounding_mode='round-up-magic'),
+                                headers=self._headers())
+        self.assertEqual(resp.get_json()['data']['error_code'], 'ENUM_UNKNOWN')
+
+    def test_yuan_unit_conversion(self):
+        resp = self.client.post('/api/service/calculations/investment',
+                                json={'engineering_total': 50000000,
+                                      'engineering_total_unit': 'yuan'},
+                                headers=self._headers())
+        display = resp.get_json()['data']['display_result']
+        self.assertAlmostEqual(display['management_fee_wan'], 60.0, places=2)
+
+    def test_idempotency(self):
+        key = 'unittest-idem-001'
+        first = self.client.post('/api/service/calculations/investment',
+                                 json=self._payload(idempotency_key=key), headers=self._headers())
+        second = self.client.post('/api/service/calculations/investment',
+                                  json=self._payload(idempotency_key=key), headers=self._headers())
+        self.assertEqual(first.get_json()['data']['id'], second.get_json()['data']['id'])
+
+    def test_rounding_mode_applied(self):
+        resp = self.client.post('/api/service/calculations/investment',
+                                json=self._payload(engineering_total=1234.56,
+                                                   rounding_mode='ceil100'),
+                                headers=self._headers())
+        display = resp.get_json()['data']['display_result']
+        self.assertAlmostEqual(display['total_investment_wan'], 1300.0, places=2)
+        self.assertAlmostEqual(display['rounding_delta_wan'], 65.44, places=2)
+
+    def test_get_record_endpoint(self):
+        created = self.client.post('/api/service/calculations/investment',
+                                   json=self._payload(), headers=self._headers())
+        record_id = created.get_json()['data']['id']
+        resp = self.client.get('/api/service/calculations/%d' % record_id, headers=self._headers())
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()['data']['id'], record_id)
+        resp = self.client.get('/api/service/calculations/999999', headers=self._headers())
+        self.assertEqual(resp.status_code, 404)
+
+    def test_formula_versions_endpoint(self):
+        resp = self.client.get('/api/service/formulas/investment/versions',
+                               headers=self._headers())
+        self.assertEqual(resp.status_code, 200)
+        rows = resp.get_json()['data']
+        self.assertTrue(len(rows) >= 1)
+        self.assertTrue(any(r['version'].startswith('investment-hb2018') for r in rows))
+
+    def test_preview_requires_login_and_role(self):
+        # 未登录
+        resp = self.client.post('/api/service/calculations/investment/preview',
+                                json=self._payload(), headers={'Content-Type': 'application/json'})
+        self.assertEqual(resp.status_code, 401)
+        # 访客被拒
+        self._login_as('visitor')
+        resp = self.client.post('/api/service/calculations/investment/preview',
+                                json=self._payload(), headers={'Content-Type': 'application/json'})
+        self.assertEqual(resp.status_code, 403)
+        self.client.get('/logout')
+        # 项目负责人可用
+        self._login_as('engineer')
+        resp = self.client.post('/api/service/calculations/investment/preview',
+                                json=self._payload(), headers={'Content-Type': 'application/json'})
+        self.assertEqual(resp.status_code, 200)
+
+
+if __name__ == '__main__':
+    unittest.main()

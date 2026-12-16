@@ -14,7 +14,12 @@ import hmac
 from flask import current_app, g, jsonify, request
 
 # 服务身份允许执行的操作白名单。阶段 4 接入计算工具时在此按评审结论扩展。
-SERVICE_ALLOWED_ACTIONS = frozenset({'read_task_context'})
+SERVICE_ALLOWED_ACTIONS = frozenset({
+    'read_task_context',
+    'run_investment_calculation',   # 阶段4：投资估算受控计算（DATA-001 附录A）
+    'read_calculation_record',      # 阶段4：查询计算记录
+    'read_formula_versions',        # 阶段4：查询公式口径版本
+})
 AI_SERVICE_ID_DEFAULT = 'xmglxtv5-ai-service'
 BEARER_PREFIX = 'Bearer '
 
