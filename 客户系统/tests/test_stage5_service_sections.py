@@ -143,6 +143,48 @@ class ReportServiceApiTest(unittest.TestCase):
         self.assertEqual(data['report']['id'], self.report_id)
         self.assertTrue(data['sections'])  # 304大纲已初始化
 
+    def test_report_context_service_includes_content_but_browser_does_not(self):
+        """服务级报告上下文带章节正文（WF-12 内容级检查）；浏览器侧列表接口不带。"""
+        # 该叶子章节可能已被先执行的写入测试置为 AI初稿完成，先退回草稿态
+        from web.extensions import db
+        from web.report_models import ReportSection
+        with self.app.app_context():
+            section = db.session.get(ReportSection, self.leaf_section_id)
+            section.section_status = '编制中'
+            db.session.commit()
+
+        # 写一版章节内容（走 AI 回写接口）
+        write_url = '/api/service/sections/%d/content' % self.leaf_section_id
+        resp = self.client.post(write_url, json={
+            'task_id': self.task_id,
+            'content': '## 正文示例\n总投资 3600.83 万元。',
+            'source_reference': [{'type': 'fact', 'ref_id': 1, 'label': '总投资'}],
+        }, headers=self._headers())
+        self.assertEqual(resp.status_code, 201)
+
+        # 服务级：正文随上下文返回
+        base = '/api/service/reports/%d/context?task_id=%d' % (self.report_id, self.task_id)
+        resp = self.client.get(base, headers=self._headers())
+        self.assertEqual(resp.status_code, 200)
+        sections = resp.get_json()['data']['sections']
+        target = None
+        for chapter in sections:
+            if str(chapter['id']) == str(self.leaf_section_id):
+                target = chapter
+            for child in chapter.get('children') or []:
+                if str(child['id']) == str(self.leaf_section_id):
+                    target = child
+        self.assertIsNotNone(target)
+        self.assertIn('总投资 3600.83 万元', target.get('content') or '')
+        self.assertGreaterEqual(target.get('current_version_number') or 0, 1)
+
+        # 浏览器侧：详情接口不返回正文（with_content 保持 False；会话鉴权需登录）
+        self._login_as('engineer')
+        browser_resp = self.client.get(
+            '/api/ai/reports/%d' % self.report_id, headers=self._headers())
+        self.assertEqual(browser_resp.status_code, 200)
+        self.assertNotIn('总投资 3600.83 万元', browser_resp.get_data(as_text=True))
+
     # ---- 服务级：AI 回写章节草稿 ----
 
     def test_ai_write_section_content(self):

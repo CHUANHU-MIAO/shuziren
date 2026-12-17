@@ -169,8 +169,12 @@ def section_to_dict(section, with_content=False):
     return data
 
 
-def section_tree(report_id):
-    """返回章节树（章→子节两级嵌套）。"""
+def section_tree(report_id, with_content=False):
+    """返回章节树（章→子节两级嵌套）。
+
+    with_content=True 时附带各章节当前版本的正文（服务级报告上下文用，
+    供 WF-12 质量审查做内容级检查；浏览器侧列表接口保持不带正文）。
+    """
     rows = ReportSection.query.filter_by(report_id=report_id).order_by(
         ReportSection.section_code.asc(), ReportSection.section_order.asc()).all()
     by_parent = {}
@@ -178,8 +182,11 @@ def section_tree(report_id):
         by_parent.setdefault(row.parent_section_id, []).append(row)
     tree = []
     for chapter in by_parent.get(None, []):
-        node = section_to_dict(chapter)
-        node['children'] = [section_to_dict(sub) for sub in by_parent.get(chapter.id, [])]
+        node = section_to_dict(chapter, with_content=with_content)
+        node['children'] = [
+            section_to_dict(sub, with_content=with_content)
+            for sub in by_parent.get(chapter.id, [])
+        ]
         tree.append(node)
     return tree
 

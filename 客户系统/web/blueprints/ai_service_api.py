@@ -80,7 +80,8 @@ def report_context_api(report_id):
         task = _task_scoped(request.args.get('task_id'), report.project_id)
     except ReportError as err:
         return _error(str(err), err.status)
-    sections = section_tree(report_id)
+    # with_content=True：WF-12 质量审查需章节正文才能做数值一致性/表述矛盾等内容级检查
+    sections = section_tree(report_id, with_content=True)
     return jsonify({
         'success': True,
         'service_id': g.service_identity.get('service_id'),
