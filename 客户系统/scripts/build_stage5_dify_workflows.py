@@ -255,6 +255,8 @@ def main(task_id, knowledge_query, ctx_body):
         'status': info.get('status'),
         'requires_human_confirmation': info.get('requires_human_confirmation'),
         'authorized_files': files,
+        'project': info.get('project') or {{}},
+        'project_facts': info.get('project_facts') or [],
     }}
     return {{
         'query': query,
