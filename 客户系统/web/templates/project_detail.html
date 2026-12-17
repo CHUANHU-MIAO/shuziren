@@ -286,6 +286,16 @@
                 </div>
                 <div class="tab-pane fade" id="factsPane">
                     {% if project_facts %}
+                    {% set facts_can_manage = current_user.role == 'admin' or current_user.id == p.user_id %}
+                    {% set pending_fact_ids = project_facts|selectattr('verification_status', 'ne', '已确认')|map(attribute='id')|list %}
+                    {% if facts_can_manage and pending_fact_ids %}
+                    <div class="mb-2 d-flex align-items-center gap-2">
+                        <button type="button" id="verifyAllBtn" class="btn btn-sm btn-success"
+                                data-ids='{{ pending_fact_ids|tojson }}'
+                                onclick="verifyAllFacts()">全部确认（{{ pending_fact_ids|length }} 条待确认）</button>
+                        <small class="text-muted">确认/编辑后原地更新状态，无需刷新页面</small>
+                    </div>
+                    {% endif %}
                     <div class="table-responsive">
                         <table class="table table-sm align-middle">
                             <thead><tr><th>事实名称</th><th>值</th><th>来源文件 / 位置</th><th>状态</th>{% if role != 'visitor' %}<th>操作</th>{% endif %}</tr></thead>
@@ -294,7 +304,7 @@
                             {% set fact_can_manage = current_user.role == 'admin' or current_user.id == p.user_id %}
                             <tr>
                                 <td><span class="fw-bold">{{ fact.fact_name }}</span><br><small class="text-muted">{{ fact.fact_type or '—' }}</small></td>
-                                <td><small>{{ fact.fact_value|default('—') }} {{ fact.unit or '' }}</small></td>
+                                <td><small id="factValue{{ fact.id }}" data-unit="{{ fact.unit or '' }}">{{ fact.fact_value|default('—') }} {{ fact.unit or '' }}</small></td>
                                 <td>
                                     <small class="text-muted">
                                         {% if fact.source_file_id %}
@@ -305,14 +315,16 @@
                                 </td>
                                 <td><span class="badge {% if fact.verification_status == '已确认' %}bg-success{% else %}bg-warning text-dark{% endif %}" id="factStatus{{ fact.id }}">{{ fact.verification_status }}</span></td>
                                 {% if role != 'visitor' %}
-                                <td>
+                                <td id="factOps{{ fact.id }}">
                                     {% if fact_can_manage %}
+                                    <div class="d-flex gap-1 text-nowrap">
                                         {% if fact.verification_status != '已确认' %}
                                         <button class="btn btn-sm btn-outline-success" onclick="factAction({{ fact.id }}, 'verify')">确认</button>
-                                        {% else %}
-                                        <button class="btn btn-sm btn-outline-secondary" onclick="factAction({{ fact.id }}, 'revert')">退回待确认</button>
-                                        {% endif %}
                                         <button class="btn btn-sm btn-outline-primary" onclick="editFact({{ fact.id }})">编辑</button>
+                                        {% else %}
+                                        <button class="btn btn-sm btn-outline-secondary" onclick="factAction({{ fact.id }}, 'revert')">退回</button>
+                                        {% endif %}
+                                    </div>
                                     {% else %}
                                         <small class="text-muted">只读</small>
                                     {% endif %}
@@ -811,21 +823,82 @@
     }
     loadReports();
 
-    // 事实确认/退回待确认
-    window.factAction = async function(factId, action) {
+    // 事实确认/退回/编辑：原地更新 DOM，不刷新页面；按钮横排单行，确认⇄退回切换
+    function makeFactButtons(factId, status) {
+        const wrap = document.createElement('div');
+        wrap.className = 'd-flex gap-1 text-nowrap';
+        const mk = (label, cls, fn) => {
+            const b = document.createElement('button');
+            b.className = 'btn btn-sm ' + cls;
+            b.textContent = label;
+            b.onclick = fn;
+            wrap.appendChild(b);
+        };
+        if (status === '已确认') {
+            mk('退回', 'btn-outline-secondary', () => factActionImpl(factId, 'revert'));
+        } else {
+            mk('确认', 'btn-outline-success', () => factActionImpl(factId, 'verify'));
+            mk('编辑', 'btn-outline-primary', () => editFactImpl(factId));
+        }
+        return wrap;
+    }
+
+    window.applyFactStatus = function(factId, status) {
+        const badge = document.getElementById('factStatus' + factId);
+        if (badge) {
+            badge.textContent = status;
+            badge.className = 'badge ' + (status === '已确认' ? 'bg-success' : 'bg-warning text-dark');
+        }
+        const ops = document.getElementById('factOps' + factId);
+        if (ops) { ops.innerHTML = ''; ops.appendChild(makeFactButtons(factId, status)); }
+        refreshVerifyAllButton();
+    };
+
+    function refreshVerifyAllButton() {
+        const btn = document.getElementById('verifyAllBtn');
+        if (!btn) return;
+        const pending = Array.from(document.querySelectorAll('[id^="factStatus"]'))
+            .filter(b => b.textContent !== '已确认');
+        if (!pending.length) { btn.remove(); return; }
+        const pendingIds = pending.map(b => parseInt(b.id.replace('factStatus', ''), 10));
+        btn.dataset.ids = JSON.stringify(pendingIds);
+        btn.textContent = '全部确认（' + pending.length + ' 条待确认）';
+    }
+
+    window.verifyAllFacts = async function() {
+        const btn = document.getElementById('verifyAllBtn');
+        if (!btn) return;
+        const ids = JSON.parse(btn.dataset.ids || '[]');
+        if (!ids.length) return;
+        if (!confirm('将 ' + ids.length + ' 条待确认事实全部确认为正式事实？确认后可在每行「退回待确认」撤销。')) return;
+        const response = await fetch('/api/ai/projects/{{ p.id }}/facts/verify-batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({fact_ids: ids})
+        });
+        const result = await response.json();
+        if (response.ok && result.success) {
+            ids.forEach(id => applyFactStatus(id, '已确认'));
+        } else {
+            alert(result.error || '批量确认失败');
+        }
+    };
+
+    async function factActionImpl(factId, action) {
         if (action === 'verify' && !confirm('确认该事实为正式事实？')) return;
         if (action === 'revert' && !confirm('退回为待确认？')) return;
         const response = await fetch('/api/ai/facts/' + factId + '/' + action, {method: 'POST'});
         const result = await response.json();
         if (response.ok && result.success) {
-            window.location.reload();
+            applyFactStatus(factId, result.data.verification_status);
         } else {
             alert(result.error || '操作失败');
         }
-    };
+    }
+    window.factAction = factActionImpl;
 
-    // 事实编辑：原地提示输入新值，PATCH 到事实 API
-    window.editFact = async function(factId) {
+    // 事实编辑：原地提示输入新值，PATCH 到事实 API，成功后原地更新值
+    async function editFactImpl(factId) {
         const newValue = prompt('输入新的事实值（留空取消）：');
         if (newValue === null || newValue === '') return;
         const response = await fetch('/api/ai/facts/' + factId, {
@@ -835,10 +908,13 @@
         });
         const result = await response.json();
         if (response.ok && result.success) {
-            window.location.reload();
+            applyFactStatus(factId, result.data.verification_status);
+            const cell = document.getElementById('factValue' + factId);
+            if (cell) cell.textContent = (result.data.fact_value || '—') + (cell.dataset.unit ? ' ' + cell.dataset.unit : '');
         } else {
             alert(result.error || '编辑失败');
         }
-    };
+    }
+    window.editFact = editFactImpl;
 </script>
 {% endblock %}

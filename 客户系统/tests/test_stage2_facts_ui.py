@@ -182,6 +182,64 @@ class Stage2FactsUiTest(unittest.TestCase):
         self._login('ui_visitor')
         self.assertEqual(self.client.post(f'/api/ai/facts/{fact_id}/revert').status_code, 403)
 
+    def test_batch_verify_permissions_and_result(self):
+        """批量确认：权限与单条一致；仅处理本项目待确认条目；已确认跳过。"""
+        id1 = self._create_fact(name='面积', value='100')
+        id2 = self._create_fact(name='床位数', value='36')
+        id3 = self._create_fact(name='已确认项', value='1', status='已确认')
+
+        self._login('ui_other')
+        resp = self.client.post(f'/api/ai/projects/{self.project_id}/facts/verify-batch',
+                                json={'fact_ids': [id1, id2]})
+        self.assertEqual(resp.status_code, 403)
+
+        self._login('ui_visitor')
+        resp = self.client.post(f'/api/ai/projects/{self.project_id}/facts/verify-batch',
+                                json={'fact_ids': [id1, id2]})
+        self.assertEqual(resp.status_code, 403)
+
+        self._login('ui_owner')
+        resp = self.client.post(f'/api/ai/projects/{self.project_id}/facts/verify-batch', json={})
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.post(f'/api/ai/projects/{self.project_id}/facts/verify-batch',
+                                json={'fact_ids': 'bad'})
+        self.assertEqual(resp.status_code, 400)
+
+        # 越项目事实 ID 不得被确认（project_id 过滤）
+        other_project_fact_id = None
+        with self.app.app_context():
+            other = Project(name='其他项目', user_id=self.owner_id, is_valid=1)
+            db.session.add(other)
+            db.session.flush()
+            foreign = ProjectFact(project_id=other.id, fact_name='别项目投资',
+                                  fact_value='9', verification_status='待确认', version=1)
+            db.session.add(foreign)
+            db.session.commit()
+            other_project_fact_id = foreign.id
+
+        resp = self.client.post(f'/api/ai/projects/{self.project_id}/facts/verify-batch',
+                                json={'fact_ids': [id1, id2, id3, other_project_fact_id, 99999]})
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()['data']
+        self.assertEqual(data['verified'], 2)
+        self.assertEqual(data['skipped'], 1)
+        with self.app.app_context():
+            self.assertEqual(ProjectFact.query.get(id1).verification_status, '已确认')
+            self.assertEqual(ProjectFact.query.get(id1).verified_by, self.owner_id)
+            self.assertEqual(ProjectFact.query.get(id2).verification_status, '已确认')
+            # 已确认条目跳过，不产生新版本
+            self.assertEqual(ProjectFact.query.get(id3).version, 1)
+            # 其他项目的事实不受影响
+            self.assertEqual(ProjectFact.query.get(other_project_fact_id).verification_status, '待确认')
+
+    def test_project_detail_shows_batch_button_and_no_reload(self):
+        self._create_fact(name='总投资', value='120')
+        self._login('ui_owner')
+        body = self.client.get(f'/project/detail/{self.project_id}').get_data(as_text=True)
+        self.assertIn('verifyAllFacts', body)
+        self.assertIn('verify-batch', body)
+        self.assertIn('applyFactStatus', body)
+
     # ---------- OCR 置信度汇总与存取 ----------
 
     def test_ocr_confidence_summarize(self):

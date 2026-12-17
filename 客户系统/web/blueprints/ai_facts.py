@@ -100,6 +100,47 @@ def verify_fact_api(fact_id):
     return jsonify({'success': True, 'data': fact_to_dict(fact)})
 
 
+@ai_facts_bp.route('/projects/<int:project_id>/facts/verify-batch', methods=['POST'])
+@login_required
+def verify_facts_batch_api(project_id):
+    """批量确认项目事实（仅"待确认"条目生效，已确认条目跳过）。
+
+    权限口径与单条确认一致：仅管理员或该项目创建者。
+    """
+    project, error = _project_or_error(project_id)
+    if error:
+        return error
+    if current_user.role not in ('admin', 'engineer') or not (
+        current_user.role == 'admin' or project.user_id == current_user.id
+    ):
+        return _error('只有管理员或该项目创建者可以确认项目事实', 403)
+    data = request.get_json(silent=True) or {}
+    fact_ids = data.get('fact_ids')
+    if not isinstance(fact_ids, list) or not fact_ids:
+        return _error('fact_ids 必须是非空数组')
+    try:
+        fact_ids = [int(value) for value in fact_ids]
+    except (TypeError, ValueError):
+        return _error('fact_ids 必须是整数数组')
+    verified, skipped = 0, 0
+    try:
+        facts = ProjectFact.query.filter(
+            ProjectFact.id.in_(fact_ids),
+            ProjectFact.project_id == project_id,
+        ).all()
+        for fact in facts:
+            if fact.verification_status == '已确认':
+                skipped += 1
+                continue
+            verify_fact(fact, current_user.id)
+            verified += 1
+        db.session.commit()
+    except ValueError as err:
+        db.session.rollback()
+        return _error(str(err))
+    return jsonify({'success': True, 'data': {'verified': verified, 'skipped': skipped}})
+
+
 @ai_facts_bp.route('/facts/<int:fact_id>/revert', methods=['POST'])
 @login_required
 def revert_fact_api(fact_id):
