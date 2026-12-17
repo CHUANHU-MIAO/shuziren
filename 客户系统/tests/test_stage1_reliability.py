@@ -122,7 +122,9 @@ class Stage1ReliabilityTest(unittest.TestCase):
     def setUp(self):
         self.client = self.app.test_client()
         with self.app.app_context():
-            for model in (AiTaskLog, WorkflowRun, AiTaskStep, AiTaskFile, AiTask):
+            from web.document_models import ProjectFact
+
+            for model in (AiTaskLog, WorkflowRun, AiTaskStep, AiTaskFile, AiTask, ProjectFact):
                 model.query.delete()
             db.session.commit()
 
@@ -204,6 +206,64 @@ class Stage1ReliabilityTest(unittest.TestCase):
         ids = [item['file_id'] for item in files]
         self.assertIn(self.attach1_id, ids)
         self.assertNotIn(self.attach2_id, ids)
+
+    def test_service_context_includes_project_and_facts_confirmed_first(self):
+        from web.document_models import ProjectFact
+
+        task_id = self._create_task()
+        with self.app.app_context():
+            db.session.add_all([
+                # 本项目：一条待确认在前，一条已确认在后（返回时应已确认优先）
+                ProjectFact(
+                    project_id=self.project_id, fact_name='新增床位',
+                    fact_value='36', unit='张', source_location='第3段',
+                    verification_status='待确认'),
+                ProjectFact(
+                    project_id=self.project_id, fact_name='总投资',
+                    fact_value='3600.83', unit='万元', source_location='表格2第19行',
+                    verification_status='已确认'),
+                # 其他项目事实：不得出现在本任务上下文
+                ProjectFact(
+                    project_id=self.other_project_id, fact_name='他项目面积',
+                    fact_value='999', unit='㎡', source_location='第1段',
+                    verification_status='已确认'),
+            ])
+            db.session.commit()
+        resp = self.client.get(
+            f'/api/service/tasks/{task_id}/context', headers=self._bearer(self.TOKEN)
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()['data']
+        self.assertEqual(data['project']['project_id'], self.project_id)
+        self.assertEqual(data['project']['project_name'], '授权项目一')
+        facts = data['project_facts']
+        self.assertEqual(len(facts), 2)
+        self.assertEqual(facts[0]['fact_name'], '总投资')
+        self.assertEqual(facts[0]['verification_status'], '已确认')
+        self.assertEqual(facts[0]['source_location'], '表格2第19行')
+        self.assertEqual(facts[1]['fact_name'], '新增床位')
+        self.assertEqual(facts[1]['verification_status'], '待确认')
+        names = {item['fact_name'] for item in facts}
+        self.assertNotIn('他项目面积', names)
+
+    def test_service_context_fact_cap(self):
+        from web.document_models import ProjectFact
+
+        task_id = self._create_task()
+        with self.app.app_context():
+            db.session.add_all([
+                ProjectFact(
+                    project_id=self.project_id, fact_name=f'指标{i:03d}',
+                    fact_value=str(i), source_location='第1段',
+                    verification_status='待确认')
+                for i in range(201)
+            ])
+            db.session.commit()
+        resp = self.client.get(
+            f'/api/service/tasks/{task_id}/context', headers=self._bearer(self.TOKEN)
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.get_json()['data']['project_facts']), 200)
 
     def test_service_context_not_found(self):
         resp = self.client.get(

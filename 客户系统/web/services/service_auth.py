@@ -28,6 +28,9 @@ SERVICE_ALLOWED_ACTIONS = frozenset({
 })
 AI_SERVICE_ID_DEFAULT = 'xmglxtv5-ai-service'
 BEARER_PREFIX = 'Bearer '
+# 任务上下文中项目事实的数量上限：控制 prompt 体积，防止超长资料拖垮工作流
+MAX_CONTEXT_FACTS = 200
+MAX_CONTEXT_FACT_VALUE_CHARS = 200
 
 
 class ServiceAuthError(Exception):
@@ -81,13 +84,46 @@ def require_service_action(action):
     return decorator
 
 
+def _project_facts_for_context(project_id):
+    """读取本项目事实（已确认优先），供 AI 工作流起草/分析使用。
+
+    红线口径（DEV-001 §9.3）：每条事实携带 verification_status 与来源定位，
+    未确认事实必须由 AI 明确标记，不得当作已核实信息引用。
+    """
+    from web.document_models import ProjectFact
+
+    facts = (
+        ProjectFact.query.filter_by(project_id=project_id)
+        .order_by(ProjectFact.id.asc())
+        .limit(MAX_CONTEXT_FACTS)
+        .all()
+    )
+    facts.sort(key=lambda f: (0 if f.verification_status == '已确认' else 1, f.id))
+    items = []
+    for fact in facts:
+        value = (fact.fact_value or '').strip()
+        if len(value) > MAX_CONTEXT_FACT_VALUE_CHARS:
+            value = value[:MAX_CONTEXT_FACT_VALUE_CHARS] + '…[截断]'
+        items.append({
+            'fact_id': fact.id,
+            'fact_name': fact.fact_name,
+            'fact_value': value,
+            'unit': fact.unit or '',
+            'verification_status': fact.verification_status,
+            'source_location': fact.source_location or '',
+        })
+    return items
+
+
 def build_task_context(task):
     """按 DATA-001 §6.2 生成任务授权上下文。
 
     仅包含该任务自身被授权的项目与文件，不返回其他任务/项目的信息。
+    阶段5 增补：附带项目名称与本项目事实（已确认优先、来源随行），
+    供 WF-04~09/11 等工作流起草时引用真实项目信息而非通用内容。
     """
     from web.ai_models import AiTaskFile, AiTaskStep
-    from web.models import Attachment
+    from web.models import Attachment, Project
 
     files = []
     links = AiTaskFile.query.filter_by(task_id=task.id).order_by(AiTaskFile.id.asc()).all()
@@ -106,6 +142,8 @@ def build_task_context(task):
     waiting_step = AiTaskStep.query.filter_by(task_id=task.id, status='等待人工').first()
     requires_human = task.status == '等待人工' or waiting_step is not None
 
+    project = Project.query.get(task.project_id)
+
     return {
         'task_id': task.id,
         'project_id': task.project_id,
@@ -114,6 +152,11 @@ def build_task_context(task):
         'task_name': task.task_name,
         'workflow_code': task.workflow_code,
         'status': task.status,
+        'project': {
+            'project_id': task.project_id,
+            'project_name': project.name if project is not None else '',
+        },
+        'project_facts': _project_facts_for_context(task.project_id),
         'authorized_scope': {
             'project_ids': [task.project_id],
             'files': files,
