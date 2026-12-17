@@ -519,6 +519,17 @@ def get_deliverable_file(report_id, deliverable_id):
     return deliverable, absolute
 
 
+def get_deliverable_pdf_file(report_id, deliverable_id):
+    """返回成果 PDF 文件绝对路径（下载用）。未转换或缺失时报错。"""
+    deliverable = _deliverable_or_error(report_id, deliverable_id)
+    if not deliverable.pdf_path:
+        raise ReportError('该正式成果尚未转换 PDF', 404)
+    absolute = os.path.join(_storage_root(), deliverable.pdf_path)
+    if not os.path.isfile(absolute):
+        raise ReportError('成果 PDF 文件缺失：%s' % deliverable.pdf_path, 404)
+    return deliverable, absolute
+
+
 # ---- PDF 成果生成（REPORT-001 §9.5） ----
 
 def _soffice_available():

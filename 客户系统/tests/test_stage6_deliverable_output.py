@@ -270,6 +270,24 @@ class DeliverableOutputTest(unittest.TestCase):
         self.assertIn('pdf_file', log)
         self.assertIn('pdf_converted_at', log)
 
+        # PDF 下载：转换后可下载（附件、PDF 内容头）
+        resp = self.client.get('/api/ai/reports/%d/deliverables/%d/pdf/download'
+                               % (report_id, deliverable_id))
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.data.startswith(b'%PDF'))
+        self.assertIn('.pdf', resp.headers.get('Content-Disposition', ''))
+
+    @unittest.skipIf(not _soffice_usable(), '本机无 LibreOffice（SOFFICE 不可用），跳过 PDF 下载测试')
+    def test_pdf_download_requires_conversion(self):
+        """未转换 PDF 时下载返回 404（明确报错而非空白文件）。"""
+        report_id = self._new_report('PDF下载前置验证报告')
+        self._approve_all(report_id)
+        data = self._generate(report_id)
+        resp = self.client.get('/api/ai/reports/%d/deliverables/%d/pdf/download'
+                               % (report_id, data['id']))
+        self.assertEqual(resp.status_code, 404)
+        self.assertIn('尚未转换', resp.get_json()['error'])
+
     @unittest.skipIf(_soffice_usable(), '本机有 LibreOffice，跳过"SOFFICE 不可用"分支测试')
     def test_pdf_clear_error_when_soffice_unavailable(self):
         """§9.5：LibreOffice 不可用时返回明确错误（503），不落 pdf_path。"""

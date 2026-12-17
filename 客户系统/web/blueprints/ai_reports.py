@@ -462,6 +462,26 @@ def download_deliverable_api(report_id, deliverable_id):
     )
 
 
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/pdf/download',
+                     methods=['GET'])
+@login_required
+def download_deliverable_pdf_api(report_id, deliverable_id):
+    """下载正式成果 PDF 文件（send_file，附件下载；须已转换 PDF）。"""
+    try:
+        _report_for_user(report_id)
+        from web.services import deliverable_service
+        deliverable, absolute_path = deliverable_service.get_deliverable_pdf_file(
+            report_id, deliverable_id)
+    except ReportError as err:
+        return _guard_error(err)
+    from flask import send_file
+    return send_file(
+        absolute_path,
+        as_attachment=True,
+        download_name='%s-%s.pdf' % (report_id, deliverable.deliverable_code),
+    )
+
+
 @ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/pdf',
                      methods=['POST'])
 @login_required
