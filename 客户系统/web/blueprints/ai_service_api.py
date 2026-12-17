@@ -12,7 +12,9 @@
   （只写章节版本草稿，不改报告整体状态、不动已审核/已锁定章节）。
 """
 
-from flask import Blueprint, jsonify, g, request
+import json
+
+from flask import Blueprint, Response, jsonify, g, request
 
 from web.ai_models import AiTask
 from web.report_models import Report, ReportSection
@@ -84,7 +86,7 @@ def report_context_api(report_id):
     # WF-11 等只需章节树的工作流保持默认不带——全量正文 JSON 转义后可超 Dify 节点 1MB 变量上限
     with_content = request.args.get('with_content') in ('1', 'true', 'True')
     sections = section_tree(report_id, with_content=with_content)
-    return jsonify({
+    payload = {
         'success': True,
         'service_id': g.service_identity.get('service_id'),
         'data': {
@@ -92,7 +94,13 @@ def report_context_api(report_id):
             'report': report_to_dict(report),
             'sections': sections,
         },
-    })
+    }
+    # with_content 时正文体量大：UTF-8 直出（中文 3 字节/字）而非 jsonify 默认 \uXXXX 转义
+    # （6 字节/字），避免全量报告上下文超 Dify HTTP 节点 1MB 变量上限
+    if with_content:
+        return Response(json.dumps(payload, ensure_ascii=False),
+                        mimetype='application/json')
+    return jsonify(payload)
 
 
 @ai_service_bp.route('/sections/<int:section_id>/content', methods=['POST'])
