@@ -162,9 +162,22 @@ class ReportServiceApiTest(unittest.TestCase):
         }, headers=self._headers())
         self.assertEqual(resp.status_code, 201)
 
-        # 服务级：正文随上下文返回
+        # 服务级：默认不带正文（WF-11 只需章节树，全量正文可超 Dify 1MB 变量上限）
         base = '/api/service/reports/%d/context?task_id=%d' % (self.report_id, self.task_id)
         resp = self.client.get(base, headers=self._headers())
+        self.assertEqual(resp.status_code, 200)
+        sections = resp.get_json()['data']['sections']
+        target = None
+        for chapter in sections:
+            if str(chapter['id']) == str(self.leaf_section_id):
+                target = chapter
+            for child in chapter.get('children') or []:
+                if str(child['id']) == str(self.leaf_section_id):
+                    target = child
+        self.assertIsNotNone(target)
+        self.assertEqual(target.get('content'), None)
+        # with_content=1：WF-12 质量审查用，正文随上下文返回
+        resp = self.client.get(base + '&with_content=1', headers=self._headers())
         self.assertEqual(resp.status_code, 200)
         sections = resp.get_json()['data']['sections']
         target = None

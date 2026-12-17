@@ -80,8 +80,10 @@ def report_context_api(report_id):
         task = _task_scoped(request.args.get('task_id'), report.project_id)
     except ReportError as err:
         return _error(str(err), err.status)
-    # with_content=True：WF-12 质量审查需章节正文才能做数值一致性/表述矛盾等内容级检查
-    sections = section_tree(report_id, with_content=True)
+    # 章节正文按参数开关：WF-12 质量审查传 with_content=1（内容级检查需要正文）；
+    # WF-11 等只需章节树的工作流保持默认不带——全量正文 JSON 转义后可超 Dify 节点 1MB 变量上限
+    with_content = request.args.get('with_content') in ('1', 'true', 'True')
+    sections = section_tree(report_id, with_content=with_content)
     return jsonify({
         'success': True,
         'service_id': g.service_identity.get('service_id'),
