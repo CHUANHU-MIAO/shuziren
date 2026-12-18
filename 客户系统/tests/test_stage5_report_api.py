@@ -175,6 +175,36 @@ class ReportApiTest(unittest.TestCase):
                                     json={'section_status': status})
             self.assertEqual(resp.status_code, 200, status)
 
+    def test_section_status_reopen_from_reviewed(self):
+        """已审核 → 编制中（修订重开，REPORT-001 §7.4/§10.3）；已锁定仍为终点。"""
+        self._login_as('engineer')
+        report_id = self._create_report(name='修订重开报告').get_json()['data']['id']
+        sections = self.client.get('/api/ai/reports/%d' % report_id).get_json()['data']['sections']
+        section_id = sections[0]['children'][0]['id']
+        for status in ('编制中', '待人工审核'):
+            self.client.post('/api/ai/sections/%d/status' % section_id,
+                             json={'section_status': status})
+        # 直接置已审核须经审核接口，这里只验证流转表：已审核 → 编制中
+        from web.extensions import db
+        from web.report_models import ReportSection
+        with self.app.app_context():
+            section = db.session.get(ReportSection, section_id)
+            section.section_status = '已审核'
+            db.session.commit()
+        resp = self.client.post('/api/ai/sections/%d/status' % section_id,
+                                json={'section_status': '编制中'})
+        self.assertEqual(resp.status_code, 200)
+        # 已锁定为终点
+        with self.app.app_context():
+            section = db.session.get(ReportSection, section_id)
+            section.section_status = '已审核'
+            db.session.commit()
+        self.client.post('/api/ai/sections/%d/status' % section_id,
+                         json={'section_status': '已锁定'})
+        resp = self.client.post('/api/ai/sections/%d/status' % section_id,
+                                json={'section_status': '编制中'})
+        self.assertEqual(resp.status_code, 400)
+
     def test_report_status_machine(self):
         self._login_as('engineer')
         report_id = self._create_report(name='报告状态机').get_json()['data']['id']
