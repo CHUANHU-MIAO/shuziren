@@ -136,6 +136,35 @@ def has_active_deliverable(report_id):
     ).first() is not None
 
 
+def void_deliverable(report_id, deliverable_id, voided_by=None, note=None):
+    """成果废止（REPORT-001 §10.3 修订前置）：解除成果保护。
+
+    - 仅「已生成/已归档」可废止；已废止不可重复废止（409）；
+    - 成果文件与数据库记录保留（只增不改），废止人/时间/备注记入 generation_log；
+    - 废止后 has_active_deliverable 不再命中，章节可回写修订，
+      修订完成后生成新正式成果版本（修订版 V2.0）。
+    """
+    deliverable = _deliverable_or_error(report_id, deliverable_id)
+    if deliverable.deliverable_status not in (DELIVERABLE_STATUSES[0],
+                                              DELIVERABLE_STATUSES[1]):
+        raise ReportError('该成果已废止，无需重复操作', 409)
+    log = {}
+    if deliverable.generation_log:
+        try:
+            log = json.loads(deliverable.generation_log)
+        except (TypeError, ValueError):
+            log = {}
+    log['void'] = {
+        'voided_by': voided_by,
+        'note': note,
+        'voided_at': datetime.datetime.utcnow().isoformat(timespec='seconds') + 'Z',
+    }
+    deliverable.deliverable_status = DELIVERABLE_STATUSES[2]  # 已废止
+    deliverable.generation_log = json.dumps(log, ensure_ascii=False)
+    db.session.commit()
+    return deliverable
+
+
 # ---- Markdown → Word 渲染（章节内容 content_format=markdown） ----
 
 _HEADING_RE = re.compile(r'^(#{1,4})\s+(.*)$')

@@ -31,8 +31,9 @@ IMPACT_STATUSES = ('无影响', '可能受影响', '确认受影响', '待重新
 # 大纲模板类型（304号：政府投资/企业投资）
 OUTLINE_TEMPLATE_TYPES = ('government', 'enterprise')
 
-# 正式成果状态（REPORT-001 §7：只增不改；修订=新记录，原版本保留）
-DELIVERABLE_STATUSES = ('已生成', '已归档')
+# 正式成果状态（REPORT-001 §7：只增不改；修订=新记录，原版本保留；
+# §10.3：废止解除成果保护，文件与记录保留）
+DELIVERABLE_STATUSES = ('已生成', '已归档', '已废止')
 
 
 class Report(db.Model):

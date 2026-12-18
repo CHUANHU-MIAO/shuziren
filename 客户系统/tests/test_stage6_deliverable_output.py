@@ -352,6 +352,77 @@ class DeliverableOutputTest(unittest.TestCase):
                                 % report_id)
         self.assertEqual(resp.status_code, 404)
 
+    # ---- 成果废止（REPORT-001 §10.3 修订前置） ----
+
+    def test_void_flow_unlocks_protection_and_keeps_files(self):
+        """废止：解除保护、文件保留、记录留痕、重复废止 409、非创建者 403。"""
+        from web.models import User
+        report_id = self._new_report('成果废止验证报告')
+        self._approve_all(report_id)
+        data = self._generate(report_id)
+        deliverable_id = data['id']
+
+        # 废止前：成果保护生效（已生成状态）
+        from web.services import deliverable_service
+        with self.app.app_context():
+            self.assertTrue(deliverable_service.has_active_deliverable(report_id))
+
+        word_absolute = self._deliverable_word_path(data['word_path'])
+        self.assertTrue(os.path.isfile(word_absolute))
+
+        # 非创建者（访客）→ 403
+        other = User(username='s6p2-voidvisitor', role='visitor')
+        other.set_password(CRED['initial_password'])
+        from web.extensions import db
+        with self.app.app_context():
+            db.session.add(other)
+            db.session.commit()
+        self._login_as('voidvisitor')
+        resp = self.client.post('/api/ai/reports/%d/deliverables/%d/void'
+                                % (report_id, deliverable_id),
+                                json={'note': '访客不应能废止'})
+        self.assertEqual(resp.status_code, 403)
+
+        # 创建者废止：200、状态已废止、日志留痕
+        self._login_as('engineer')
+        resp = self.client.post('/api/ai/reports/%d/deliverables/%d/void'
+                                % (report_id, deliverable_id),
+                                json={'note': '质量修订轮次：解除保护'})
+        self.assertEqual(resp.status_code, 200)
+        voided = resp.get_json()['data']
+        self.assertEqual(voided['deliverable_status'], '已废止')
+
+        # 废止后：成果保护解除
+        with self.app.app_context():
+            self.assertFalse(deliverable_service.has_active_deliverable(report_id))
+
+        # 操作记录（§10.3）：废止人/时间/备注记入 generation_log
+        log = self._read_generation_log(deliverable_id)
+        self.assertIn('void', log)
+        self.assertEqual(log['void']['voided_by'], self.user_id)
+        self.assertEqual(log['void']['note'], '质量修订轮次：解除保护')
+        self.assertIn('voided_at', log['void'])
+
+        # 文件保留（只增不改）：Word 文件仍存在
+        self.assertTrue(os.path.isfile(word_absolute))
+
+        # 重复废止：409
+        resp = self.client.post('/api/ai/reports/%d/deliverables/%d/void'
+                                % (report_id, deliverable_id))
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn('已废止', resp.get_json()['error'])
+
+        # 已废止成果仍可下载（文件保留，仅供追溯）
+        resp = self.client.get('/api/ai/reports/%d/deliverables/%d/download'
+                               % (report_id, deliverable_id))
+        self.assertEqual(resp.status_code, 200)
+
+    def test_void_nonexistent_deliverable(self):
+        report_id = self._new_report('废止不存在成果验证')
+        resp = self.client.post('/api/ai/reports/%d/deliverables/999999/void'
+                                % report_id)
+        self.assertEqual(resp.status_code, 404)
+
 
 if __name__ == '__main__':
     unittest.main()

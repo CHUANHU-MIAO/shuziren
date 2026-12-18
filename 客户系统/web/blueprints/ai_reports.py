@@ -26,7 +26,7 @@ from flask_login import current_user, login_required
 
 from web.extensions import db
 from web.models import Project
-from web.security import can_upload_project_files, can_view_project_files
+from web.security import can_delete_project_files, can_upload_project_files, can_view_project_files
 from web.services import report_service
 from web.services.report_service import ReportError
 
@@ -480,6 +480,31 @@ def download_deliverable_pdf_api(report_id, deliverable_id):
         as_attachment=True,
         download_name='%s-%s.pdf' % (report_id, deliverable.deliverable_code),
     )
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/void',
+                     methods=['POST'])
+@login_required
+def void_deliverable_api(report_id, deliverable_id):
+    """废止正式成果（REPORT-001 §10.3 修订前置）。
+
+    权限与成果文件删除一致：仅管理员或项目创建者。废止解除成果保护
+    （AI 可回写章节修订），文件与记录保留，操作记入 generation_log。
+    """
+    try:
+        _report, project = _report_for_user(report_id)
+        if not can_delete_project_files(current_user, project):
+            raise ReportError('仅管理员或项目创建者可废止正式成果', 403)
+        from web.services import deliverable_service
+        deliverable = deliverable_service.void_deliverable(
+            report_id, deliverable_id,
+            voided_by=current_user.id,
+            note=(request.get_json(silent=True) or {}).get('note'),
+        )
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True,
+                    'data': deliverable_service.deliverable_to_dict(deliverable)})
 
 
 @ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/pdf',
