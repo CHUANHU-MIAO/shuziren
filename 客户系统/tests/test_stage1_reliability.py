@@ -20,6 +20,7 @@ from web.models import Attachment, Project, User
 from web.services.ai_task_scheduler import AiTaskScheduler
 from web.services.ai_task_service import (
     cancel_task,
+    claim_next_task,
     create_task,
     execute_task,
     process_next_task,
@@ -414,6 +415,41 @@ class Stage1ReliabilityTest(unittest.TestCase):
             self.assertEqual(WorkflowRun.query.filter_by(task_id=task_id).count(), 1)
             self.assertEqual(AiTaskStep.query.filter_by(task_id=task_id).first().status, '已完成')
             events = [row.event_type for row in AiTaskLog.query.filter_by(task_id=task_id).all()]
+            self.assertIn('started', events)
+            self.assertIn('completed', events)
+
+
+    def test_interrupted_tasks_recovered_on_scheduler_start(self):
+        # 阶段 7 中断恢复：任务被领取为「执行中」后模拟进程重启，
+        # 新调度线程启动时应把遗留任务重置回队列并重新执行至完成。
+        task_id = self._create_task(task_name='中断恢复验证')
+        with self.app.app_context():
+            claimed = claim_next_task()
+            self.assertEqual(claimed.status, '执行中')
+            self.assertEqual(
+                AiTaskStep.query.filter_by(task_id=task_id).first().status, '执行中'
+            )
+        fake = FakeDifyClient([ok_result({'summary': '恢复后执行完成'})])
+        with patch('web.services.dify_client.DifyClient.from_config', return_value=fake):
+            scheduler = AiTaskScheduler(self.app, interval=0.05)
+            scheduler.start()
+            try:
+                deadline = time.time() + 5
+                status = None
+                while time.time() < deadline:
+                    with self.app.app_context():
+                        status = AiTask.query.get(task_id).status
+                    if status in ('已完成', '失败', '已取消'):
+                        break
+                    time.sleep(0.05)
+            finally:
+                scheduler.stop()
+                scheduler.join(timeout=2)
+        self.assertEqual(status, '已完成', f'中断任务未被恢复执行，当前状态={status}')
+        self.assertEqual(len(fake.calls), 1)
+        with self.app.app_context():
+            events = [row.event_type for row in AiTaskLog.query.filter_by(task_id=task_id).all()]
+            self.assertIn('interrupted_recovered', events)
             self.assertIn('started', events)
             self.assertIn('completed', events)
 

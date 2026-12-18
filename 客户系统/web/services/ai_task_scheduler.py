@@ -7,7 +7,7 @@ create_app 会启动一个后台轮询线程。多进程部署时数据库原子
 
 import threading
 
-from web.services.ai_task_service import process_next_task
+from web.services.ai_task_service import process_next_task, recover_interrupted_tasks
 
 
 class AiTaskScheduler(threading.Thread):
@@ -19,6 +19,12 @@ class AiTaskScheduler(threading.Thread):
 
     def run(self):
         with self.app.app_context():
+            try:
+                recovered = recover_interrupted_tasks()
+                if recovered:
+                    self.app.logger.info('AI 任务中断恢复：%s 个执行中任务已重置回队列', recovered)
+            except Exception:
+                self.app.logger.exception('AI 任务中断恢复检查失败')
             while not self.stop_event.is_set():
                 try:
                     processed = process_next_task()

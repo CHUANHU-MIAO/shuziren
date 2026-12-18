@@ -74,6 +74,18 @@ class DifyClientTest(unittest.TestCase):
                 DifyClient('http://dify.local', 'key').run_workflow({}, 'u')
         self.assertFalse(ctx.exception.retryable)
 
+    def test_connection_refused_is_retryable(self):
+        # 阶段 7 异常测试：Dify 服务完全不可用（真实 socket 连接拒绝）。
+        import socket
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(('127.0.0.1', 0))
+            closed_port = sock.getsockname()[1]
+        client = DifyClient(f'http://127.0.0.1:{closed_port}', 'key', timeout=3)
+        with self.assertRaises(DifyError) as ctx:
+            client.run_workflow({}, 'u')
+        self.assertTrue(ctx.exception.retryable)
+
     def test_missing_configuration_is_not_retryable(self):
         with self.assertRaises(DifyError) as ctx:
             DifyClient.from_config({'DIFY_BASE_URL': None, 'DIFY_API_KEY': None})

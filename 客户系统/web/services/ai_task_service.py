@@ -412,6 +412,32 @@ def retry_task(task_id, actor_user_id=None):
     return new_task
 
 
+def recover_interrupted_tasks():
+    """进程重启后恢复遗留的「执行中」任务（阶段 7 中断恢复）。
+
+    首期只启用一个调度实例：调度线程启动时不可能有其他 worker 正在执行，
+    因此将所有「执行中」任务及其步骤重置回「排队中」重新调度。
+    副作用说明：Dify 工作流可能在中断前已实际运行，恢复会重新执行该步骤；
+    恢复事件写入任务日志（interrupted_recovered）以便追溯。
+    """
+    now = now_utc()
+    tasks = AiTask.query.filter(AiTask.status == TASK_RUNNING).all()
+    recovered = 0
+    for task in tasks:
+        task.status = TASK_QUEUED
+        task.next_attempt_at = now
+        task.updated_at = now
+        for step in _task_steps(task.id):
+            if step.status == STEP_RUNNING:
+                step.status = STEP_QUEUED
+                step.updated_at = now
+        _add_log(task.id, 'interrupted_recovered', '检测到进程中断遗留的执行中任务，已重置回排队待重新执行')
+        recovered += 1
+    if recovered:
+        db.session.commit()
+    return recovered
+
+
 def claim_next_task():
     now = now_utc()
     for _ in range(5):

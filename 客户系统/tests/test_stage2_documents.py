@@ -185,6 +185,32 @@ class Stage2DocumentTest(unittest.TestCase):
             self.assertEqual(ProjectDocumentIndex.query.filter_by(file_id=unknown_id).one().parse_status, '失败')
             self.assertTrue(os.path.isfile(os.path.join(Config.UPLOAD_FOLDER, str(self.project_id), '无法解析.xyz')))
 
+    def test_parse_compat_csv_broken_xls_and_doc(self):
+        # 阶段 7 文件解析兼容性：csv 正常、损坏 xls 与老版 .doc 明确失败不崩溃。
+        csv_id = self._add_attachment(
+            '设备清单.csv',
+            lambda path: open(path, 'w', encoding='utf-8-sig').write('名称,数量\n灭火器,120\n应急灯,60'),
+        )
+        broken_xls_id = self._add_attachment(
+            '损坏表.xls', lambda path: open(path, 'wb').write(b'not-a-real-xls'),
+        )
+        doc_id = self._add_attachment(
+            '老版方案.doc', lambda path: open(path, 'wb').write(b'\xd0\xcf\x11\xe0fake-doc'),
+        )
+        with self.app.app_context():
+            csv_task = parse_attachment(csv_id)
+            self.assertEqual(csv_task.status, '已完成')
+            self.assertIn('灭火器', load_parse_result(csv_task)['text'])
+            self.assertIn('120', load_parse_result(csv_task)['text'])
+
+            xls_task = parse_attachment(broken_xls_id)
+            self.assertEqual(xls_task.status, '失败')
+            self.assertIn('Excel(.xls) 解析失败', xls_task.error_message)
+
+            doc_task = parse_attachment(doc_id)
+            self.assertEqual(doc_task.status, '失败')
+            self.assertIn('暂不支持', doc_task.error_message)
+
     def test_docx_heading_outline_is_extracted(self):
         def writer(path):
             document = Document()
