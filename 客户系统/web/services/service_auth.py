@@ -124,6 +124,7 @@ def build_task_context(task):
     """
     from web.ai_models import AiTaskFile, AiTaskStep
     from web.models import Attachment, Project
+    from web.report_models import ReportSection
 
     files = []
     links = AiTaskFile.query.filter_by(task_id=task.id).order_by(AiTaskFile.id.asc()).all()
@@ -144,6 +145,22 @@ def build_task_context(task):
 
     project = Project.query.get(task.project_id)
 
+    # 阶段7：附上绑定本任务的章节信息（编号/标题/父章节），
+    # 供 WF-04~09 等章节体例 prompt 直接使用编号与标题，避免自拟编号。
+    section_info = None
+    section = ReportSection.query.filter_by(assigned_task_id=task.id).first()
+    if section is not None:
+        parent_title = None
+        if section.parent_section_id is not None:
+            parent = ReportSection.query.get(section.parent_section_id)
+            parent_title = parent.section_title if parent is not None else None
+        section_info = {
+            'section_id': section.id,
+            'section_code': section.section_code,
+            'section_title': section.section_title,
+            'parent_section_title': parent_title,
+        }
+
     return {
         'task_id': task.id,
         'project_id': task.project_id,
@@ -157,6 +174,7 @@ def build_task_context(task):
             'project_name': project.name if project is not None else '',
         },
         'project_facts': _project_facts_for_context(task.project_id),
+        'section': section_info,
         'authorized_scope': {
             'project_ids': [task.project_id],
             'files': files,

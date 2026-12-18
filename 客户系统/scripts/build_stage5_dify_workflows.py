@@ -257,6 +257,7 @@ def main(task_id, knowledge_query, ctx_body):
         'authorized_files': files,
         'project': info.get('project') or {{}},
         'project_facts': info.get('project_facts') or [],
+        'section': info.get('section') or None,
     }}
     return {{
         'query': query,
@@ -313,7 +314,13 @@ def main(task_id, report_body):
 CALC_BODY_CODE = '''import json
 
 
-def main(task_id, project_id, calc_params):
+def main(task_id, project_id, calc_params, ctx_body):
+    data = json.loads(ctx_body)
+    if not data.get('success'):
+        raise ValueError('任务上下文获取失败：' + str(ctx_body)[:300])
+    info = data.get('data') or {}
+    scope = info.get('authorized_scope') or {}
+    files = [f.get('file_name') for f in (scope.get('files') or [])]
     params = {{}}
     if calc_params:
         try:
@@ -326,7 +333,19 @@ def main(task_id, project_id, calc_params):
     body['project_id'] = project_id
     body['task_id'] = task_id
     body['idempotency_key'] = 'task-%d' % task_id
-    return {{'calc_body': json.dumps(body, ensure_ascii=False)}}
+    ctx = {{
+        'task_id': info.get('task_id'),
+        'project_id': info.get('project_id'),
+        'task_name': info.get('task_name'),
+        'authorized_files': files,
+        'project': info.get('project') or {{}},
+        'project_facts': info.get('project_facts') or [],
+        'section': info.get('section') or None,
+    }}
+    return {{
+        'calc_body': json.dumps(body, ensure_ascii=False),
+        'ctx_json': json.dumps(ctx, ensure_ascii=False),
+    }}
 '''
 
 CALC_RESULT_CODE = '''import json
@@ -416,7 +435,7 @@ _DRAFT_RULES = '''
 2. 材料中不存在的数据一律写"资料未提供，待确认"，禁止编造数字、百分比、规模、价格；
 3. 段落前用三类标记区分来源：【已有事实】（任务授权材料/项目事实）、【外部资料】（知识库检索到的政策/标准/大纲原文）、【AI分析】（基于上述材料的定性分析）；
 4. 文末单列"待确认事项"编号清单（每条注明缺什么、建议向谁核实）；
-5. 正文一级标题必须直接使用目标章节的编号与标题（来自任务授权上下文的章节树），子节编号顺延其层级；不得自拟编号、不得重排层级、不得改写章节标题；
+5. 正文一级标题必须直接使用目标章节的编号与标题（来自任务授权上下文 section 字段的 section_code 与 section_title），子节编号顺延其层级；不得自拟编号、不得重排层级、不得改写章节标题；
 6. 只写本章节职责范围内的内容，不得重复或整段改写其他章节的内容；确需提及时一句带过并注明"详见相应章节"。
 '''
 
@@ -454,41 +473,61 @@ PROMPTS = {
 {{#context#}}
 
 编写范围：项目需求分析（需求现状 → 供需缺口与趋势判断 → 本项目定位与规模依据）。
-口径硬约束：本项目为政府投资项目（资金来源含专项债等公共资金），本章须按《政府投资项目可行性研究报告编写通用大纲（2023年版）》的需求分析口径组织内容；章节标题与编号以任务授权上下文的章节树为准（如"3.1 项目需求分析"），不得套用《企业投资项目参考大纲》的"市场分析"框架或自改标题。
+口径硬约束：本项目为政府投资项目（资金来源含专项债等公共资金），本章须按《政府投资项目可行性研究报告编写通用大纲（2023年版）》的需求分析口径组织内容；章节标题与编号使用任务授权上下文 section 字段的 section_code 与 section_title（如"3.1 项目需求分析"），不得套用《企业投资项目参考大纲》的"市场分析"框架或自改标题。
 硬约束：市场规模、增长率、份额等统计数值一律不得编造；检索结果与授权材料中都没有的，写入"待确认事项"并注明建议核实渠道（行业统计/主管部门发布）。
 ''' + _DRAFT_RULES,
 
-    'wf-07': '''你是投资估算辅助分析助手（WF-07）。业务系统受控计算引擎已返回投资估算计算记录：
+    'wf-07': '''你是可研报告"投资估算"章节编制助手（WF-07），按可行性研究报告章节体例编写正文。
 
+任务授权上下文（项目信息与已确认事实）：
+{{#code_ctx.ctx_json#}}
+
+业务系统受控计算引擎返回的投资估算计算记录（唯一数值来源）：
 {{#code_result.result_json#}}
 
-任务：
-1. 用中文转述记录中的关键数值（工程总投资、费用构成、单位口径），数值必须与记录字段完全一致，禁止改写精度或编造；
-2. 解释费用构成与取整调节逻辑（只基于记录字段）；
-3. 明确说明：本计算记录尚未人工确认，不得直接作为正式测算依据，需人工在系统中确认；
-4. 输出 Markdown 正文，不输出思考过程。
+编写要求：
+1. 按报告章节体例组织正文：估算范围与编制依据 → 投资估算说明（分项费用构成、取费标准与估算方法，含工程费用、工程建设其他费用、预备费等层次）→ 投资估算汇总（Markdown 表格）→ 总投资结论；
+2. 一切数值必须与计算记录字段完全一致，禁止改写精度或单位、禁止编造任何数值；表格数值同样只能来自记录；
+3. 计算记录未涉及的费用项不得自行估算填充，列入文末"待确认事项"并注明建议核实渠道；
+4. 章节标题与编号必须使用任务授权上下文中 section 字段给出的 section_code 与 section_title，正文一级标题直接使用其编号与标题，不得自拟编号或改写标题；
+5. 结尾一句声明即可（不要单独成节）：估算结果以系统中人工确认后的计算记录为准，当前计算记录尚未经人工确认；
+6. 输出 Markdown 正文，语言风格与可研报告一致，不输出"计算记录转述"等元表述，不输出思考过程。
 ''',
 
-    'wf-08': '''你是财务分析辅助助手（WF-08）。业务系统受控计算引擎已返回财务计算记录（NPV/IRR/回收期）：
+    'wf-08': '''你是可研报告"财务评价"章节编制助手（WF-08），按可行性研究报告章节体例编写正文。
 
+任务授权上下文（项目信息与已确认事实）：
+{{#code_ctx.ctx_json#}}
+
+业务系统受控计算引擎返回的财务计算记录（唯一数值来源，NPV/IRR/回收期）：
 {{#code_result.result_json#}}
 
-任务：
-1. 用中文转述记录中的关键数值（折现率、净现值、内部收益率、回收期、单位口径），数值必须与记录完全一致；
-2. 若 IRR 无解或多解，如实转述记录中的说明，不得虚构收益率；
-3. 明确说明：现金流参数未经人工确认，本记录不得直接作为正式测算依据；
-4. 输出 Markdown 正文，不输出思考过程。
+编写要求：
+1. 按报告章节体例组织正文：评价依据与主要参数（折现率、计算期等，均取自记录字段）→ 营业收入与成本估算说明 → 现金流量分析（净现值、内部收益率、投资回收期，Markdown 表格）→ 财务可行性结论；
+2. 一切数值必须与计算记录完全一致，禁止改写精度或单位、禁止编造；
+3. 若 IRR 无解或多解，如实转述记录中的说明并给出定性结论，不得虚构收益率；
+4. 记录未涉及的参数或报表数据不得自行填充，列入文末"待确认事项"并注明建议核实渠道；
+5. 章节标题与编号必须使用任务授权上下文中 section 字段给出的 section_code 与 section_title，正文一级标题直接使用其编号与标题，不得自拟编号或改写标题；
+6. 结尾一句声明即可（不要单独成节）：现金流参数未经人工确认，相关指标暂不作为正式决策依据；
+7. 输出 Markdown 正文，语言风格与可研报告一致，不输出"计算记录转述"等元表述，不输出思考过程。
 ''',
 
-    'wf-09': '''你是能耗分析辅助助手（WF-09）。业务系统受控计算引擎已返回能耗计算记录：
+    'wf-09': '''你是可研报告"节能（能耗分析）"章节编制助手（WF-09），按可行性研究报告章节体例编写正文。
 
+任务授权上下文（项目信息与已确认事实）：
+{{#code_ctx.ctx_json#}}
+
+业务系统受控计算引擎返回的能耗计算记录（唯一数值来源）：
 {{#code_result.result_json#}}
 
-任务：
-1. 用中文转述记录中的关键数值（能耗合计 tce、年能源费用、各能源种类构成），数值必须与记录完全一致；
-2. 折标系数与单位口径以记录返回为准，不得另行引用其他系数；
-3. 明确说明：能耗行数据未经人工确认，本记录不得直接作为正式节能登记/审查依据；
-4. 输出 Markdown 正文，不输出思考过程。
+编写要求：
+1. 按报告章节体例组织正文：用能情况概述（能源种类与用途）→ 能耗计算说明（分能源种类的数量、折标系数与折标煤量，Markdown 表格）→ 能耗指标与年能源费用 → 节能措施建议；
+2. 一切数值必须与计算记录完全一致，禁止改写精度或单位、禁止编造；折标系数与单位口径（数量以"万"计、系数以 tce/万 计等）以记录返回字段为准，不得另行引用其他系数；
+3. 节能措施建议只写通用措施文字，不得引用记录之外的具体数值或定额；
+4. 记录未涉及的能耗指标（如单位面积能耗对比）不得自行计算填充，列入文末"待确认事项"并注明建议核实渠道；
+5. 章节标题与编号必须使用任务授权上下文中 section 字段给出的 section_code 与 section_title，正文一级标题直接使用其编号与标题，不得自拟编号或改写标题；
+6. 结尾一句声明即可（不要单独成节）：能耗行数据未经人工确认，暂不作为正式节能登记/审查依据；
+7. 输出 Markdown 正文，语言风格与可研报告一致，不输出"计算记录转述"等元表述，不输出思考过程。
 ''',
 
     'wf-11': '''你是可研报告章节编制助手（WF-11），为指定章节生成初稿。
@@ -628,12 +667,13 @@ def build_calc_wf(wf_key):
         '{{#env.biz_base_url#}}/api/service/tasks/{{#start.task_id#}}/context',
         'Authorization:Bearer {{#env.ai_service_token#}}', None, x=270))
     nodes.append(code_node(
-        'code_ctx', '组装受控计算请求',
+        'code_ctx', '组装受控计算请求与章节上下文',
         _fmt(CALC_BODY_CODE),
         [('task_id', ['start', 'task_id']),
          ('project_id', ['start', 'project_id']),
-         ('calc_params', ['start', 'calc_params'])],
-        {'calc_body': 'string'}, x=540))
+         ('calc_params', ['start', 'calc_params']),
+         ('ctx_body', ['http_ctx', 'body'])],
+        {'calc_body': 'string', 'ctx_json': 'string'}, x=540))
     nodes.append(http_node(
         'http_calc', '调用受控计算（AI不造数字）', 'post',
         '{{#env.biz_base_url#}}/api/service/calculations/%s' % engine,

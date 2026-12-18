@@ -419,6 +419,39 @@ class Stage1ReliabilityTest(unittest.TestCase):
             self.assertIn('completed', events)
 
 
+    def test_service_context_includes_assigned_section(self):
+        # 阶段7：任务上下文附上绑定章节的编号/标题，供章节体例 prompt 使用。
+        from web.extensions import db
+        from web.report_models import ReportSection
+        from web.services import report_service
+
+        task_id = self._create_task(task_name='章节体例上下文')
+        with self.app.app_context():
+            report, _ = report_service.create_report(
+                self.project_id, {'report_name': '阶段7体例上下文报告'},
+                created_by=self.owner_id)
+            tree = report_service.section_tree(report.id)
+            leaf_id = tree[0]['children'][0]['id']
+            section = ReportSection.query.get(leaf_id)
+            section.assigned_task_id = task_id
+            db.session.commit()
+            code, title = section.section_code, section.section_title
+        data = self._service_context(task_id)
+        self.assertEqual(data['section']['section_id'], leaf_id)
+        self.assertEqual(data['section']['section_code'], code)
+        self.assertEqual(data['section']['section_title'], title)
+
+        # 未绑定章节的任务，section 应为 None
+        plain_id = self._create_task(task_name='无章节任务')
+        self.assertIsNone(self._service_context(plain_id)['section'])
+
+    def _service_context(self, task_id):
+        resp = self.client.get(
+            f'/api/service/tasks/{task_id}/context',
+            headers=self._bearer(self.TOKEN))
+        self.assertEqual(resp.status_code, 200)
+        return json.loads(resp.get_data(as_text=True))['data']
+
     def test_interrupted_tasks_recovered_on_scheduler_start(self):
         # 阶段 7 中断恢复：任务被领取为「执行中」后模拟进程重启，
         # 新调度线程启动时应把遗留任务重置回队列并重新执行至完成。
