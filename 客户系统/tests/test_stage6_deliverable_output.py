@@ -241,6 +241,43 @@ class DeliverableOutputTest(unittest.TestCase):
         full_text = '\n'.join(p.text for p in document.paragraphs)
         self.assertIn('正文段落收尾。', full_text)
 
+    # ---- 父子章节内容去重（阶段7：父章节只渲染导语） ----
+
+    def test_parent_section_renders_lede_only(self):
+        report_id = self._new_report('父子去重验证报告')
+        # 给每个父章节落版本：导语 + 子章节全文复制（批量生成的既有形态）
+        with self.app.app_context():
+            from web.extensions import db
+            from web.report_models import ReportSection, ReportSectionVersion
+            chapters = ReportSection.query.filter_by(
+                report_id=report_id, parent_section_id=None).all()
+            self.assertTrue(chapters)
+            for chapter in chapters:
+                lede = '## %s %s\n本章导语去重验证内容（章节 %s）。' % (
+                    chapter.section_code, chapter.section_title,
+                    chapter.section_code)
+                dup = lede + '\n### %s.1 复制标题\n父章重复内容标记XYZ不应出现在成果中。' \
+                    % chapter.section_code
+                db.session.add(ReportSectionVersion(
+                    section_id=chapter.id, version_number=1,
+                    content=dup, content_format='markdown',
+                    source_reference='[]'))
+                db.session.commit()
+                chapter.current_version_id = ReportSectionVersion.query.filter_by(
+                    section_id=chapter.id).order_by(
+                    ReportSectionVersion.id.desc()).first().id
+                db.session.commit()
+        self._approve_all(report_id)
+        data = self._generate(report_id)
+
+        from docx import Document
+        document = Document(self._deliverable_word_path(data['word_path']))
+        full_text = '\n'.join(p.text for p in document.paragraphs)
+        # 导语保留
+        self.assertIn('本章导语去重验证内容', full_text)
+        # 父章内复制的子章内容不渲染
+        self.assertNotIn('父章重复内容标记XYZ', full_text)
+
     # ---- PDF 成果生成（REPORT-001 §9.5） ----
 
     @unittest.skipIf(not _soffice_usable(), '本机无 LibreOffice（SOFFICE 不可用），跳过 PDF 转换测试')

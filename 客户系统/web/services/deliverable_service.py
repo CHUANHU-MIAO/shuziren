@@ -34,6 +34,7 @@ import datetime
 import json
 import os
 import re
+from types import SimpleNamespace
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -221,12 +222,24 @@ def _render_markdown_table(document, row_lines):
             _style_run(run, size_pt=10.5, bold=(r_idx == 0))
 
 
+_SOURCE_MARK_RE = re.compile(r'【(?:已有事实|AI分析|外部资料|待确认)】')
+
+
+def _strip_source_marks(text):
+    """剥离章节正文中的内部来源标记（阶段7 #24：正式成果不出现【已有事实】等标记）。
+
+    标记本身只作 AI 起草过程区分来源用，来源追溯由 source_reference 承载。
+    """
+    return _SOURCE_MARK_RE.sub('', text or '')
+
+
 def _render_markdown_paragraphs(document, text):
     """把章节 markdown 正文渲染进 document（段落/标题/列表/表格）。
 
     管道表格（| a | b |，含 |---| 分隔行）渲染为 Table Grid 表格（§9.4）；
     连续以 | 开头的行视为一个表格块。图片本期不解析（章节内容无图片约定）。
     """
+    text = _strip_source_marks(text)
     lines = (text or '').splitlines()
     index = 0
     while index < len(lines):
@@ -358,6 +371,25 @@ def _add_toc_field(document):
     _style_run(run, size_pt=10.5)
 
 
+def _chapter_lede(content, section_code):
+    """父章节只保留导语（阶段7 父子内容去重）。
+
+    批量生成的父章节正文 = 导语 + 子章节全文复制，直接渲染会导致
+    正式成果重复。渲染时截断到第一个子节标题行（编号以 code. 开头的
+    标题）之前，只保留章导语；存储版本不动（只增不改，可回溯）。
+    """
+    if not content:
+        return content
+    prefix = section_code + '.'
+    lines = content.split('\n')
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith('#') and \
+                stripped.lstrip('#').strip().startswith(prefix):
+            return '\n'.join(lines[:idx]).rstrip()
+    return content
+
+
 def _add_section_block(document, section, version, include_refs=True):
     """渲染一个章节（标题 + 正文 + 来源引用清单）。"""
     document.add_heading('%s %s' % (section.section_code, section.section_title),
@@ -450,11 +482,20 @@ def generate_report_deliverable(report_id, created_by=None, note=None):
     # 章节树按编号排序渲染（section_code 字典序即 1、1.1、1.2、2 顺序）
     sections = ReportSection.query.filter_by(report_id=report.id).order_by(
         ReportSection.section_code.asc()).all()
+    child_parent_ids = {
+        row[0] for row in db.session.query(ReportSection.parent_section_id)
+        .filter_by(report_id=report.id).all() if row[0] is not None}
     rendered = []
     for section in sections:
         version = ReportSectionVersion.query.get(section.current_version_id) \
             if section.current_version_id else None
-        _add_section_block(document, section, version)
+        render_version = version
+        if section.id in child_parent_ids and version is not None:
+            lede = _chapter_lede(version.content, section.section_code)
+            if lede != version.content:
+                render_version = SimpleNamespace(
+                    content=lede, source_reference=version.source_reference)
+        _add_section_block(document, section, render_version)
         rendered.append({
             'section_id': section.id,
             'section_code': section.section_code,
