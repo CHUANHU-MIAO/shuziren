@@ -208,6 +208,7 @@
                         <td><small>{% if task.error_message %}<span class="text-danger">{{ task.error_message }}</span>{% elif task.result_summary %}{{ task.result_summary[:160] }}{% else %}—{% endif %}</small></td>
                         <td><small class="text-muted">{{ task.created_at.strftime('%m-%d %H:%M') if task.created_at else '—' }}</small></td>
                         <td>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="viewTaskResult({{ task.id }})">查看结果</button>
                             <button class="btn btn-sm btn-outline-info" onclick="showCitations({{ task.id }})">引用</button>
                             {% if can_manage_ai %}
                                 {% if task.status in ('待执行', '排队中', '等待人工') %}
@@ -221,6 +222,9 @@
                                 {% endif %}
                             {% endif %}
                         </td>
+                    </tr>
+                    <tr id="taskResultRow{{ task.id }}" class="d-none">
+                        <td colspan="6"><div id="taskResult{{ task.id }}" class="border rounded p-2 bg-white small"></div></td>
                     </tr>
                     {% endfor %}
                     </tbody>
@@ -356,7 +360,8 @@
         </div>
         <div class="info-body">
             {% set report_can_manage = current_user.role in ('admin', 'engineer') %}
-            <div class="d-flex gap-2 align-items-center mb-3">
+            {% set report_can_review = current_user.role == 'admin' or current_user.id == p.user_id %}
+            <div class="d-flex gap-2 align-items-center mb-3 flex-wrap">
                 <select id="reportSelect" class="form-select form-select-sm" style="max-width:360px;" onchange="loadReportTree(this.value)">
                     <option value="">— 选择报告 —</option>
                 </select>
@@ -369,7 +374,26 @@
                 <button class="btn btn-sm btn-primary" onclick="createReport()">创建报告</button>
                 {% endif %}
             </div>
+            <div id="reportActionMsg" class="alert py-2 mb-2 small d-none" role="status"></div>
+            <div id="reportStatusWrap" class="border rounded p-2 mb-3 d-none"></div>
             <div id="reportTreeWrap"><p class="text-muted mb-0">请选择或创建报告。</p></div>
+            <div id="deliverablesWrap" class="border rounded p-2 mt-3 d-none">
+                <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-2">
+                    <h6 class="mb-0"><i class="bi bi-file-earmark-check"></i> 正式成果</h6>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="checkReportConsistency()">生成前检查</button>
+                        {% if report_can_manage %}
+                        <button type="button" class="btn btn-sm btn-primary" onclick="generateReportDeliverable()">生成 Word 正式成果</button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div id="deliverableMsg" class="small mb-2"></div>
+                <div id="deliverablesList"><p class="text-muted small mb-0">加载中…</p></div>
+            </div>
+            <div id="followupsWrap" class="border rounded p-2 mt-3 d-none">
+                <h6 class="mb-2"><i class="bi bi-clock-history"></i> 定时跟进</h6>
+                <div id="followupsList"><p class="text-muted small mb-0">加载中…</p></div>
+            </div>
         </div>
     </div>
     {% endif %}
@@ -723,105 +747,1060 @@
     };
     document.getElementById('calcs-tab').addEventListener('shown.bs.tab', loadProjectCalcs);
 
-    // ---- 报告编制分区（阶段5） ----
+    // ---- 通用辅助：安全 DOM 构建 / JSON 请求 / 时间格式 ----
+    function makeEl(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+    }
+    function makeBtn(label, className, onClick) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm ' + className;
+        button.textContent = label;
+        button.addEventListener('click', onClick);
+        return button;
+    }
+    function makePre(text, maxHeight) {
+        const pre = makeEl('pre', 'border rounded p-2 bg-white small mb-1');
+        pre.style.cssText = 'max-height:' + (maxHeight || 220) + 'px;overflow:auto;white-space:pre-wrap;';
+        pre.textContent = text;
+        return pre;
+    }
+    function toDisplayJson(value) {
+        if (value === null || value === undefined || value === '') return '（无）';
+        if (typeof value === 'string') {
+            try {
+                const parsed = JSON.parse(value);
+                return JSON.stringify(parsed, null, 2);
+            } catch (err) { return value; }
+        }
+        try { return JSON.stringify(value, null, 2); } catch (err) { return String(value); }
+    }
+    function fmtIsoTime(value) {
+        if (!value) return '—';
+        return String(value).replace('T', ' ').replace(/Z$/, '').slice(0, 16);
+    }
+    async function reportJson(url, options) {
+        try {
+            const response = await fetch(url, options || {});
+            let data = {};
+            try { data = await response.json(); }
+            catch (err) { data = { success: false, error: '响应不是合法 JSON（HTTP ' + response.status + '）' }; }
+            return { ok: response.ok, status: response.status, data: data || {} };
+        } catch (err) {
+            return { ok: false, status: 0, data: { success: false, error: '网络请求失败：' + err } };
+        }
+    }
+    function errorText(res, fallback) {
+        if (res && res.data && res.data.error) return String(res.data.error);
+        if (res && res.status === 403) return (fallback || '操作') + '失败：无权限或登录已失效（403）';
+        if (res && res.status === 409) return (fallback || '操作') + '失败：存在未满足的前置条件（409）';
+        if (res && res.status === 503) return (fallback || '操作') + '失败：依赖服务不可用（503）';
+        return (fallback || '请求失败') + '（HTTP ' + (res ? res.status : 0) + '）';
+    }
+    function showReportMsg(text, kind) {
+        const box = document.getElementById('reportActionMsg');
+        if (!box) return;
+        box.className = 'alert py-2 mb-2 small alert-' + (kind || 'info');
+        box.textContent = text;
+    }
+    function showReportError(text) {
+        showReportMsg(text, 'danger');
+        const box = document.getElementById('reportActionMsg');
+        if (box && box.scrollIntoView) box.scrollIntoView({block: 'nearest'});
+    }
+
+    // ---- AI 任务结果查看（WF-12 问题清单 / result_payload / steps / workflow_runs / logs） ----
+    function parseQualityProblems(payload) {
+        let outer = payload;
+        if (typeof outer === 'string') {
+            try { outer = JSON.parse(outer); } catch (err) { return { items: null, raw: payload, title: null }; }
+        }
+        if (!outer || typeof outer !== 'object') return { items: null, raw: payload, title: null };
+        const title = outer.report_title || null;
+        let problems = outer.problems;
+        if (problems === undefined && Array.isArray(outer)) problems = outer;
+        if (typeof problems === 'string') {
+            try { problems = JSON.parse(problems); }
+            catch (err) { return { items: null, raw: problems, title: title }; }
+        }
+        if (problems && !Array.isArray(problems) && typeof problems === 'object') {
+            if (Array.isArray(problems.problems)) problems = problems.problems;
+            else if (Array.isArray(problems.items)) problems = problems.items;
+        }
+        if (Array.isArray(problems)) return { items: problems, raw: null, title: title };
+        return { items: null, raw: problems !== undefined && problems !== null ? problems : outer, title: title };
+    }
+    function qualityField(item, keys) {
+        if (!item || typeof item !== 'object') return undefined;
+        for (let i = 0; i < keys.length; i += 1) {
+            if (item[keys[i]] !== undefined && item[keys[i]] !== null) return item[keys[i]];
+        }
+        return undefined;
+    }
+    function qualityCellText(value) {
+        if (value === undefined || value === null || value === '') return '—';
+        if (typeof value === 'object') return JSON.stringify(value);
+        if (typeof value === 'boolean') return value ? '是' : '否';
+        return String(value);
+    }
+    function renderQualityReviewResult(container, payload) {
+        const parsed = parseQualityProblems(payload);
+        if (parsed.title) container.appendChild(makeEl('div', 'small text-muted mb-1', '报告：' + parsed.title));
+        if (parsed.items) {
+            if (!parsed.items.length) {
+                container.appendChild(makeEl('div', 'small text-muted mb-1', '未发现质量问题（problems 为空）。'));
+            } else {
+                const wrap = makeEl('div', 'table-responsive');
+                const table = makeEl('table', 'table table-sm align-middle mb-1');
+                const thead = document.createElement('thead');
+                const headRow = document.createElement('tr');
+                ['等级', '章节', '问题', '建议', 'need_human'].forEach(function(label) {
+                    headRow.appendChild(makeEl('th', '', label));
+                });
+                thead.appendChild(headRow);
+                table.appendChild(thead);
+                const tbody = document.createElement('tbody');
+                parsed.items.forEach(function(item) {
+                    const tr = document.createElement('tr');
+                    [
+                        qualityField(item, ['level', '等级', 'severity']),
+                        qualityField(item, ['section', '章节', 'section_code', 'section_title']),
+                        qualityField(item, ['issue', '问题', 'problem', 'description']),
+                        qualityField(item, ['suggestion', '建议', 'advice']),
+                        qualityField(item, ['need_human', '需人工确认', 'requires_human'])
+                    ].forEach(function(value) {
+                        tr.appendChild(makeEl('td', '', qualityCellText(value)));
+                    });
+                    tbody.appendChild(tr);
+                });
+                table.appendChild(tbody);
+                wrap.appendChild(table);
+                container.appendChild(wrap);
+            }
+            const detail = document.createElement('details');
+            detail.className = 'small text-muted';
+            detail.appendChild(makeEl('summary', '', '查看原始输出'));
+            detail.appendChild(makePre(toDisplayJson(payload), 180));
+            container.appendChild(detail);
+            return;
+        }
+        container.appendChild(makeEl('div', 'small text-warning', 'result_payload.problems 无法解析为问题清单，以下为原始输出：'));
+        container.appendChild(makePre(typeof parsed.raw === 'string' ? parsed.raw : toDisplayJson(parsed.raw), 220));
+    }
+    window.viewTaskResult = async function(taskId) {
+        const row = document.getElementById('taskResultRow' + taskId);
+        const box = document.getElementById('taskResult' + taskId);
+        if (!row || !box) return;
+        if (!row.classList.contains('d-none')) {
+            row.classList.add('d-none');
+            return;
+        }
+        row.classList.remove('d-none');
+        box.innerHTML = '';
+        box.appendChild(makeEl('div', 'text-muted', '加载中…'));
+        const res = await reportJson('/api/ai/tasks/' + taskId);
+        if (!res.ok || !res.data.success) {
+            box.innerHTML = '';
+            box.appendChild(makeEl('div', 'text-danger', errorText(res, '加载任务详情失败')));
+            return;
+        }
+        const data = res.data.data || {};
+        box.innerHTML = '';
+        box.appendChild(makeEl('div', 'fw-bold mb-1',
+            '任务 #' + (data.id !== undefined ? data.id : taskId) + ' · ' + (data.task_name || '')
+            + '（' + (data.status || '') + '）'));
+        if (data.workflow_code) box.appendChild(makeEl('div', 'text-muted mb-1', '工作流：' + data.workflow_code));
+        if (data.error_message) {
+            box.appendChild(makeEl('div', 'alert alert-danger py-1 mb-1', '错误信息：' + data.error_message));
+        }
+        box.appendChild(makeEl('h6', 'small fw-bold mt-2 mb-1', '执行结果（result_payload）'));
+        if (data.workflow_code === 'wf-12-report-quality-review') {
+            renderQualityReviewResult(box, data.result_payload);
+        } else if (data.result_payload !== null && data.result_payload !== undefined && data.result_payload !== '') {
+            box.appendChild(makePre(toDisplayJson(data.result_payload), 260));
+        } else if (data.result_summary) {
+            box.appendChild(makePre(data.result_summary, 260));
+        } else {
+            box.appendChild(makeEl('div', 'text-muted', '（暂无结果，任务可能尚未执行）'));
+        }
+        if (Array.isArray(data.steps) && data.steps.length) {
+            box.appendChild(makeEl('h6', 'small fw-bold mt-2 mb-1', '步骤（steps）'));
+            box.appendChild(makePre(JSON.stringify(data.steps, null, 2), 200));
+        }
+        if (Array.isArray(data.workflow_runs) && data.workflow_runs.length) {
+            box.appendChild(makeEl('h6', 'small fw-bold mt-2 mb-1', '工作流运行（workflow_runs）'));
+            box.appendChild(makePre(JSON.stringify(data.workflow_runs, null, 2), 200));
+        }
+        if (Array.isArray(data.logs) && data.logs.length) {
+            box.appendChild(makeEl('h6', 'small fw-bold mt-2 mb-1', '任务日志（logs）'));
+            box.appendChild(makePre(JSON.stringify(data.logs, null, 2), 200));
+        }
+    };
+
+    // ---- 报告编制分区（阶段5/阶段6/阶段7：章节审核闭环、报告状态、正式成果、定时跟进、AI 起草） ----
+    const REPORT_PROJECT_ID = {{ p.id }};
+    const REPORT_CAN_MANAGE = {{ 'true' if current_user.role in ('admin', 'engineer') else 'false' }};
+    const REPORT_CAN_REVIEW = {{ 'true' if current_user.role == 'admin' or current_user.id == p.user_id else 'false' }};
     const _SECTION_STATUS_BADGE = {
         '待编制': 'bg-secondary', '待资料': 'bg-warning text-dark', '编制中': 'bg-primary',
         'AI初稿完成': 'bg-info text-dark', 'AI审查中': 'bg-info text-dark',
         '待人工审核': 'bg-warning text-dark', '退回修改': 'bg-danger', '已审核': 'bg-success', '已锁定': 'bg-dark'
     };
-    async function loadReports() {
+    const _REPORT_STATUS_BADGE = {
+        '待编制': 'bg-secondary', '资料准备中': 'bg-info text-dark', '编制中': 'bg-primary',
+        '审核中': 'bg-warning text-dark', '待确认': 'bg-warning text-dark', '已完成': 'bg-success', '已暂停': 'bg-secondary'
+    };
+    // 与 report_service._ALLOWED_REPORT_TRANSITIONS 对齐
+    const _REPORT_NEXT_STATUS = {
+        '待编制': ['资料准备中', '编制中', '已暂停'],
+        '资料准备中': ['编制中', '已暂停'],
+        '编制中': ['审核中', '已暂停'],
+        '审核中': ['待确认', '编制中', '已暂停'],
+        '待确认': ['已完成', '审核中'],
+        '已完成': [],
+        '已暂停': ['编制中', '资料准备中']
+    };
+    // 可送审的章节状态；退回修改/待资料先转编制中再送审
+    const _SENDABLE_SECTION_STATUSES = ['编制中', 'AI初稿完成', 'AI审查中', '退回修改', '待资料'];
+    const _REVIEW_RESULTS = ['通过', '退回修改', '需要补充资料'];
+    const _reportUiState = { reportId: null };
+    let _sectionMeta = {};
+
+    function _rememberReportId(reportId) {
+        _reportUiState.reportId = reportId ? String(reportId) : null;
+        try {
+            if (reportId) sessionStorage.setItem('reportUi:selected:' + REPORT_PROJECT_ID, String(reportId));
+            else sessionStorage.removeItem('reportUi:selected:' + REPORT_PROJECT_ID);
+        } catch (err) { /* 禁用存储时仅保留内存状态 */ }
+    }
+    function _savedReportId() {
+        try { return sessionStorage.getItem('reportUi:selected:' + REPORT_PROJECT_ID); }
+        catch (err) { return null; }
+    }
+    function _currentReportId() {
+        const select = document.getElementById('reportSelect');
+        return (select && select.value) ? String(select.value) : (_reportUiState.reportId || null);
+    }
+    function hideReportPanels() {
+        const statusWrap = document.getElementById('reportStatusWrap');
+        if (statusWrap) { statusWrap.classList.add('d-none'); statusWrap.innerHTML = ''; }
+        const dWrap = document.getElementById('deliverablesWrap');
+        if (dWrap) dWrap.classList.add('d-none');
+        const dList = document.getElementById('deliverablesList');
+        if (dList) dList.innerHTML = '';
+        const dMsg = document.getElementById('deliverableMsg');
+        if (dMsg) dMsg.innerHTML = '';
+        const fWrap = document.getElementById('followupsWrap');
+        if (fWrap) fWrap.classList.add('d-none');
+        const fList = document.getElementById('followupsList');
+        if (fList) fList.innerHTML = '';
+    }
+    function resetReportPanels() {
+        _sectionMeta = {};
+        hideReportPanels();
+        const tree = document.getElementById('reportTreeWrap');
+        if (tree) {
+            tree.innerHTML = '';
+            tree.appendChild(makeEl('p', 'text-muted mb-0', '请选择或创建报告。'));
+        }
+    }
+
+    async function loadReports(preferredId, loadTreeAfter) {
         const select = document.getElementById('reportSelect');
         if (!select) return;
-        try {
-            const response = await fetch('/api/ai/projects/{{ p.id }}/reports');
-            const result = await response.json();
-            if (!response.ok || !result.success) return;
-            select.innerHTML = '<option value="">— 选择报告 —</option>' +
-                result.data.map(r => '<option value="' + r.id + '">' + r.report_name
-                    + '（' + r.report_status + ' ' + (r.current_version || '') + '）</option>').join('');
-        } catch (err) { /* 首次加载失败静默，用户可手动刷新 */ }
+        const previous = (preferredId !== undefined && preferredId !== null && String(preferredId) !== '')
+            ? String(preferredId)
+            : (select.value || _reportUiState.reportId || _savedReportId() || '');
+        const res = await reportJson('/api/ai/projects/' + REPORT_PROJECT_ID + '/reports');
+        if (!res.ok || !res.data.success) {
+            showReportError(errorText(res, '加载报告列表失败'));
+            return;
+        }
+        const rows = Array.isArray(res.data.data) ? res.data.data : [];
+        select.innerHTML = '';
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '— 选择报告 —';
+        select.appendChild(placeholder);
+        let matched = false;
+        rows.forEach(function(row) {
+            const option = document.createElement('option');
+            option.value = String(row.id);
+            option.textContent = row.report_name + '（' + row.report_status + ' ' + (row.current_version || '') + '）';
+            select.appendChild(option);
+            if (String(row.id) === previous) matched = true;
+        });
+        select.value = matched ? previous : '';
+        if (loadTreeAfter) {
+            if (select.value) await loadReportTree(select.value, null);
+            else { _rememberReportId(null); resetReportPanels(); }
+        }
     }
     async function createReport() {
-        const name = document.getElementById('reportName').value.trim();
-        if (!name) { alert('请输入报告名称'); return; }
+        const nameInput = document.getElementById('reportName');
+        const name = nameInput.value.trim();
+        if (!name) { showReportError('请输入报告名称'); return; }
         const template = document.getElementById('reportTemplate').value;
-        const response = await fetch('/api/ai/projects/{{ p.id }}/reports', {
+        const res = await reportJson('/api/ai/projects/' + REPORT_PROJECT_ID + '/reports', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({report_name: name, template_type: template})});
-        const result = await response.json();
-        if (response.ok && result.success) { document.getElementById('reportName').value = ''; await loadReports(); document.getElementById('reportSelect').value = result.data.id; loadReportTree(result.data.id); }
-        else alert(result.error || '创建失败');
-    }
-    function sectionNodeHtml(s) {
-        const badge = _SECTION_STATUS_BADGE[s.section_status] || 'bg-secondary';
-        let html = '<div class="border rounded p-2 mb-2" style="background:rgba(0,0,0,0.02);">'
-            + '<div class="d-flex align-items-center gap-2">'
-            + '<span class="fw-bold">' + s.section_code + ' ' + s.section_title + '</span>'
-            + '<span class="badge ' + badge + '">' + s.section_status + '</span>';
-        html += '</div><div style="margin-left:1.25rem;">';
-        (s.children || []).forEach(function(sub) {
-            const sb = _SECTION_STATUS_BADGE[sub.section_status] || 'bg-secondary';
-            html += '<div class="d-flex align-items-center gap-2 mt-1">'
-                + '<small>' + sub.section_code + ' ' + sub.section_title + '</small>'
-                + '<span class="badge ' + sb + '">' + sub.section_status + '</span>'
-                + '<a href="javascript:void(0)" class="small" onclick="viewSection(' + sub.id + ')">查看</a>'
-                {% if report_can_manage %}
-                + '<a href="javascript:void(0)" class="small" onclick="editSection(' + sub.id + ')">编辑</a>'
-                {% endif %}
-                + '</div>'
-                + '<div id="sectionView' + sub.id + '" class="mt-1" style="display:none;"></div>';
+            body: JSON.stringify({report_name: name, template_type: template})
         });
-        html += '</div></div>';
-        return html;
+        if (res.ok && res.data.success && res.data.data) {
+            nameInput.value = '';
+            showReportMsg('已创建报告：' + (res.data.data.report_name || name), 'success');
+            await loadReports(res.data.data.id, true);
+        } else {
+            showReportError(errorText(res, '创建报告失败'));
+        }
     }
-    async function loadReportTree(reportId) {
+    async function refreshReportView(reopenSectionId) {
+        const reportId = _currentReportId();
+        if (!reportId) return;
+        await loadReports(reportId, false);
+        await loadReportTree(reportId, reopenSectionId || null);
+    }
+
+    function sectionStatusBadge(status) {
+        return makeEl('span', 'badge ' + (_SECTION_STATUS_BADGE[status] || 'bg-secondary'), status);
+    }
+    function sectionActions(section) {
+        const wrap = makeEl('span', 'd-inline-flex flex-wrap gap-2 align-items-center');
+        const viewLink = makeEl('a', 'small', '查看');
+        viewLink.href = 'javascript:void(0)';
+        viewLink.addEventListener('click', function(e) { e.preventDefault(); viewSection(section.id); });
+        wrap.appendChild(viewLink);
+        if (REPORT_CAN_MANAGE && section.section_status !== '已锁定') {
+            const editLink = makeEl('a', 'small', '编辑');
+            editLink.href = 'javascript:void(0)';
+            editLink.addEventListener('click', function(e) { e.preventDefault(); editSection(section.id); });
+            wrap.appendChild(editLink);
+        }
+        if (REPORT_CAN_MANAGE && _SENDABLE_SECTION_STATUSES.indexOf(section.section_status) >= 0) {
+            const sendLink = makeEl('a', 'small', '送审');
+            sendLink.href = 'javascript:void(0)';
+            sendLink.addEventListener('click', function(e) { e.preventDefault(); submitSectionForReview(section.id, section.section_status); });
+            wrap.appendChild(sendLink);
+        }
+        if (REPORT_CAN_MANAGE && section.section_status !== '已锁定') {
+            const aiLink = makeEl('a', 'small', 'AI 起草本章');
+            aiLink.href = 'javascript:void(0)';
+            aiLink.addEventListener('click', function(e) { e.preventDefault(); createSectionDraftTask(section.id); });
+            wrap.appendChild(aiLink);
+        }
+        return wrap;
+    }
+    function buildSectionNode(section) {
+        const outer = makeEl('div', 'border rounded p-2 mb-2');
+        outer.style.background = 'rgba(0,0,0,0.02)';
+        const header = makeEl('div', 'd-flex align-items-center gap-2 flex-wrap');
+        header.appendChild(makeEl('span', 'fw-bold', section.section_code + ' ' + section.section_title));
+        header.appendChild(sectionStatusBadge(section.section_status));
+        header.appendChild(sectionActions(section));
+        outer.appendChild(header);
+        _sectionMeta[section.id] = {
+            section_status: section.section_status,
+            current_version_id: section.current_version_id,
+            section_code: section.section_code,
+            section_title: section.section_title
+        };
+        const parentView = makeEl('div', 'mt-1');
+        parentView.id = 'sectionView' + section.id;
+        parentView.style.display = 'none';
+        outer.appendChild(parentView);
+        const children = section.children || [];
+        if (children.length) {
+            const childWrap = makeEl('div', '');
+            childWrap.style.marginLeft = '1.25rem';
+            childWrap.style.marginTop = '0.25rem';
+            children.forEach(function(sub) {
+                _sectionMeta[sub.id] = {
+                    section_status: sub.section_status,
+                    current_version_id: sub.current_version_id,
+                    section_code: sub.section_code,
+                    section_title: sub.section_title
+                };
+                const row = makeEl('div', 'd-flex align-items-center gap-2 mt-1 flex-wrap');
+                row.appendChild(makeEl('small', '', sub.section_code + ' ' + sub.section_title));
+                row.appendChild(sectionStatusBadge(sub.section_status));
+                row.appendChild(sectionActions(sub));
+                childWrap.appendChild(row);
+                const viewBox = makeEl('div', 'mt-1');
+                viewBox.id = 'sectionView' + sub.id;
+                viewBox.style.display = 'none';
+                childWrap.appendChild(viewBox);
+            });
+            outer.appendChild(childWrap);
+        }
+        return outer;
+    }
+    function renderReportStatus(report) {
+        const wrap = document.getElementById('reportStatusWrap');
+        if (!wrap) return;
+        const data = report || {};
+        wrap.classList.remove('d-none');
+        wrap.innerHTML = '';
+        const row = makeEl('div', 'd-flex align-items-center gap-2 flex-wrap');
+        row.appendChild(makeEl('span', 'fw-bold', '报告状态：'));
+        row.appendChild(makeEl('span', 'badge ' + (_REPORT_STATUS_BADGE[data.report_status] || 'bg-secondary'), data.report_status || '—'));
+        row.appendChild(makeEl('span', 'small text-muted', '工作版本 ' + (data.current_version || '—')));
+        const nextStatuses = _REPORT_NEXT_STATUS[data.report_status] || [];
+        if (REPORT_CAN_MANAGE) {
+            if (nextStatuses.length) {
+                const select = makeEl('select', 'form-select form-select-sm');
+                select.id = 'reportStatusSelect';
+                select.style.maxWidth = '160px';
+                nextStatuses.forEach(function(status) {
+                    const option = document.createElement('option');
+                    option.value = status;
+                    option.textContent = status;
+                    select.appendChild(option);
+                });
+                row.appendChild(select);
+                row.appendChild(makeBtn('变更状态', 'btn-outline-primary', function() {
+                    changeReportStatus(data.id, select.value);
+                }));
+            } else {
+                row.appendChild(makeEl('span', 'small text-muted', '当前状态为终态，无可用流转'));
+            }
+            row.appendChild(makeBtn('AI 质量审查（WF-12）', 'btn-outline-info', function() {
+                createReportQualityTask(data.id, data.report_name);
+            }));
+        }
+        wrap.appendChild(row);
+    }
+    async function loadReportTree(reportId, reopenSectionId) {
         const wrap = document.getElementById('reportTreeWrap');
-        if (!reportId) { wrap.innerHTML = '<p class="text-muted mb-0">请选择或创建报告。</p>'; return; }
-        try {
-            const response = await fetch('/api/ai/reports/' + reportId);
-            const result = await response.json();
-            if (!response.ok || !result.success) { wrap.innerHTML = '<p class="text-danger mb-0">' + (result.error || '加载失败') + '</p>'; return; }
-            wrap.innerHTML = result.data.sections.map(sectionNodeHtml).join('');
-        } catch (err) { wrap.innerHTML = '<p class="text-danger mb-0">加载失败：' + err + '</p>'; }
+        if (!wrap) return;
+        if (!reportId) {
+            _rememberReportId(null);
+            resetReportPanels();
+            return;
+        }
+        _rememberReportId(reportId);
+        wrap.innerHTML = '';
+        wrap.appendChild(makeEl('p', 'text-muted mb-0', '加载中…'));
+        const res = await reportJson('/api/ai/reports/' + reportId);
+        if (!res.ok || !res.data.success) {
+            wrap.innerHTML = '';
+            wrap.appendChild(makeEl('p', 'text-danger mb-0', errorText(res, '加载报告失败')));
+            hideReportPanels();
+            return;
+        }
+        const detail = res.data.data || {};
+        const sections = Array.isArray(detail.sections) ? detail.sections : [];
+        _sectionMeta = {};
+        renderReportStatus(detail.report || {});
+        wrap.innerHTML = '';
+        if (!sections.length) {
+            wrap.appendChild(makeEl('p', 'text-muted mb-0', '该报告暂无章节。'));
+        } else {
+            sections.forEach(function(section) { wrap.appendChild(buildSectionNode(section)); });
+        }
+        loadReportDeliverables(reportId);
+        loadReportFollowups(reportId);
+        if (reopenSectionId) viewSection(reopenSectionId, true);
     }
-    async function viewSection(sectionId) {
+    function showVersionContent(box, version) {
+        const pre = box.querySelector('pre[id^="sectionContent"]');
+        if (pre) pre.textContent = version.content || '';
+    }
+    async function viewSection(sectionId, forceOpen) {
         const box = document.getElementById('sectionView' + sectionId);
-        if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+        if (!box) return;
+        if (!forceOpen && box.style.display !== 'none') {
+            box.style.display = 'none';
+            return;
+        }
         box.style.display = 'block';
-        const response = await fetch('/api/ai/sections/' + sectionId + '/versions');
-        const result = await response.json();
-        if (!response.ok || !result.success) { box.innerHTML = '<small class="text-danger">' + (result.error || '加载失败') + '</small>'; return; }
-        const versions = result.data;
-        if (!versions.length) { box.innerHTML = '<small class="text-muted">暂无版本内容。</small>'; return; }
-        const current = versions[0];
-        const rows = versions.map(v => '<span class="badge bg-light text-dark border">V' + v.version_number + ' · ' + v.review_status + '</span>').join(' ');
-        box.innerHTML = '<div class="mb-1">' + rows + '</div>'
-            + '<pre class="border rounded p-2 bg-white" style="max-height:260px;overflow:auto;white-space:pre-wrap;font-size:0.82rem;">' + (current.content || '').replace(/</g, '&lt;') + '</pre>';
+        box.innerHTML = '';
+        box.appendChild(makeEl('small', 'text-muted', '加载中…'));
+        const res = await reportJson('/api/ai/sections/' + sectionId + '/versions');
+        if (!res.ok || !res.data.success) {
+            box.innerHTML = '';
+            box.appendChild(makeEl('small', 'text-danger', errorText(res, '加载版本失败')));
+            return;
+        }
+        const versions = Array.isArray(res.data.data) ? res.data.data : [];
+        box.innerHTML = '';
+        if (!versions.length) {
+            box.appendChild(makeEl('small', 'text-muted', '暂无版本内容。'));
+            return;
+        }
+        const meta = _sectionMeta[sectionId] || {};
+        let currentVersion = null;
+        if (meta.current_version_id) {
+            currentVersion = versions.find(function(v) { return v.id === meta.current_version_id; }) || null;
+        }
+        if (!currentVersion) currentVersion = versions[0];
+        const listWrap = makeEl('div', 'd-flex flex-wrap gap-1 align-items-center mb-2');
+        versions.forEach(function(v) {
+            const item = makeEl('span', 'd-inline-flex align-items-center gap-1');
+            const b = makeBtn('V' + v.version_number + ' · ' + v.review_status,
+                v.id === currentVersion.id ? 'btn-outline-primary' : 'btn-outline-secondary',
+                function() { showVersionContent(box, v); });
+            item.appendChild(b);
+            if (v.id === currentVersion.id) item.appendChild(makeEl('span', 'badge bg-primary', '当前版本'));
+            listWrap.appendChild(item);
+        });
+        box.appendChild(listWrap);
+        const contentPre = makeEl('pre', 'border rounded p-2 bg-white');
+        contentPre.id = 'sectionContent' + sectionId;
+        contentPre.style.cssText = 'max-height:260px;overflow:auto;white-space:pre-wrap;font-size:0.82rem;';
+        contentPre.textContent = currentVersion.content || '';
+        box.appendChild(contentPre);
+        // 审核控件：仅当前版本 + 管理员/项目创建者 + 后端允许审核的状态（对齐 report_review_service）
+        const reviewableStatuses = ['待人工审核', 'AI审查中', '已审核'];
+        if (REPORT_CAN_REVIEW && reviewableStatuses.indexOf(meta.section_status) >= 0) {
+            const reviewWrap = makeEl('div', 'border-top pt-2 mt-2');
+            reviewWrap.appendChild(makeEl('div', 'small fw-bold mb-1', '人工审核当前版本 V' + currentVersion.version_number));
+            const row = makeEl('div', 'd-flex gap-2 align-items-center flex-wrap');
+            const resultSelect = makeEl('select', 'form-select form-select-sm');
+            resultSelect.style.maxWidth = '170px';
+            _REVIEW_RESULTS.forEach(function(result) {
+                const option = document.createElement('option');
+                option.value = result;
+                option.textContent = result;
+                resultSelect.appendChild(option);
+            });
+            const commentInput = makeEl('input', 'form-control form-control-sm');
+            commentInput.type = 'text';
+            commentInput.placeholder = '审核备注（可选）';
+            commentInput.style.maxWidth = '260px';
+            row.appendChild(resultSelect);
+            row.appendChild(commentInput);
+            row.appendChild(makeBtn('提交审核', 'btn-success', function() {
+                submitSectionReview(sectionId, currentVersion.id, resultSelect.value, commentInput.value);
+            }));
+            reviewWrap.appendChild(row);
+            reviewWrap.appendChild(makeEl('div', 'small text-muted mt-1', '通过→已审核；退回修改→退回修改；需要补充资料→待资料'));
+            box.appendChild(reviewWrap);
+        }
+    }
+    async function submitSectionReview(sectionId, versionId, reviewResult, comment) {
+        if (reviewResult === '退回修改' && !confirm('确认退回该版本要求修改？')) return;
+        if (reviewResult === '需要补充资料' && !confirm('确认将该版本标记为需要补充资料？')) return;
+        const res = await reportJson('/api/ai/sections/' + sectionId + '/versions/' + versionId + '/review', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({review_result: reviewResult, review_comment: comment || ''})
+        });
+        if (!res.ok || !res.data.success) {
+            showReportError(errorText(res, '提交审核失败'));
+            return;
+        }
+        showReportMsg('章节审核已提交：' + reviewResult + '。', 'success');
+        await refreshReportView(sectionId);
+    }
+    async function submitSectionForReview(sectionId, currentStatus) {
+        const postStatus = function(status) {
+            return reportJson('/api/ai/sections/' + sectionId + '/status', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({section_status: status})
+            });
+        };
+        let res;
+        if (currentStatus === '退回修改' || currentStatus === '待资料') {
+            res = await postStatus('编制中');
+            if (!res.ok || !res.data.success) {
+                showReportError(errorText(res, '送审失败（转编制中）'));
+                return;
+            }
+            res = await postStatus('待人工审核');
+        } else {
+            res = await postStatus('待人工审核');
+        }
+        if (!res.ok || !res.data.success) {
+            showReportError(errorText(res, '送审失败'));
+            return;
+        }
+        showReportMsg('章节已送审，状态：待人工审核。', 'success');
+        await refreshReportView(sectionId);
     }
     async function editSection(sectionId) {
         const box = document.getElementById('sectionView' + sectionId);
+        if (!box) return;
         box.style.display = 'block';
-        box.innerHTML = '<textarea id="sectionEdit' + sectionId + '" class="form-control form-control-sm" rows="8"></textarea>'
-            + '<div class="mt-1"><button class="btn btn-sm btn-primary" onclick="saveSection(' + sectionId + ')">保存为新版本</button> '
-            + '<button class="btn btn-sm btn-secondary" onclick="loadReportTree(document.getElementById(\'reportSelect\').value)">取消</button></div>';
-        let current = '';
-        try {
-            const response = await fetch('/api/ai/sections/' + sectionId + '/versions');
-            const result = await response.json();
-            if (response.ok && result.success && result.data.length) current = result.data[0].content || '';
-        } catch (err) { /* 无版本时编辑空内容 */ }
-        document.getElementById('sectionEdit' + sectionId).value = current;
+        box.innerHTML = '';
+        const textarea = document.createElement('textarea');
+        textarea.id = 'sectionEdit' + sectionId;
+        textarea.className = 'form-control form-control-sm';
+        textarea.rows = 8;
+        box.appendChild(textarea);
+        const row = makeEl('div', 'mt-1 d-flex gap-2');
+        row.appendChild(makeBtn('保存为新版本', 'btn-primary', function() { saveSection(sectionId); }));
+        row.appendChild(makeBtn('取消', 'btn-secondary', function() { loadReportTree(_currentReportId(), sectionId); }));
+        box.appendChild(row);
+        const res = await reportJson('/api/ai/sections/' + sectionId + '/versions');
+        if (res.ok && res.data.success && Array.isArray(res.data.data) && res.data.data.length) {
+            const target = document.getElementById('sectionEdit' + sectionId);
+            if (target) target.value = res.data.data[0].content || '';
+        }
     }
     async function saveSection(sectionId) {
-        const content = document.getElementById('sectionEdit' + sectionId).value;
-        if (!content.trim()) { alert('内容不能为空'); return; }
-        const response = await fetch('/api/ai/sections/' + sectionId + '/versions', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({content: content})});
-        const result = await response.json();
-        if (response.ok && result.success) { alert('已保存为新版本 V' + result.data.version_number); loadReportTree(document.getElementById('reportSelect').value); }
-        else alert(result.error || '保存失败');
+        const textarea = document.getElementById('sectionEdit' + sectionId);
+        if (!textarea) return;
+        const content = textarea.value;
+        if (!content.trim()) { showReportError('内容不能为空'); return; }
+        // 保存时沿用上一版（当前版本）的 source_reference，避免页面保存清空来源引用
+        let sourceRef = null;
+        const versionsRes = await reportJson('/api/ai/sections/' + sectionId + '/versions');
+        if (versionsRes.ok && versionsRes.data.success && Array.isArray(versionsRes.data.data) && versionsRes.data.data.length) {
+            const previousRef = versionsRes.data.data[0].source_reference;
+            sourceRef = (previousRef === undefined || previousRef === null) ? [] : previousRef;
+        }
+        const payload = {content: content};
+        if (sourceRef !== null) payload.source_reference = sourceRef;
+        const res = await reportJson('/api/ai/sections/' + sectionId + '/versions', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+        });
+        if (!res.ok || !res.data.success) {
+            showReportError(errorText(res, '保存失败'));
+            return;
+        }
+        const version = res.data.data || {};
+        showReportMsg('已保存为新版本 V' + (version.version_number !== undefined ? version.version_number : ''), 'success');
+        await refreshReportView(sectionId);
     }
-    loadReports();
+
+    // ---- 报告状态与 AI 质量审查 ----
+    async function changeReportStatus(reportId, newStatus) {
+        if (!reportId || !newStatus) return;
+        if (newStatus === '已完成') {
+            if (!confirm('确认将报告状态变更为「已完成」？变为已完成后将自动生成约 4 天后的跟进记录，且报告状态不可再变更。')) return;
+        }
+        const res = await reportJson('/api/ai/reports/' + reportId + '/status', {
+            method: 'PATCH', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({report_status: newStatus})
+        });
+        if (!res.ok || !res.data.success) {
+            showReportError(errorText(res, '变更报告状态失败'));
+            return;
+        }
+        const changed = (res.data.data && res.data.data.report_status) || newStatus;
+        if (changed === '已完成') {
+            showReportMsg('报告状态已更新为「已完成」，已自动生成约 4 天后的跟进记录，可在下方跟进记录查看。', 'success');
+        } else {
+            showReportMsg('报告状态已更新为「' + changed + '」。', 'success');
+        }
+        await refreshReportView();
+    }
+    async function createReportQualityTask(reportId, reportName) {
+        const rid = reportId || _currentReportId();
+        if (!rid) return;
+        const defaultName = 'AI质量审查-' + (reportName || ('报告' + rid));
+        const input = prompt('请输入 AI 质量审查任务名称：', defaultName);
+        if (input === null) return;
+        const taskName = input.trim() || defaultName;
+        const res = await reportJson('/api/ai/tasks', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                project_id: REPORT_PROJECT_ID,
+                task_type: 'wf-12-report-quality-review',
+                task_name: taskName,
+                workflow_code: 'wf-12-report-quality-review',
+                input_payload: {report_id: Number(rid)}
+            })
+        });
+        if (!res.ok || !res.data.success) {
+            showReportError(errorText(res, '创建 AI 质量审查任务失败'));
+            return;
+        }
+        const task = res.data.data || {};
+        alert('任务 #' + task.id + ' 已创建，请在任务列表查看结果');
+        showReportMsg('任务 #' + task.id + ' 已创建，请在任务列表查看结果', 'success');
+    }
+    async function createSectionDraftTask(sectionId) {
+        const rid = _currentReportId();
+        if (!rid) return;
+        const meta = _sectionMeta[sectionId] || {};
+        const defaultName = 'AI起草-' + (meta.section_code || '') + ' ' + (meta.section_title || ('章节' + sectionId));
+        const input = prompt('请输入 AI 起草本章任务名称：', defaultName);
+        if (input === null) return;
+        const taskName = input.trim() || defaultName;
+        const res = await reportJson('/api/ai/tasks', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                project_id: REPORT_PROJECT_ID,
+                task_type: 'wf-11-report-section-drafting',
+                task_name: taskName,
+                workflow_code: 'wf-11-report-section-drafting',
+                input_payload: {report_id: Number(rid), section_id: Number(sectionId)}
+            })
+        });
+        if (!res.ok || !res.data.success) {
+            showReportError(errorText(res, '创建 AI 起草任务失败'));
+            return;
+        }
+        const task = res.data.data || {};
+        alert('任务 #' + task.id + ' 已创建，请在任务列表查看结果');
+        showReportMsg('任务 #' + task.id + ' 已创建，请在任务列表查看结果', 'success');
+    }
+
+    // ---- 正式成果（生成 / 前置检查 / 转 PDF / 下载 / 归档 / 废止） ----
+    function renderDeliverableProblems(body) {
+        const box = document.getElementById('deliverableMsg');
+        if (!box) return;
+        const data = body || {};
+        box.innerHTML = '';
+        if (data.error) box.appendChild(makeEl('div', 'text-danger fw-bold mb-1', data.error));
+        const problems = Array.isArray(data.problems) ? data.problems : [];
+        if (problems.length) {
+            box.appendChild(makeEl('div', 'text-danger fw-bold mb-1', '生成前置检查未通过（' + problems.length + ' 项）：'));
+            const ul = document.createElement('ul');
+            ul.className = 'mb-1 ps-3';
+            problems.forEach(function(p) {
+                const li = document.createElement('li');
+                li.className = 'text-danger';
+                li.textContent = (p.code ? '[' + p.code + '] ' : '') + (p.message || '');
+                if (Array.isArray(p.sections) && p.sections.length) {
+                    const sub = document.createElement('ul');
+                    sub.className = 'small';
+                    p.sections.forEach(function(s) {
+                        const sli = document.createElement('li');
+                        sli.textContent = (s.section_code || '') + ' ' + (s.section_title || '')
+                            + (s.section_status ? '（' + s.section_status + '）' : '');
+                        sub.appendChild(sli);
+                    });
+                    li.appendChild(sub);
+                }
+                if (Array.isArray(p.dependencies) && p.dependencies.length) {
+                    const subDeps = document.createElement('ul');
+                    subDeps.className = 'small';
+                    p.dependencies.forEach(function(d) {
+                        const dli = document.createElement('li');
+                        dli.textContent = (d.data_type || '') + ' #' + (d.data_ref_id !== undefined ? d.data_ref_id : '')
+                            + ' · ' + (d.impact_status || '') + (d.section_code ? '（章节 ' + d.section_code + '）' : '');
+                        subDeps.appendChild(dli);
+                    });
+                    li.appendChild(subDeps);
+                }
+                ul.appendChild(li);
+            });
+            box.appendChild(ul);
+        }
+        if (data.checks && typeof data.checks === 'object') {
+            box.appendChild(makeEl('div', 'text-muted fw-bold', '检查结果（checks）：'));
+            const ulChecks = document.createElement('ul');
+            ulChecks.className = 'mb-0 ps-3 text-muted';
+            Object.keys(data.checks).forEach(function(key) {
+                const value = data.checks[key];
+                const li = document.createElement('li');
+                li.textContent = key + '：' + (value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value));
+                ulChecks.appendChild(li);
+            });
+            box.appendChild(ulChecks);
+        }
+        if (problems.length) showReportMsg('生成前置检查未通过，请根据问题清单修正后再生成。', 'danger');
+    }
+    async function checkReportConsistency() {
+        const rid = _currentReportId();
+        if (!rid) return;
+        const box = document.getElementById('deliverableMsg');
+        if (!box) return;
+        box.innerHTML = '';
+        box.appendChild(makeEl('div', 'text-muted', '检查中…'));
+        const res = await reportJson('/api/ai/reports/' + rid + '/consistency');
+        if (!res.ok || !res.data.success) {
+            box.innerHTML = '';
+            box.appendChild(makeEl('div', 'text-danger', errorText(res, '生成前检查失败')));
+            return;
+        }
+        const d = res.data.data || {};
+        const unreviewed = Array.isArray(d.unreviewed_sections) ? d.unreviewed_sections : [];
+        const missing = Array.isArray(d.missing_source_refs) ? d.missing_source_refs : [];
+        const deps = Array.isArray(d.unhandled_dependencies) ? d.unhandled_dependencies : [];
+        box.innerHTML = '';
+        const ok = !unreviewed.length && !missing.length && !deps.length;
+        box.appendChild(makeEl('div', ok ? 'text-success fw-bold' : 'text-warning fw-bold',
+            '生成前检查（' + (d.report_status || '') + '）：未审核章节 ' + unreviewed.length
+            + ' 个 / 来源引用空缺 ' + missing.length + ' 个 / 未处理依赖 ' + deps.length
+            + ' 项 / ready_for_confirm=' + (d.ready_for_confirm ? 'true' : 'false')));
+        const renderList = function(title, items, formatter) {
+            if (!items.length) return;
+            box.appendChild(makeEl('div', 'text-muted fw-bold mt-1', title + '：'));
+            const ul = document.createElement('ul');
+            ul.className = 'small mb-1 ps-3';
+            items.forEach(function(item) {
+                const li = document.createElement('li');
+                li.textContent = formatter(item);
+                ul.appendChild(li);
+            });
+            box.appendChild(ul);
+        };
+        renderList('未审核章节', unreviewed, function(s) {
+            return (s.section_code || '') + ' ' + (s.section_title || '') + '（' + (s.section_status || '') + '）';
+        });
+        renderList('来源引用空缺', missing, function(s) {
+            return (s.section_code || '') + ' ' + (s.section_title || '');
+        });
+        renderList('未处理依赖', deps, function(x) {
+            return (x.data_type || '') + ' #' + x.data_ref_id + ' · ' + (x.impact_status || '')
+                + (x.section_code ? '（章节 ' + x.section_code + '）' : '');
+        });
+        const countKeys = Object.keys(d.status_counts || {});
+        if (countKeys.length) {
+            box.appendChild(makeEl('div', 'small text-muted mt-1', '章节状态汇总：'
+                + countKeys.map(function(k) { return k + ' ' + d.status_counts[k]; }).join(' / ')));
+        }
+    }
+    async function downloadReportFile(url, fallbackName) {
+        try {
+            const response = await fetch(url);
+            if (!response.ok) {
+                let message = '下载失败（HTTP ' + response.status + '）';
+                try {
+                    const data = await response.json();
+                    if (data && data.error) message = data.error;
+                } catch (err) { /* 保留状态码提示 */ }
+                showReportError(message);
+                return;
+            }
+            const blob = await response.blob();
+            let name = fallbackName || 'download';
+            const disposition = response.headers.get('Content-Disposition') || '';
+            const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+            const plain = /filename="?([^";]+)"?/i.exec(disposition);
+            if (star && star[1]) { try { name = decodeURIComponent(star[1]); } catch (err) { /* 用默认名 */ } }
+            else if (plain && plain[1]) { name = plain[1]; }
+            const link = document.createElement('a');
+            const objectUrl = URL.createObjectURL(blob);
+            link.href = objectUrl;
+            link.download = name;
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(function() { URL.revokeObjectURL(objectUrl); }, 1000);
+        } catch (err) {
+            showReportError('下载失败：' + err);
+        }
+    }
+    async function generateReportDeliverable() {
+        const rid = _currentReportId();
+        if (!rid) return;
+        if (!confirm('确认生成 Word 正式成果？系统将先检查章节审核、引用来源与依赖，未通过时会列出问题清单。')) return;
+        const res = await reportJson('/api/ai/reports/' + rid + '/deliverables', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})
+        });
+        if (res.ok && res.data.success) {
+            const d = res.data.data || {};
+            const msgBox = document.getElementById('deliverableMsg');
+            if (msgBox) { msgBox.innerHTML = ''; msgBox.appendChild(makeEl('div', 'text-success fw-bold', '正式成果已生成：' + (d.deliverable_code || ''))); }
+            showReportMsg('正式成果已生成：' + (d.deliverable_code || '') + '。', 'success');
+            await loadReportDeliverables(rid);
+            return;
+        }
+        if (res.status === 409) {
+            renderDeliverableProblems(res.data);
+            return;
+        }
+        renderDeliverableProblems(res.data);
+        if (!(res.data && res.data.problems)) showReportError(errorText(res, '生成正式成果失败'));
+    }
+    async function convertDeliverablePdf(rid, did) {
+        const res = await reportJson('/api/ai/reports/' + rid + '/deliverables/' + did + '/pdf', {method: 'POST'});
+        if (res.ok && res.data.success) {
+            showReportMsg('PDF 转换完成。', 'success');
+            await loadReportDeliverables(rid);
+        } else if (res.status === 503) {
+            showReportError((res.data && res.data.error) || 'LibreOffice（soffice）不可用，无法转换 PDF（503）');
+        } else {
+            showReportError(errorText(res, 'PDF 转换失败'));
+        }
+    }
+    async function archiveDeliverable(rid, did, code) {
+        if (!confirm('确认归档正式成果 ' + (code || '') + '？归档后状态变为已归档，不可重复归档。')) return;
+        const res = await reportJson('/api/ai/reports/' + rid + '/deliverables/' + did + '/archive', {method: 'PATCH'});
+        if (res.ok && res.data.success) {
+            showReportMsg('正式成果 ' + (code || '') + ' 已归档。', 'success');
+            await loadReportDeliverables(rid);
+        } else {
+            showReportError(errorText(res, '归档失败'));
+        }
+    }
+    async function voidDeliverable(rid, did, code) {
+        if (!REPORT_CAN_REVIEW) return;
+        const note = prompt('请输入废止备注（可留空）：', '');
+        if (note === null) return;
+        if (!confirm('确认废止正式成果 ' + (code || '') + '？废止后解除成果保护，文件与记录保留。')) return;
+        const res = await reportJson('/api/ai/reports/' + rid + '/deliverables/' + did + '/void', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({note: note})
+        });
+        if (res.ok && res.data.success) {
+            showReportMsg('正式成果 ' + (code || '') + ' 已废止。', 'success');
+            await loadReportDeliverables(rid);
+        } else {
+            showReportError(errorText(res, '废止失败'));
+        }
+    }
+    async function loadReportDeliverables(reportId) {
+        const wrap = document.getElementById('deliverablesWrap');
+        const list = document.getElementById('deliverablesList');
+        if (!wrap || !list) return;
+        wrap.classList.remove('d-none');
+        list.innerHTML = '';
+        list.appendChild(makeEl('p', 'text-muted small mb-0', '加载中…'));
+        const res = await reportJson('/api/ai/reports/' + reportId + '/deliverables');
+        if (!res.ok || !res.data.success) {
+            list.innerHTML = '';
+            list.appendChild(makeEl('p', 'text-danger small mb-0', errorText(res, '加载正式成果失败')));
+            return;
+        }
+        const rows = Array.isArray(res.data.data) ? res.data.data : [];
+        list.innerHTML = '';
+        if (!rows.length) {
+            list.appendChild(makeEl('p', 'text-muted small mb-0', '暂无正式成果。需先完成全部章节审核等生成前置检查后生成。'));
+            return;
+        }
+        const table = makeEl('table', 'table table-sm align-middle mb-0');
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        ['成果版本', '状态', '生成时间', 'PDF', '操作'].forEach(function(label) {
+            headRow.appendChild(makeEl('th', '', label));
+        });
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        rows.forEach(function(row) {
+            const tr = document.createElement('tr');
+            tr.appendChild(makeEl('td', 'fw-bold', row.deliverable_code || ('#' + row.id)));
+            const statusTd = document.createElement('td');
+            let statusClass = 'bg-secondary';
+            if (row.deliverable_status === '已生成') statusClass = 'bg-success';
+            else if (row.deliverable_status === '已归档') statusClass = 'bg-primary';
+            statusTd.appendChild(makeEl('span', 'badge ' + statusClass, row.deliverable_status || '—'));
+            tr.appendChild(statusTd);
+            tr.appendChild(makeEl('td', '', fmtIsoTime(row.created_at)));
+            tr.appendChild(makeEl('td', '', row.pdf_path ? '已有 PDF' : '无 PDF'));
+            const opsTd = document.createElement('td');
+            const ops = makeEl('div', 'd-flex gap-1 flex-wrap');
+            if (row.deliverable_status !== '已废止' && !row.pdf_path && REPORT_CAN_MANAGE) {
+                ops.appendChild(makeBtn('转 PDF', 'btn-outline-primary', function() { convertDeliverablePdf(reportId, row.id); }));
+            }
+            if (row.word_path) {
+                ops.appendChild(makeBtn('下载 Word', 'btn-outline-secondary', function() {
+                    downloadReportFile('/api/ai/reports/' + reportId + '/deliverables/' + row.id + '/download',
+                        'report-' + reportId + '-' + (row.deliverable_code || row.id) + '.docx');
+                }));
+            }
+            if (row.pdf_path) {
+                ops.appendChild(makeBtn('下载 PDF', 'btn-outline-secondary', function() {
+                    downloadReportFile('/api/ai/reports/' + reportId + '/deliverables/' + row.id + '/pdf/download',
+                        'report-' + reportId + '-' + (row.deliverable_code || row.id) + '.pdf');
+                }));
+            }
+            if (row.deliverable_status === '已生成' && REPORT_CAN_MANAGE) {
+                ops.appendChild(makeBtn('归档', 'btn-outline-success', function() {
+                    archiveDeliverable(reportId, row.id, row.deliverable_code);
+                }));
+            }
+            if ((row.deliverable_status === '已生成' || row.deliverable_status === '已归档') && REPORT_CAN_REVIEW) {
+                ops.appendChild(makeBtn('废止', 'btn-outline-danger', function() {
+                    voidDeliverable(reportId, row.id, row.deliverable_code);
+                }));
+            }
+            opsTd.appendChild(ops);
+            tr.appendChild(opsTd);
+            tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        const responsive = makeEl('div', 'table-responsive');
+        responsive.appendChild(table);
+        list.appendChild(responsive);
+    }
+
+    // ---- 定时跟进（列表 / 立即执行 / 取消 / 展开 checks JSON） ----
+    async function loadReportFollowups(reportId) {
+        const wrap = document.getElementById('followupsWrap');
+        const list = document.getElementById('followupsList');
+        if (!wrap || !list) return;
+        wrap.classList.remove('d-none');
+        list.innerHTML = '';
+        list.appendChild(makeEl('p', 'text-muted small mb-0', '加载中…'));
+        const res = await reportJson('/api/ai/reports/' + reportId + '/followups');
+        if (!res.ok || !res.data.success) {
+            list.innerHTML = '';
+            list.appendChild(makeEl('p', 'text-danger small mb-0', errorText(res, '加载跟进记录失败')));
+            return;
+        }
+        const rows = Array.isArray(res.data.data) ? res.data.data : [];
+        list.innerHTML = '';
+        if (!rows.length) {
+            list.appendChild(makeEl('p', 'text-muted small mb-0', '报告状态变为已完成后自动生成跟进。'));
+            return;
+        }
+        const table = makeEl('table', 'table table-sm align-middle mb-0');
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        ['编号', '状态', '计划时间', '执行时间', '操作'].forEach(function(label) {
+            headRow.appendChild(makeEl('th', '', label));
+        });
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        rows.forEach(function(row) {
+            const tr = document.createElement('tr');
+            tr.appendChild(makeEl('td', 'fw-bold', row.followup_code || ('#' + row.id)));
+            const statusTd = document.createElement('td');
+            let statusClass = 'bg-secondary';
+            if (row.status === '待跟进') statusClass = 'bg-warning text-dark';
+            else if (row.status === '已跟进') statusClass = 'bg-success';
+            statusTd.appendChild(makeEl('span', 'badge ' + statusClass, row.status || '—'));
+            tr.appendChild(statusTd);
+            tr.appendChild(makeEl('td', '', fmtIsoTime(row.scheduled_at)));
+            tr.appendChild(makeEl('td', '', row.executed_at ? fmtIsoTime(row.executed_at) : '—'));
+            const opsTd = document.createElement('td');
+            const ops = makeEl('div', 'd-flex gap-1 flex-wrap');
+            if (row.status === '待跟进' && REPORT_CAN_REVIEW) {
+                ops.appendChild(makeBtn('立即执行', 'btn-outline-success', async function() {
+                    if (!confirm('立即执行该跟进核实？跟进只读取业务记录，不修改业务状态。')) return;
+                    const execRes = await reportJson('/api/ai/followups/' + row.id + '/execute', {method: 'POST'});
+                    if (execRes.ok && execRes.data.success) {
+                        showReportMsg('跟进 ' + (row.followup_code || '') + ' 已执行完成。', 'success');
+                        await loadReportFollowups(reportId);
+                    } else {
+                        showReportError(errorText(execRes, '执行跟进失败'));
+                    }
+                }));
+                ops.appendChild(makeBtn('取消', 'btn-outline-danger', async function() {
+                    if (!confirm('确认取消该待跟进记录？取消后不可再执行。')) return;
+                    const cancelRes = await reportJson('/api/ai/followups/' + row.id + '/cancel', {method: 'POST'});
+                    if (cancelRes.ok && cancelRes.data.success) {
+                        showReportMsg('跟进 ' + (row.followup_code || '') + ' 已取消。', 'success');
+                        await loadReportFollowups(reportId);
+                    } else {
+                        showReportError(errorText(cancelRes, '取消跟进失败'));
+                    }
+                }));
+            }
+            opsTd.appendChild(ops);
+            tr.appendChild(opsTd);
+            tbody.appendChild(tr);
+            if (row.status === '已跟进') {
+                const detailTr = document.createElement('tr');
+                detailTr.className = 'd-none';
+                const detailTd = document.createElement('td');
+                detailTd.colSpan = 5;
+                const pre = makePre(toDisplayJson(row.checks || {}), 240);
+                detailTd.appendChild(pre);
+                detailTr.appendChild(detailTd);
+                tbody.appendChild(detailTr);
+                const toggleBtn = makeBtn('展开结果', 'btn-outline-secondary', function() {
+                    const hidden = detailTr.classList.toggle('d-none');
+                    toggleBtn.textContent = hidden ? '展开结果' : '收起结果';
+                });
+                ops.appendChild(toggleBtn);
+            }
+        });
+        table.appendChild(tbody);
+        const responsive = makeEl('div', 'table-responsive');
+        responsive.appendChild(table);
+        list.appendChild(responsive);
+    }
+
+    loadReports(null, true);
 
     // 事实确认/退回/编辑：原地更新 DOM，不刷新页面；按钮横排单行，确认⇄退回切换
     function makeFactButtons(factId, status) {
