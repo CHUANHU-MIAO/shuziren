@@ -40,6 +40,9 @@ def review_section_version(section_id, version_id, reviewer_user_id, payload):
     version = ReportSectionVersion.query.get(version_id)
     if version is None or version.section_id != section.id:
         raise ReportError('版本不存在或不属于该章节', 404)
+    # 仅允许审核章节当前版本：历史版本已被新版本取代，其审核结果不能再改写章节状态
+    if section.current_version_id != version.id:
+        raise ReportError('只能审核章节当前版本，该版本已不是当前版本', 409)
     result = payload.get('review_result')
     if result not in REVIEW_RESULTS:
         raise ReportError('审核结果必须是：' + '、'.join(REVIEW_RESULTS))
@@ -144,7 +147,7 @@ def _notify_impact(impacted_sections, note):
                     category='依赖影响',
                     title='章节「%s %s」标记为可能受影响' % (section.section_code, section.section_title),
                     content=note or '引用的数据对象发生变化，请核实章节内容是否需要更新',
-                    link_ref='/projects/%d#report' % section.project_id,
+                    link_ref='/project/detail/%d#reportCard' % section.project_id,
                 )
         except Exception:
             db.session.rollback()  # 单章节通知失败不影响其他章节

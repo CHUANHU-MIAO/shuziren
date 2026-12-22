@@ -837,7 +837,7 @@ def build_wf12():
         {'query': 'string', 'ctx_json': 'string'}, x=540))
     nodes.append(http_node(
         'http_report', '读取报告章节树', 'get',
-        '{{#env.biz_base_url#}}/api/service/reports/{{#start.report_id#}}/context?task_id={{#start.task_id#}}',
+        '{{#env.biz_base_url#}}/api/service/reports/{{#start.report_id#}}/context?task_id={{#start.task_id#}}&with_content=1',
         'Authorization:Bearer {{#env.ai_service_token#}}', None, x=810))
     nodes.append(code_node(
         'code_report', '校验并展开报告上下文',
