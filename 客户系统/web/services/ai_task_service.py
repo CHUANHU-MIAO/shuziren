@@ -36,6 +36,18 @@ PROJECT_CONTEXT_WORKFLOW_CODES = {
     'wf-fact-extraction',
     'wf-03-policy-standard-research',
 }
+# 阶段5/7：报告编制类工作流全码（以 scripts/build_stage5_dify_workflows.py 为准）。
+# 这些工作流的 task_id/project_id 必须绑定任务记录，覆盖调用方传入值（防伪造）。
+REPORT_WORKFLOW_CODES = {
+    'wf-04-project-background',
+    'wf-05-construction-conditions',
+    'wf-06-market-analysis',
+    'wf-07-investment-assist',
+    'wf-08-finance-assist',
+    'wf-09-energy-assist',
+    'wf-11-report-section-drafting',
+    'wf-12-report-quality-review',
+}
 MAX_DIFY_DOCUMENT_CHARS = 60000
 
 
@@ -159,6 +171,16 @@ def _enrich_project_context_inputs(task, inputs):
         else:
             enriched['knowledge_query'] = '2023年版政府投资项目可行性研究报告编写通用大纲的章节目录和主要编制要求'
     return enriched
+
+
+def _bind_report_task_context(workflow_code, task, inputs):
+    """报告类工作流最终输入强制注入 task_id/project_id（以任务记录为准，覆盖伪造值）。"""
+    if workflow_code not in REPORT_WORKFLOW_CODES:
+        return inputs
+    bound = dict(inputs or {})
+    bound['task_id'] = task.id
+    bound['project_id'] = task.project_id
+    return bound
 
 
 def _import_extracted_facts(task, outputs):
@@ -562,6 +584,7 @@ def execute_task(task_id, client=None):
     inputs = _from_json(step.input_reference, {}) if step.input_reference else _from_json(task.input_payload, {})
     inputs = _enrich_project_context_inputs(task, inputs)
     workflow_code = task.workflow_code or current_app.config.get('DIFY_WORKFLOW_CODE') or task.task_type
+    inputs = _bind_report_task_context(workflow_code, task, inputs)
 
     run = WorkflowRun(
         task_id=task.id,

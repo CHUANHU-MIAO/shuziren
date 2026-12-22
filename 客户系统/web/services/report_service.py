@@ -298,12 +298,23 @@ def save_section_version(section_id, payload, created_by=None, generated_by_task
         raise ReportError('章节内容不能为空')
     last = ReportSectionVersion.query.filter_by(section_id=section.id).order_by(
         ReportSectionVersion.version_number.desc()).first()
+    # 人工保存未显式携带 source_reference 时沿用上一版（避免页面保存清空来源引用）；
+    # 显式传入（含空数组 []）时按传入值落库。
+    if 'source_reference' in payload and payload.get('source_reference') is not None:
+        source_reference = payload.get('source_reference')
+    elif last is not None and last.source_reference:
+        try:
+            source_reference = json.loads(last.source_reference)
+        except (TypeError, ValueError):
+            source_reference = []
+    else:
+        source_reference = []
     version = ReportSectionVersion(
         section_id=section.id,
         version_number=(last.version_number + 1) if last else 1,
         content=content,
         content_format=payload.get('content_format') or 'markdown',
-        source_reference=json.dumps(payload.get('source_reference') or [], ensure_ascii=False),
+        source_reference=json.dumps(source_reference, ensure_ascii=False),
         generated_by_task_id=generated_by_task_id,
         change_summary=(payload.get('change_summary') or '')[:300],
         review_status='未审核',
@@ -354,7 +365,8 @@ def restore_section_version(section_id, version_id, created_by=None):
     return save_section_version(
         section_id,
         {'content': version.content, 'content_format': version.content_format,
-         'change_summary': '恢复自 V%d' % version.version_number},
+         'change_summary': '恢复自 V%d' % version.version_number,
+         'source_reference': json.loads(version.source_reference) if version.source_reference else []},
         created_by=created_by,
     )
 
