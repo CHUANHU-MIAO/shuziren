@@ -1,0 +1,19 @@
+[Unit]
+Description=xmglxtv5 AI task and followup worker (single instance)
+After=network.target
+
+[Service]
+Type=simple
+User=xazx
+WorkingDirectory=/opt/xmglxtv5/客户系统
+EnvironmentFile=/opt/xmglxtv5/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/xmglxtv5/venv/bin/python ai_task_worker.py
+Restart=always
+RestartSec=5
+# 给在途 Dify 工作流留出收尾时间：生产 DIFY_TIMEOUT_SECONDS=300（WF-12 实测需 300s），
+# 停止时等待在途调用返回后再退出；若再调大 DIFY_TIMEOUT_SECONDS，请同步调大本值。
+TimeoutStopSec=330
+
+[Install]
+WantedBy=multi-user.target

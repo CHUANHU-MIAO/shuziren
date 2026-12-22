@@ -1,8 +1,9 @@
 """阶段 1：AI 任务轮询调度线程。
 
-默认不自动启动；部署时设置 AI_TASK_SCHEDULER_ENABLED=1 后，
-create_app 会启动一个后台轮询线程。多进程部署时数据库原子领取用于避免重复执行，
-仍建议在首期只启用一个调度实例。
+默认不自动启动；单进程/开发部署设置 AI_TASK_SCHEDULER_ENABLED=1 后，
+create_app 会启动一个后台轮询线程。生产 gunicorn 多 worker 应保持该开关关闭，
+由独立单实例 worker（ai_task_worker.py）显式启动调度线程。
+多进程部署时数据库原子领取用于避免重复执行，仍建议首期只启用一个调度实例。
 """
 
 import threading

@@ -65,7 +65,7 @@ def _notify_followup_scheduled(followup, report):
             content='报告已完成（DEV-001 阶段6 定时跟进）。系统将于%s自动核实'
                     '项目资料目录变化及审批/合同/应收款/回款状态，结果可在报告跟进记录中查询。'
                     % scheduled_date,
-            link_ref='/projects/%d#report' % followup.project_id,
+            link_ref='/project/detail/%d#reportCard' % followup.project_id,
         )
     except Exception:
         db.session.rollback()  # 通知失败不影响跟进记录创建
@@ -265,7 +265,7 @@ def _notify_followup_done(followup):
                 followup.followup_code),
             content='跟进核实要点：%s。审批/合同/应收款/回款状态已按业务系统正式记录核实'
                     '（只读取证），详见跟进记录。' % directory.get('summary', '目录已检查'),
-            link_ref='/projects/%d#report' % followup.project_id,
+            link_ref='/project/detail/%d#reportCard' % followup.project_id,
         )
     except Exception:
         db.session.rollback()
