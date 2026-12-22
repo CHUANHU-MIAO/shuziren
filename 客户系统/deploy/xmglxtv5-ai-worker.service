@@ -8,6 +8,9 @@ User=xazx
 WorkingDirectory=/opt/xmglxtv5/客户系统
 EnvironmentFile=/opt/xmglxtv5/.env
 Environment=PYTHONUNBUFFERED=1
+# 与 web 单元保持一致：生产上传目录不在 .env 中，缺失会导致解析结果/项目目录读取错误
+Environment="UPLOAD_FOLDER=/data/上传的文件"
+Environment="PATH=/opt/xmglxtv5/venv/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStart=/opt/xmglxtv5/venv/bin/python ai_task_worker.py
 Restart=always
 RestartSec=5
