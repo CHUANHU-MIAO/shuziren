@@ -10,6 +10,7 @@
 
 import functools
 import hmac
+import json
 
 from flask import current_app, g, jsonify, request
 
@@ -115,6 +116,39 @@ def _project_facts_for_context(project_id):
     return items
 
 
+def _section_for_task(task):
+    """解析任务绑定的章节：优先按 assigned_task_id 反查。
+
+    查不到时读取 task.input_payload（JSON 字符串或已解析字典）中的 section_id
+    作为兜底；仅接受同项目章节，跨项目/不存在/无 section_id 一律返回 None，
+    不向任务上下文泄露其他项目的章节信息。
+    """
+    from web.report_models import ReportSection
+
+    section = ReportSection.query.filter_by(assigned_task_id=task.id).first()
+    if section is not None:
+        return section
+    payload = task.input_payload
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload) if payload.strip() else None
+        except (TypeError, ValueError):
+            payload = None
+    if not isinstance(payload, dict):
+        return None
+    raw_section_id = payload.get('section_id')
+    if raw_section_id is None or isinstance(raw_section_id, bool):
+        return None
+    try:
+        section_id = int(raw_section_id)
+    except (TypeError, ValueError):
+        return None
+    section = ReportSection.query.get(section_id)
+    if section is None or section.project_id != task.project_id:
+        return None
+    return section
+
+
 def build_task_context(task):
     """按 DATA-001 §6.2 生成任务授权上下文。
 
@@ -148,7 +182,7 @@ def build_task_context(task):
     # 阶段7：附上绑定本任务的章节信息（编号/标题/父章节），
     # 供 WF-04~09 等章节体例 prompt 直接使用编号与标题，避免自拟编号。
     section_info = None
-    section = ReportSection.query.filter_by(assigned_task_id=task.id).first()
+    section = _section_for_task(task)
     if section is not None:
         parent_title = None
         if section.parent_section_id is not None:
