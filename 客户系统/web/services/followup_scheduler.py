@@ -1,9 +1,9 @@
 """阶段 6 第二期：报告定时跟进调度线程（DEV-001 阶段6 第9条）。
 
 参照 web/services/ai_task_scheduler.py 的后台线程模式：
-默认不自动启动；部署时设置 FOLLOWUP_SCHEDULER_ENABLED=1 后，create_app 会启动
-一个后台线程，每 FOLLOWUP_SCHEDULER_INTERVAL_SECONDS（默认 30 分钟）扫描一次
-status=待跟进 且 scheduled_at<=now 的跟进记录并执行 execute_followup。
+默认不自动启动；生产推荐由独立单实例 worker（ai_task_worker.py）显式启动本线程，
+避免 gunicorn 多 worker 各自起调度。每 FOLLOWUP_SCHEDULER_INTERVAL_SECONDS
+（默认 30 分钟）扫描一次 status=待跟进 且 scheduled_at<=now 的跟进记录并执行 execute_followup。
 多进程部署时建议只启用一个调度实例（执行以状态机约束兜底：已跟进/已取消不可再执行）。
 """
 
