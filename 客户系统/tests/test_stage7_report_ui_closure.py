@@ -288,7 +288,7 @@ class ReportUiClosureTest(unittest.TestCase):
         for anchor in (
             'id="reportCard"', 'id="reportSelect"', 'id="reportStatusWrap"',
             'id="deliverablesWrap"', 'id="followupsWrap"', 'id="reportActionMsg"',
-            '生成前检查', '生成 Word 正式成果', '查看结果', 'viewTaskResult(',
+            '生成前检查', '生成 Word 正式成果', '查看结果', 'window.viewTaskResult',
             'REPORT_CAN_MANAGE = true', 'REPORT_CAN_REVIEW = true',
             '/consistency', '/deliverables', '/followups',
             'review_result', '/review', 'source_reference',
