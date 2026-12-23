@@ -1,0 +1,1195 @@
+/* ========================================
+   F3c-2 运营管理（/admin/operations）页面样式
+   作用域：.ops-page 与 .ops-modal / .ops-dialog 及其内部 .ops- 组件；
+   不修改 style.css / ui.css / base.html。
+   设计令牌（UI-001）：深海军蓝主色 + 蓝色辅助 + 绿色收入/正向 + 红色支出/危险 + 中性表面。
+   ======================================== */
+
+.ops-page,
+.ops-modal {
+    --ops-primary: #1E3A5F;
+    --ops-primary-strong: #16304F;
+    --ops-secondary: #2563EB;
+    --ops-secondary-strong: #1D4ED8;
+    --ops-secondary-soft: #EFF6FF;
+    --ops-secondary-border: #BFDBFE;
+    --ops-accent: #059669;
+    --ops-accent-strong: #047857;
+    --ops-accent-soft: #ECFDF5;
+    --ops-accent-border: #A7F3D0;
+    --ops-gold: #D97706;
+    --ops-danger: #DC2626;
+    --ops-danger-strong: #B91C1C;
+    --ops-danger-soft: #FEF2F2;
+    --ops-danger-border: #FECACA;
+    --ops-warning: #B45309;
+    --ops-warning-soft: #FFFBEB;
+    --ops-warning-border: #FDE68A;
+    --ops-bg: #F8FAFC;
+    --ops-surface: #FFFFFF;
+    --ops-fg: #0F172A;
+    --ops-muted: #475569;
+    --ops-subtle: #64748B;
+    --ops-border: #E4E7EB;
+    --ops-border-strong: #CBD5E1;
+    --ops-hover: #F1F5F9;
+
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    color: var(--ops-fg);
+}
+
+.ops-page,
+.ops-page *,
+.ops-page *::before,
+.ops-page *::after,
+.ops-modal,
+.ops-modal *,
+.ops-modal *::before,
+.ops-modal *::after {
+    box-sizing: border-box;
+}
+
+.ops-page {
+    width: 100%;
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 28px 20px 44px;
+    background: var(--ops-bg);
+    color: var(--ops-fg);
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+}
+
+.ops-page [hidden],
+.ops-modal [hidden] {
+    display: none !important;
+}
+
+.ops-page :focus-visible,
+.ops-modal :focus-visible {
+    outline: 2px solid var(--ops-secondary);
+    outline-offset: 2px;
+}
+
+.ops-sr-only {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+}
+
+/* ---------- 页头 ---------- */
+
+.ops-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px 20px;
+    margin-bottom: 20px;
+}
+
+.ops-head__main {
+    min-width: 0;
+}
+
+.ops-head__title-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.ops-head__icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--ops-primary);
+    color: #FFFFFF;
+    font-size: 17px;
+    line-height: 1;
+}
+
+.ops-title {
+    margin: 0;
+    min-width: 0;
+    color: var(--ops-fg);
+    font-size: clamp(1.5rem, 2.4vw, 1.75rem);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+}
+
+.ops-subtitle {
+    margin: 8px 0 0;
+    max-width: 680px;
+    color: var(--ops-muted);
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+/* ---------- 按钮 ---------- */
+
+.ops-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ops-primary);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.ops-btn:hover {
+    text-decoration: none;
+}
+
+.ops-btn:active:not(:disabled) {
+    transform: scale(0.98);
+}
+
+.ops-btn:focus-visible {
+    outline: 2px solid var(--ops-secondary);
+    outline-offset: 2px;
+}
+
+.ops-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.ops-btn--primary {
+    background: var(--ops-primary);
+    border-color: var(--ops-primary);
+    color: #FFFFFF;
+}
+
+.ops-btn--primary:hover:not(:disabled) {
+    background: var(--ops-primary-strong);
+    border-color: var(--ops-primary-strong);
+    color: #FFFFFF;
+}
+
+.ops-btn--outline {
+    background: var(--ops-surface);
+    border-color: var(--ops-border-strong);
+    color: var(--ops-primary);
+}
+
+.ops-btn--outline:hover:not(:disabled) {
+    background: var(--ops-hover);
+    border-color: #94A3B8;
+    color: var(--ops-primary);
+}
+
+.ops-btn--ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--ops-muted);
+}
+
+.ops-btn--ghost:hover:not(:disabled) {
+    background: var(--ops-hover);
+    color: var(--ops-fg);
+}
+
+.ops-btn--danger-ghost {
+    background: var(--ops-surface);
+    border-color: var(--ops-danger-border);
+    color: var(--ops-danger-strong);
+}
+
+.ops-btn--danger-ghost:hover:not(:disabled) {
+    background: var(--ops-danger-soft);
+    border-color: var(--ops-danger);
+    color: var(--ops-danger-strong);
+}
+
+.ops-btn--sm {
+    min-height: 34px;
+    padding: 0 11px;
+    font-size: 13px;
+}
+
+/* ---------- 日期筛选 ---------- */
+
+.ops-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px 16px;
+    margin: 0 0 20px;
+    padding: 16px 18px;
+    background: var(--ops-surface);
+    border: 1px solid var(--ops-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.ops-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.ops-field--date {
+    flex: 0 1 190px;
+    min-width: 150px;
+}
+
+.ops-label {
+    display: inline-block;
+    margin: 0;
+    color: var(--ops-fg);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.ops-required {
+    margin-left: 2px;
+    color: var(--ops-danger-strong);
+    font-weight: 700;
+}
+
+.ops-input,
+.ops-select,
+.ops-textarea {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+    background: var(--ops-surface);
+    color: var(--ops-fg);
+    border: 1px solid var(--ops-border-strong);
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.4;
+    color-scheme: light;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ops-input::placeholder,
+.ops-textarea::placeholder {
+    color: var(--ops-subtle);
+    opacity: 1;
+}
+
+.ops-input:hover,
+.ops-select:hover,
+.ops-textarea:hover {
+    border-color: #94A3B8;
+}
+
+.ops-input:focus,
+.ops-select:focus,
+.ops-textarea:focus {
+    border-color: var(--ops-secondary);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    outline-offset: 2px;
+}
+
+.ops-textarea {
+    min-height: 74px;
+    resize: vertical;
+}
+
+.ops-filter__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.ops-filter__note {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--ops-muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+/* ---------- 统计卡片 ---------- */
+
+.ops-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.ops-stats > * {
+    min-width: 0;
+}
+
+.ops-stat {
+    position: relative;
+    min-width: 0;
+    padding: 18px 20px 16px;
+    background: var(--ops-surface);
+    border: 1px solid var(--ops-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    overflow: hidden;
+}
+
+.ops-stat::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--ops-stat-accent, var(--ops-primary));
+}
+
+.ops-stat--revenue {
+    --ops-stat-accent: var(--ops-accent);
+}
+
+.ops-stat--expense {
+    --ops-stat-accent: var(--ops-danger);
+}
+
+.ops-stat--profit {
+    --ops-stat-accent: var(--ops-secondary);
+}
+
+.ops-stat--negative {
+    --ops-stat-accent: var(--ops-danger);
+}
+
+.ops-stat--negative .ops-stat__value {
+    color: var(--ops-danger-strong);
+}
+
+.ops-stat--count {
+    --ops-stat-accent: var(--ops-primary);
+}
+
+.ops-stat__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.ops-stat__label {
+    color: var(--ops-muted);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.ops-stat__icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--ops-hover);
+    color: var(--ops-stat-accent, var(--ops-primary));
+    font-size: 15px;
+    line-height: 1;
+}
+
+.ops-stat__value {
+    margin: 0;
+    min-width: 0;
+    color: var(--ops-fg);
+    font-family: inherit;
+    font-size: clamp(1.45rem, 2.4vw, 2rem);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.ops-stat__currency {
+    margin-right: 2px;
+    color: var(--ops-muted);
+    font-size: 0.72em;
+    font-weight: 600;
+}
+
+.ops-stat__unit {
+    margin-left: 5px;
+    color: var(--ops-muted);
+    font-size: 0.72rem;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.ops-stat__desc {
+    margin: 8px 0 0;
+    color: var(--ops-muted);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+/* ---------- 图表卡片 ---------- */
+
+.ops-charts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+    align-items: stretch;
+}
+
+.ops-chart-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--ops-surface);
+    border: 1px solid var(--ops-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    overflow: hidden;
+}
+
+.ops-chart-card--wide {
+    grid-column: 1 / -1;
+}
+
+.ops-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--ops-border);
+}
+
+.ops-card__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    min-width: 0;
+    color: var(--ops-fg);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.ops-card__title i {
+    color: var(--ops-secondary);
+    font-size: 15px;
+}
+
+.ops-chart-card--revenue .ops-card__title i {
+    color: var(--ops-accent-strong);
+}
+
+.ops-chart-card--expense .ops-card__title i {
+    color: var(--ops-danger-strong);
+}
+
+.ops-chart-card--profit .ops-card__title i {
+    color: var(--ops-primary);
+}
+
+.ops-card__meta {
+    color: var(--ops-muted);
+    font-size: 12.5px;
+    line-height: 1.4;
+}
+
+.ops-chart {
+    width: 100%;
+    min-width: 0;
+    height: 320px;
+}
+
+.ops-chart__fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 320px;
+    margin: 0;
+    padding: 24px 18px;
+    color: var(--ops-muted);
+    font-size: 13px;
+    line-height: 1.6;
+    text-align: center;
+}
+
+.ops-chart__fallback[hidden] {
+    display: none !important;
+}
+
+.ops-card__foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 18px;
+    margin-top: auto;
+    padding: 11px 18px;
+    background: var(--ops-bg);
+    border-top: 1px solid var(--ops-border);
+    color: var(--ops-muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+
+.ops-card__foot-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.ops-legend-dot {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--ops-dot, var(--ops-secondary));
+}
+
+.ops-legend-dot--received {
+    --ops-dot: #059669;
+}
+
+.ops-legend-dot--receivable {
+    --ops-dot: #D97706;
+}
+
+.ops-legend-dot--project {
+    --ops-dot: #2563EB;
+}
+
+.ops-legend-dot--operating {
+    --ops-dot: #B45309;
+}
+
+/* ECharts 柱状图 tooltip（DOM 构建，不用 innerHTML） */
+
+.ops-tt {
+    min-width: 176px;
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #0F172A;
+}
+
+.ops-tt__title {
+    margin-bottom: 6px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #E4E7EB;
+    font-weight: 600;
+}
+
+.ops-tt__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 2px 0;
+}
+
+.ops-tt__name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #475569;
+}
+
+.ops-tt__dot {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+}
+
+.ops-tt__value {
+    color: #0F172A;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* ---------- 支出 / 备用金记录 ---------- */
+
+.ops-records {
+    min-width: 0;
+    background: var(--ops-surface);
+    border: 1px solid var(--ops-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    overflow: hidden;
+}
+
+.ops-records__head {
+    padding: 0 16px;
+    border-bottom: 1px solid var(--ops-border);
+    background: var(--ops-surface);
+}
+
+.ops-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-bottom: 0;
+}
+
+.ops-tabs .nav-item {
+    margin-bottom: -1px;
+}
+
+.ops-tabs .nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 46px;
+    padding: 0 14px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ops-muted);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ops-tabs .nav-link:hover {
+    color: var(--ops-primary);
+    background: var(--ops-hover);
+}
+
+.ops-tabs .nav-link.active {
+    color: var(--ops-primary);
+    border-bottom-color: var(--ops-primary);
+    background: transparent;
+}
+
+.ops-tabs .nav-link:focus-visible {
+    outline: 2px solid var(--ops-secondary);
+    outline-offset: -2px;
+}
+
+.ops-panel__toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--ops-border);
+}
+
+.ops-panel__caption {
+    margin: 0;
+    color: var(--ops-muted);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.ops-table-scroll {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.ops-table-scroll:focus-visible {
+    outline: 2px solid var(--ops-secondary);
+    outline-offset: -2px;
+}
+
+.ops-table {
+    width: 100%;
+    min-width: 860px;
+    margin: 0;
+    border-collapse: collapse;
+    border-spacing: 0;
+    background: var(--ops-surface);
+    color: var(--ops-fg);
+    font-family: inherit;
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+
+.ops-table--petty {
+    min-width: 720px;
+}
+
+.ops-table th,
+.ops-table td {
+    padding: 11px 14px;
+    text-align: left;
+    vertical-align: middle;
+    border-bottom: 1px solid var(--ops-border);
+}
+
+.ops-table thead th {
+    background: var(--ops-bg);
+    color: var(--ops-muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--ops-border);
+}
+
+.ops-table tbody tr {
+    background: var(--ops-surface);
+}
+
+.ops-table tbody tr:hover {
+    background: var(--ops-bg);
+}
+
+.ops-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.ops-table th:first-child,
+.ops-table td:first-child {
+    padding-left: 18px;
+}
+
+.ops-table th:last-child,
+.ops-table td:last-child {
+    padding-right: 18px;
+}
+
+.ops-cell-date {
+    color: var(--ops-muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ops-cell-amount {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ops-cell-amount--expense {
+    color: var(--ops-danger-strong);
+}
+
+.ops-cell-amount--income {
+    color: var(--ops-accent-strong);
+}
+
+.ops-cell-unit {
+    margin-left: 2px;
+    color: var(--ops-muted);
+    font-size: 12px;
+}
+
+.ops-cell-text {
+    min-width: 140px;
+    max-width: 320px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.ops-cell-user {
+    color: var(--ops-muted);
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.ops-cell-actions {
+    width: 1%;
+    white-space: nowrap;
+}
+
+.ops-delete-form {
+    display: inline;
+    margin: 0;
+}
+
+.ops-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.ops-badge--project {
+    background: var(--ops-secondary-soft);
+    border-color: var(--ops-secondary-border);
+    color: var(--ops-secondary-strong);
+}
+
+.ops-badge--operating {
+    background: #F1F5F9;
+    border-color: #E2E8F0;
+    color: #334155;
+}
+
+.ops-badge--success {
+    background: var(--ops-accent-soft);
+    border-color: var(--ops-accent-border);
+    color: var(--ops-accent-strong);
+}
+
+.ops-badge--warning {
+    background: var(--ops-warning-soft);
+    border-color: var(--ops-warning-border);
+    color: #92400E;
+}
+
+.ops-badge--info {
+    background: var(--ops-secondary-soft);
+    border-color: var(--ops-secondary-border);
+    color: var(--ops-secondary-strong);
+}
+
+.ops-badge--neutral {
+    background: #F1F5F9;
+    border-color: #E2E8F0;
+    color: #334155;
+}
+
+/* ---------- 空态 ---------- */
+
+.ops-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 48px 20px 52px;
+    text-align: center;
+}
+
+.ops-empty__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    margin-bottom: 6px;
+    border-radius: 50%;
+    background: var(--ops-hover);
+    color: var(--ops-muted);
+    font-size: 22px;
+    line-height: 1;
+}
+
+.ops-empty__title {
+    margin: 0;
+    color: var(--ops-fg);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.ops-empty__text {
+    margin: 0;
+    max-width: 440px;
+    color: var(--ops-muted);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+/* ---------- 模态框 ---------- */
+
+.ops-dialog {
+    max-width: 540px;
+    margin: 1.75rem auto;
+}
+
+.ops-modal {
+    background: var(--ops-surface);
+    color: var(--ops-fg);
+    border: 1px solid var(--ops-border);
+    border-radius: 10px;
+    box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18);
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+}
+
+.ops-modal .modal-header {
+    align-items: flex-start;
+    gap: 12px;
+    padding: 18px 22px;
+    background: var(--ops-surface);
+    border-bottom: 1px solid var(--ops-border);
+}
+
+.ops-modal .modal-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    min-width: 0;
+    color: var(--ops-fg);
+    font-family: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.ops-modal .modal-title i {
+    color: var(--ops-secondary);
+    font-size: 16px;
+}
+
+.ops-modal .btn-close {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 8px;
+    border-radius: 6px;
+}
+
+.ops-modal .modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 20px 22px;
+    background: var(--ops-surface);
+}
+
+.ops-modal .modal-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 14px 22px;
+    background: var(--ops-bg);
+    border-top: 1px solid var(--ops-border);
+}
+
+.ops-modal .modal-footer .ops-btn {
+    flex: 0 0 auto;
+}
+
+.ops-modal .ops-input,
+.ops-modal .ops-select {
+    min-height: 42px;
+}
+
+.ops-modal .ops-textarea {
+    min-height: 78px;
+}
+
+.ops-modal .ops-btn {
+    min-height: 40px;
+}
+
+/* ---------- 响应式 ---------- */
+
+@media (max-width: 1024px) {
+    .ops-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 900px) {
+    .ops-charts {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ops-chart-card--wide {
+        grid-column: auto;
+    }
+}
+
+@media (max-width: 640px) {
+    .ops-page {
+        padding: 22px 14px 36px;
+    }
+
+    .ops-head {
+        align-items: flex-start;
+        margin-bottom: 16px;
+    }
+
+    .ops-filter {
+        padding: 14px;
+        gap: 12px;
+    }
+
+    .ops-field--date {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .ops-filter__actions {
+        width: 100%;
+    }
+
+    .ops-filter__actions .ops-btn {
+        flex: 1 1 auto;
+        min-height: 44px;
+    }
+
+    .ops-btn--sm {
+        min-height: 36px;
+    }
+
+    .ops-stat {
+        padding: 16px;
+    }
+
+    .ops-chart {
+        height: 280px;
+    }
+
+    .ops-chart__fallback {
+        min-height: 280px;
+    }
+
+    .ops-card__head {
+        padding: 12px 14px;
+    }
+
+    .ops-card__foot {
+        padding: 10px 14px;
+    }
+
+    .ops-records__head {
+        padding: 0 10px;
+    }
+
+    .ops-tabs .nav-link {
+        min-height: 44px;
+        padding: 0 10px;
+    }
+
+    .ops-panel__toolbar {
+        padding: 12px 14px;
+    }
+
+    .ops-panel__toolbar .ops-btn {
+        min-height: 44px;
+    }
+
+    .ops-modal .modal-header {
+        padding: 16px 18px;
+    }
+
+    .ops-modal .modal-body {
+        padding: 18px;
+    }
+
+    .ops-modal .modal-footer {
+        padding: 12px 18px;
+    }
+
+    .ops-modal .ops-btn {
+        min-height: 44px;
+    }
+}
+
+@media (max-width: 560px) {
+    .ops-stats {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 390px) {
+    .ops-page {
+        padding: 18px 12px 32px;
+    }
+
+    .ops-title {
+        font-size: 1.45rem;
+    }
+
+    .ops-stat {
+        padding: 14px;
+    }
+
+    .ops-panel__toolbar .ops-btn {
+        width: 100%;
+    }
+
+    .ops-modal .modal-footer .ops-btn {
+        flex: 1 1 auto;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .ops-dialog {
+        max-width: none;
+        margin: 0.75rem;
+    }
+}
+
+/* ---------- 减弱动效 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+    .ops-page *,
+    .ops-page *::before,
+    .ops-page *::after,
+    .ops-modal *,
+    .ops-modal *::before,
+    .ops-modal *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .ops-btn,
+    .ops-tabs .nav-link {
+        transition: none !important;
+    }
+
+    .ops-btn:active:not(:disabled) {
+        transform: none;
+    }
+}
