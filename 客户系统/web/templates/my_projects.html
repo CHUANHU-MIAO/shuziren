@@ -1,146 +1,228 @@
 {% extends "base.html" %}
 
-{% block title %}我的项目{% endblock %}
+{% block title %}{% if role == 'admin' %}项目档案{% elif role == 'visitor' %}我的项目{% else %}我的工作{% endif %}{% endblock %}
 
 {% block extra_head %}
-<style>
-    .project-name-link {
-        color: #10b981;
-        text-decoration: none;
-        font-weight: 500;
-        transition: color 0.2s;
-    }
-    .project-name-link:hover {
-        color: #059669;
-        text-decoration: underline;
-    }
-    .project-name-link.has-attachment {
-        color: #374151;
-    }
-    .project-name-link.has-attachment:hover {
-        color: #111827;
-    }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/my_work.css') }}?v=20261223">
 {% endblock %}
 
 {% block content %}
-<div class="container mt-5 py-4">
-    <!-- 页面标题 -->
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h4><i class="bi bi-person-workspace text-primary"></i> 我的项目档案</h4>
-        <a href="/" class="btn btn-outline-secondary btn-sm">
-            <i class="bi bi-arrow-left"></i> 返回首页
-        </a>
-    </div>
+{% set has_active_filter = filter_year != 'all' or filter_month != 'all' or filter_settlement != 'all' %}
+{% set export_params = [] %}
+{% if filter_year != 'all' %}{% set _ = export_params.append('year=' ~ (filter_year|urlencode)) %}{% endif %}
+{% if filter_month != 'all' %}{% set _ = export_params.append('month=' ~ (filter_month|urlencode)) %}{% endif %}
+{% if filter_settlement != 'all' %}{% set _ = export_params.append('settlement=' ~ (filter_settlement|urlencode)) %}{% endif %}
+{% set export_url = '/export_my_projects' ~ ('?' ~ export_params|join('&') if export_params else '') %}
 
-    {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-            {% for category, message in messages %}
-            <div class="alert alert-{{ 'warning' if category == 'warning' else 'info' }} alert-dismissible fade show" role="alert">
-                {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            </div>
-            {% endfor %}
+<div class="mw-page" id="myWorkPage"
+     data-role="{{ role }}"
+     data-filter-year="{{ filter_year }}"
+     data-filter-month="{{ filter_month }}"
+     data-filter-settlement="{{ filter_settlement }}"
+     data-show-duplicates="{{ '1' if show_duplicates else '0' }}"
+     data-month-names='{{ month_names|tojson }}'>
+
+    {# ===== 标题区：角色化标题 + 主行动 ===== #}
+    <header class="mw-head">
+        <div class="mw-head__main">
+            <h1 class="mw-title">{% if role == 'admin' %}项目档案{% elif role == 'visitor' %}我的项目{% else %}我的工作{% endif %}</h1>
+            <p class="mw-subtitle">
+                {% if role == 'admin' %}全部项目档案与经营数据入口，集中查看项目范围与报告进展。
+                {% elif role == 'visitor' %}仅显示已授权项目，可查看项目详情与相关资料。
+                {% else %}先看今天该推进什么，再查全部项目档案。{% endif %}
+            </p>
+        </div>
+        {% if role != 'visitor' %}
+        <div class="mw-head__actions">
+            {% if role == 'admin' %}
+            <a class="mw-btn mw-btn--outline" href="/home"><i class="bi bi-bar-chart-line" aria-hidden="true"></i> 返回经营总览</a>
+            {% endif %}
+            <a class="mw-btn mw-btn--primary" href="/project/add"><i class="bi bi-plus-lg" aria-hidden="true"></i> 新建项目</a>
+        </div>
         {% endif %}
-    {% endwith %}
+    </header>
 
-    {% if dup_groups %}
-    <!-- 重复项目警告 -->
-    <div class="card border-warning mb-4" id="dupWarningCard">
-        <div class="card-header bg-warning bg-opacity-10 d-flex justify-content-between align-items-center">
-            <h6 class="mb-0 text-warning">
-                <i class="bi bi-exclamation-triangle-fill"></i>
-                检测到 <strong>{{ dup_groups|length }}</strong> 组重复项目（共 {{ dup_total_extra }} 条重复记录）
-            </h6>
-            <div class="d-flex gap-2">
-                {% if not show_duplicates %}
-                <a href="{{ url_for('projects.my_projects', year=filter_year, month=filter_month, settlement=filter_settlement, show_duplicates=1) }}" class="btn btn-sm btn-warning">
-                    <i class="bi bi-funnel"></i> 只看重复项目
-                </a>
+    {# ===== 工作概览：按当前角色全部可见项目统计，不随列表筛选变化 ===== #}
+    <section class="mw-stats{% if role == 'visitor' %} mw-stats--single{% endif %}" aria-label="工作概览">
+        <article class="mw-stat mw-stat--projects">
+            <div class="mw-stat__head">
+                <span class="mw-stat__icon" aria-hidden="true"><i class="bi bi-folder2-open"></i></span>
+                <span class="mw-stat__label">{% if role == 'admin' %}项目档案{% else %}我的项目{% endif %}</span>
+            </div>
+            <p class="mw-stat__value"><strong data-stat="projects_total">{{ work_overview.projects_total }}</strong><span class="mw-stat__unit">个</span></p>
+            <p class="mw-stat__note">
+                {% if role == 'admin' %}所见项目范围：系统内全部有效项目
+                {% elif role == 'visitor' %}所见项目范围：仅已授权项目
+                {% else %}所见项目范围：您负责的有效项目{% endif %}
+            </p>
+        </article>
+
+        {% if role != 'visitor' %}
+        <article class="mw-stat mw-stat--reports">
+            <div class="mw-stat__head">
+                <span class="mw-stat__icon" aria-hidden="true"><i class="bi bi-journal-text"></i></span>
+                <span class="mw-stat__label">进行中报告</span>
+            </div>
+            <p class="mw-stat__value"><strong data-stat="ongoing_reports_total">{{ work_overview.ongoing_reports_total }}</strong><span class="mw-stat__unit">份</span></p>
+            <p class="mw-stat__note">{% if role == 'admin' %}所见项目范围内尚未完成的报告{% else %}您负责项目中尚未完成的报告{% endif %}</p>
+        </article>
+
+        <article class="mw-stat mw-stat--review{% if work_overview.pending_review_sections_total > 0 %} is-pending{% endif %}">
+            <div class="mw-stat__head">
+                <span class="mw-stat__icon" aria-hidden="true"><i class="bi bi-clipboard-check"></i></span>
+                <span class="mw-stat__label">{% if role == 'admin' %}待审核章节{% else %}待我审核{% endif %}</span>
+            </div>
+            <p class="mw-stat__value"><strong data-stat="pending_review_sections_total">{{ work_overview.pending_review_sections_total }}</strong><span class="mw-stat__unit">章</span></p>
+            <div class="mw-stat__foot">
+                {% if work_overview.pending_review_sections_total > 0 and first_pending_section %}
+                <a class="mw-btn mw-btn--review mw-btn--small" href="/project/{{ first_pending_section.project_id }}/report/{{ first_pending_section.report_id }}#sec-{{ first_pending_section.section_id }}">去审核 {{ work_overview.pending_review_sections_total }} 章 <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+                <p class="mw-stat__hint">首章：{{ first_pending_section.section_code }} {{ first_pending_section.section_title }}</p>
+                {% elif work_overview.pending_review_sections_total == 0 %}
+                <p class="mw-stat__done"><i class="bi bi-check-circle" aria-hidden="true"></i> 暂无待审章节</p>
                 {% else %}
-                <a href="{{ url_for('projects.my_projects', year=filter_year, month=filter_month, settlement=filter_settlement, show_duplicates=0) }}" class="btn btn-sm btn-outline-secondary">
-                    <i class="bi bi-arrow-left"></i> 返回全部项目
-                </a>
-                <form method="POST" action="{{ url_for('projects.my_projects_recheck') }}" class="d-inline">
-                    <input type="hidden" name="year" value="{{ filter_year }}">
-                    <input type="hidden" name="month" value="{{ filter_month }}">
-                    <input type="hidden" name="settlement" value="{{ filter_settlement }}">
-                    <button type="submit" class="btn btn-sm btn-success">
-                        <i class="bi bi-check-circle"></i> 修正完成，重新检测
-                    </button>
-                </form>
+                <p class="mw-stat__hint">待审章节待定位</p>
                 {% endif %}
-                <button class="btn btn-sm btn-outline-secondary" type="button" onclick="document.getElementById('dupDetail').classList.toggle('d-none');">
-                    <i class="bi bi-chevron-down"></i> 展开/收起
-                </button>
             </div>
+        </article>
+        {% endif %}
+    </section>
+
+    {# ===== 继续编制：仅非访客，数据严格限定在当前角色可见项目内 ===== #}
+    {% if role != 'visitor' %}
+    <section class="mw-panel mw-continue" aria-labelledby="mwContinueTitle">
+        <div class="mw-panel__head">
+            <div>
+                <h2 class="mw-panel__title" id="mwContinueTitle">继续编制</h2>
+                <p class="mw-panel__desc">最近更新的进行中报告，从这里直接回到报告工作区。</p>
+            </div>
+            {% if active_reports %}<span class="mw-panel__meta">最近 {{ active_reports|length }} 份</span>{% endif %}
         </div>
-        <div class="card-body {% if not show_duplicates %}d-none{% endif %}" id="dupDetail">
-            {% for key, proj_list in dup_groups.items() %}
-            <div class="dup-group mb-3 p-3 border rounded" style="background:rgba(253,203,110,0.05);">
-                <div class="fw-bold text-dark mb-2">
-                    <i class="bi bi-folder-symlink text-warning"></i>
-                    第{{ loop.index }}组：{{ key[0] or '(无名称)' }}
-                    {% if key[1] %}<span class="text-muted" style="font-weight:normal;">（服务内容：{{ key[1]|truncate(40) }}）</span>{% endif %}
-                    <span class="badge bg-warning text-dark ms-2">{{ proj_list|length }} 条重复</span>
+
+        {% if active_reports %}
+        <ul class="mw-report-list">
+            {% for report in active_reports %}
+            <li class="mw-report-row">
+                <div class="mw-report-main">
+                    <p class="mw-report-project"><i class="bi bi-folder2" aria-hidden="true"></i> {{ report.project_name }}</p>
+                    <div class="mw-report-titleline">
+                        <h3 class="mw-report-name">{{ report.report_name }}</h3>
+                        <span class="mw-status-badge {% if report.report_status == '已暂停' %}mw-status-badge--paused{% elif report.report_status == '待编制' or report.report_status == '资料准备中' %}mw-status-badge--waiting{% else %}mw-status-badge--progress{% endif %}" data-status="{{ report.report_status }}">{{ report.report_status }}</span>
+                    </div>
+                    <p class="mw-report-time"><i class="bi bi-clock" aria-hidden="true"></i> 更新于 <time>{{ report.updated_at }}</time></p>
                 </div>
-                <table class="table table-sm table-borderless mb-0" style="font-size:13px;">
-                    <thead><tr>
-                        <th>ID</th><th>项目名称</th><th>开始时间</th><th>业主单位</th><th>合同金额(万元)</th><th>操作</th>
-                    </tr></thead>
-                    <tbody>
-                    {% for p in proj_list %}
-                    <tr>
-                        <td><span class="badge bg-secondary">{{ p.id }}</span></td>
-                        <td><a href="/project/detail/{{ p.id }}" target="_blank">{{ p.name|truncate(20) }}</a></td>
-                        <td>{{ p.start_date.strftime('%Y-%m-%d') if p.start_date else '-' }}</td>
-                        <td>{{ (p.owner or '-')|truncate(15) }}</td>
-                        <td>{{ p.contract_amount if p.contract_amount else '-' }}</td>
-                        <td>
-                            <a href="/project/edit/{{ p.id }}{% if show_duplicates %}?from_dup=1{% endif %}" class="btn btn-sm btn-outline-secondary" title="编辑"><i class="bi bi-pencil"></i></a>
-                            <form method="post" action="/project/delete" class="d-inline" onsubmit="return confirm('确定要删除项目【{{ p.name }}】吗？\n\n此操作可由管理员在回收站恢复，不会永久丢失数据。');">
-                                <input type="hidden" name="id" value="{{ p.id }}">
-                                {% if show_duplicates %}<input type="hidden" name="redirect_dup" value="1">{% endif %}
-                                <input type="hidden" name="year" value="{{ filter_year }}">
-                                <input type="hidden" name="month" value="{{ filter_month }}">
-                                <input type="hidden" name="settlement" value="{{ filter_settlement }}">
-                                <button type="submit" class="btn btn-sm btn-outline-danger" title="删除"><i class="bi bi-trash"></i></button>
-                            </form>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
+                <a class="mw-btn mw-btn--go mw-btn--small" href="/project/{{ report.project_id }}/report/{{ report.report_id }}">继续编制 <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+            </li>
             {% endfor %}
+        </ul>
+        {% else %}
+        <div class="mw-empty mw-empty--compact">
+            <i class="bi bi-journal-plus" aria-hidden="true"></i>
+            <h3 class="mw-empty__title">还没有进行中的报告</h3>
+            <p class="mw-empty__text">进入项目工作台，在报告编制区创建或继续。</p>
+            <div class="mw-empty__actions">
+                {% if work_overview.projects_total > 0 %}
+                <a class="mw-btn mw-btn--outline mw-btn--small" href="#myTableArea">查看我的项目</a>
+                {% else %}
+                <a class="mw-btn mw-btn--outline mw-btn--small" href="/project/add"><i class="bi bi-plus-lg" aria-hidden="true"></i> 新建第一个项目</a>
+                {% endif %}
+            </div>
         </div>
-    </div>
+        {% endif %}
+    </section>
     {% endif %}
 
-    <!-- 筛选说明 -->
-    <div class="date-info">
-        <i class="bi bi-info-circle"></i>
-        <strong>筛选说明：</strong>可按开始日期和结算提成状态进行筛选。结算提成状态支持"已结提成"和"未结提成"两种状态。
-    </div>
-
-    <!-- 筛选区域 -->
-    <div class="filter-card">
-        <div class="filter-title">
-            <i class="bi bi-funnel"></i> 项目筛选条件
-        </div>
-        <div class="filter-group d-flex align-items-center gap-3 flex-wrap">
+    {# ===== 项目列表：保留筛选 / 分页 / 重复项目 / 批量上传 / 导出 ===== #}
+    <section class="mw-panel mw-projects" aria-labelledby="mwProjectsTitle">
+        <div class="mw-panel__head">
             <div>
-                <label for="year" class="form-label" style="font-size:13px;">开始年份</label>
-                <select name="year" id="myYear" class="filter-select">
+                <h2 class="mw-panel__title" id="mwProjectsTitle">全部项目</h2>
+                <p class="mw-panel__desc">{% if role == 'visitor' %}仅列出已授权项目，可按开始时间筛选。{% else %}可按开始年份、月份与结算提成状态筛选；点击项目名称进入项目工作台。{% endif %}</p>
+            </div>
+            <span class="mw-count-badge" id="myStatsBadge">共 {{ projects|length }} 个项目</span>
+        </div>
+
+        {% if dup_groups %}
+        {# 重复项目提醒：保留只看重复 / 返回全部 / 重新检测 / 展开收起 / 行内编辑与删除 #}
+        <div class="mw-dup-card" id="dupWarningCard" role="region" aria-label="重复项目提醒">
+            <div class="mw-dup-card__head">
+                <p class="mw-dup-card__title"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> 检测到 <strong>{{ dup_groups|length }}</strong> 组重复项目（共 {{ dup_total_extra }} 条重复记录）</p>
+                <div class="mw-dup-card__actions">
+                    {% if not show_duplicates %}
+                    <a class="mw-btn mw-btn--warning-outline mw-btn--small" href="{{ url_for('projects.my_projects', year=filter_year, month=filter_month, settlement=filter_settlement, show_duplicates=1) }}"><i class="bi bi-funnel" aria-hidden="true"></i> 只看重复项目</a>
+                    {% else %}
+                    <a class="mw-btn mw-btn--outline mw-btn--small" href="{{ url_for('projects.my_projects', year=filter_year, month=filter_month, settlement=filter_settlement, show_duplicates=0) }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> 返回全部项目</a>
+                    <form method="post" action="{{ url_for('projects.my_projects_recheck') }}" class="mw-inline-form">
+                        <input type="hidden" name="year" value="{{ filter_year }}">
+                        <input type="hidden" name="month" value="{{ filter_month }}">
+                        <input type="hidden" name="settlement" value="{{ filter_settlement }}">
+                        <button type="submit" class="mw-btn mw-btn--outline-strong mw-btn--small"><i class="bi bi-check-circle" aria-hidden="true"></i> 修正完成，重新检测</button>
+                    </form>
+                    {% endif %}
+                    <button type="button" class="mw-btn mw-btn--ghost mw-btn--small" id="myDupToggle" aria-controls="dupDetail" aria-expanded="{{ 'true' if show_duplicates else 'false' }}"><i class="bi bi-chevron-down" aria-hidden="true"></i> 展开/收起</button>
+                </div>
+            </div>
+            <div class="mw-dup-card__body{% if not show_duplicates %} d-none{% endif %}" id="dupDetail">
+                {% for key, proj_list in dup_groups.items() %}
+                <div class="mw-dup-group">
+                    <p class="mw-dup-group__title"><i class="bi bi-folder-symlink" aria-hidden="true"></i> 第{{ loop.index }}组：{{ key[0] or '(无名称)' }}{% if key[1] %} <span class="mw-muted">（服务内容：{{ key[1]|truncate(40) }}）</span>{% endif %} <span class="mw-chip mw-chip--warning">{{ proj_list|length }} 条重复</span></p>
+                    <div class="mw-table-scroll">
+                        <table class="mw-table mw-table--compact">
+                            <thead>
+                                <tr>
+                                    <th scope="col">ID</th>
+                                    <th scope="col">项目名称</th>
+                                    <th scope="col">开始时间</th>
+                                    <th scope="col">业主单位</th>
+                                    <th scope="col">合同金额(万元)</th>
+                                    <th scope="col">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for p in proj_list %}
+                                <tr>
+                                    <td><span class="mw-id">{{ p.id }}</span></td>
+                                    <td><a class="mw-project-link" href="/project/detail/{{ p.id }}#reportCard" target="_blank" rel="noopener" title="进入项目工作台">{{ p.name|truncate(20) }}</a></td>
+                                    <td>{{ p.start_date.strftime('%Y-%m-%d') if p.start_date else '-' }}</td>
+                                    <td>{{ (p.owner or '-')|truncate(15) }}</td>
+                                    <td>{{ p.contract_amount if p.contract_amount else '-' }}</td>
+                                    <td>
+                                        <div class="mw-row-actions">
+                                            <a href="/project/edit/{{ p.id }}{% if show_duplicates %}?from_dup=1{% endif %}" class="mw-icon-btn" title="编辑项目" aria-label="编辑项目 {{ p.name or '无标题' }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+                                            <form method="post" action="/project/delete" class="mw-inline-form js-mw-delete" data-project-name="{{ p.name or '' }}">
+                                                <input type="hidden" name="id" value="{{ p.id }}">
+                                                {% if show_duplicates %}<input type="hidden" name="redirect_dup" value="1">{% endif %}
+                                                <input type="hidden" name="year" value="{{ filter_year }}">
+                                                <input type="hidden" name="month" value="{{ filter_month }}">
+                                                <input type="hidden" name="settlement" value="{{ filter_settlement }}">
+                                                <button type="submit" class="mw-icon-btn mw-icon-btn--danger" title="删除项目" aria-label="删除项目 {{ p.name or '无标题' }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+        {# 筛选区：表单在无脚本时也可 GET 提交到 /my_projects #}
+        <form class="mw-filters" id="myFilterForm" method="get" action="/my_projects" aria-label="项目筛选">
+            <div class="mw-field">
+                <label class="mw-field__label" for="myYear">开始年份</label>
+                <select class="mw-select" id="myYear" name="year">
                     <option value="all">全部年份</option>
                     {% for year in years %}
                     <option value="{{ year }}" {% if filter_year == year|string %}selected{% endif %}>{{ year }}年</option>
                     {% endfor %}
                 </select>
             </div>
-            <div>
-                <label for="month" class="form-label" style="font-size:13px;">开始月份</label>
-                <select name="month" id="myMonth" class="filter-select">
+            <div class="mw-field">
+                <label class="mw-field__label" for="myMonth">开始月份</label>
+                <select class="mw-select" id="myMonth" name="month">
                     <option value="all">全部月份</option>
                     {% for month in months %}
                     <option value="{{ month }}" {% if filter_month == month|string %}selected{% endif %}>{{ month_names[month] }}</option>
@@ -148,129 +230,106 @@
                 </select>
             </div>
             {% if role != 'visitor' %}
-            <div>
-                <label for="settlement" class="form-label" style="font-size:13px;">结算提成</label>
-                <select name="settlement" id="mySettlement" class="filter-select">
+            <div class="mw-field">
+                <label class="mw-field__label" for="mySettlement">结算提成</label>
+                <select class="mw-select" id="mySettlement" name="settlement">
                     <option value="all">全部状态</option>
                     <option value="已结提成" {% if filter_settlement == '已结提成' %}selected{% endif %}>已结提成</option>
                     <option value="未结提成" {% if filter_settlement == '未结提成' %}selected{% endif %}>未结提成</option>
                 </select>
             </div>
             {% endif %}
-            <div style="align-self:flex-end;">
-                <button type="button" class="filter-btn" id="myFilterBtn"><i class="bi bi-search"></i> 筛选</button>
+            <div class="mw-filter-actions">
+                <button type="submit" class="mw-btn mw-btn--soft mw-btn--small" id="myFilterBtn"><i class="bi bi-funnel" aria-hidden="true"></i> 筛选</button>
+                <a class="mw-btn mw-btn--ghost mw-btn--small" id="myResetBtn" href="/my_projects"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> 重置</a>
             </div>
-            <div style="align-self:flex-end;">
-                <a href="/my_projects" class="reset-btn" id="myResetBtn" style="text-decoration:none;display:inline-block;cursor:pointer;"><i class="bi bi-arrow-clockwise"></i> 重置</a>
-            </div>
-            <div style="align-self:flex-end;margin-left:auto;display:flex;gap:8px;">
+            {% if show_duplicates %}<input type="hidden" name="show_duplicates" value="1">{% endif %}
+            <div class="mw-toolbar-actions">
                 {% if role != 'visitor' %}
-                <button type="button" class="export-btn" onclick="document.getElementById('batchUploadInput').click()">
-                    <i class="bi bi-upload"></i> 批量上传
-                </button>
-                <input type="file" id="batchUploadInput" accept=".xlsx,.xls" style="display:none">
+                <button type="button" class="mw-btn mw-btn--outline mw-btn--small export-btn" id="myBatchUploadBtn"><i class="bi bi-upload" aria-hidden="true"></i> 批量上传</button>
+                <input type="file" id="batchUploadInput" name="file" accept=".xlsx,.xls" class="mw-file-input" hidden aria-label="选择要批量上传的 Excel 文件">
                 {% endif %}
-                {% set export_url = "/export_my_projects" %}
-                {% set params = [] %}
-                {% if filter_year and filter_year != 'all' %}{% set params = params + ['year=' + filter_year] %}{% endif %}
-                {% if filter_month and filter_month != 'all' %}{% set params = params + ['month=' + filter_month] %}{% endif %}
-                {% if filter_settlement and filter_settlement != 'all' %}{% set params = params + ['settlement=' + filter_settlement] %}{% endif %}
-                {% if params %}{% set export_url = export_url + '?' + params|join('&') %}{% endif %}
-                <a href="{{ export_url }}" class="export-btn" target="_blank"><i class="bi bi-download"></i> 导出Excel</a>
+                <a class="mw-btn mw-btn--outline mw-btn--small export-btn" id="myExportLink" href="{{ export_url }}" target="_blank" rel="noopener"><i class="bi bi-download" aria-hidden="true"></i> 导出Excel</a>
             </div>
+        </form>
+
+        <div class="mw-filter-info" id="myFilterInfo" {% if not has_active_filter %}hidden{% endif %}>
+            <i class="bi bi-info-circle" aria-hidden="true"></i>
+            <span class="mw-filter-info__label">当前筛选：</span>
+            <span class="mw-filter-badges" id="myFilterBadges">
+                {% if filter_year != 'all' %}<span class="mw-chip mw-chip--info">{{ filter_year }}年</span>{% endif %}
+                {% if filter_month != 'all' %}<span class="mw-chip mw-chip--info">{{ month_names.get(filter_month|int, filter_month ~ '月') }}</span>{% endif %}
+                {% if filter_settlement != 'all' %}<span class="mw-chip {{ 'mw-chip--settled' if filter_settlement == '已结提成' else 'mw-chip--unsettled' }}">{{ filter_settlement }}</span>{% endif %}
+            </span>
+            <span class="mw-filter-info__count">| 共找到 <strong id="myCountText">{{ projects|length }}</strong> 个项目</span>
         </div>
 
-        <div id="myFilterInfo" style="margin-top:15px;padding:10px 16px;background:rgba(0,0,0,0.02);border:1px solid var(--border-color);border-radius:6px;font-size:14px;{% if filter_year == 'all' and filter_month == 'all' and filter_settlement == 'all' %}display:none;{% endif %}">
-            <i class="bi bi-info-circle"></i> 当前筛选：
-            {% if filter_year and filter_year != 'all' %}<span class="badge bg-info">{{ filter_year }}年</span>{% endif %}
-            {% if filter_month and filter_month != 'all' %}<span class="badge bg-info">{{ month_names[filter_month|int] }}</span>{% endif %}
-            {% if filter_settlement and filter_settlement != 'all' %}<span class="badge {% if filter_settlement == '已结提成' %}badge-settled{% else %}badge-unsettled{% endif %}">{{ filter_settlement }}</span>{% endif %}
-            | 共找到 <strong id="myCountText">{{ projects|length }}</strong> 个项目
-        </div>
-
-    </div>
-
-    <!-- 项目表格 -->
-    <div class="card">
-        <div class="card-header d-flex align-items-center">
-            <h5 class="mb-0"><i class="bi bi-clipboard-data text-primary"></i> 项目列表</h5>
-            <span class="stats-badge" id="myStatsBadge">共 {{ projects|length }} 个项目</span>
-        </div>
-
-        {% if projects %}
-        <div id="myTableArea">
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover mb-0">
+        <div id="myTableArea" class="mw-table-area">
+            <div class="mw-table-scroll" id="myTableScroll" {% if not projects %}hidden{% endif %}>
+                <table class="mw-table" aria-label="项目列表">
                     <thead>
                         <tr>
-                            <th width="5%">ID</th>
-                            <th width="12%">开始时间</th>
-                            <th width="16%">项目名称</th>
-                            <th width="12%">服务内容</th>
-                            <th width="10%">业主单位</th>
-                            <th width="10%">总投资(万元)</th>
-                            {% if role != 'visitor' %}
-                            <th width="10%">结算提成</th>
-                            {% endif %}
-                            <th width="15%">操作</th>
-                            <th width="20%">工具栏</th>
+                            <th scope="col" class="mw-col-id">ID</th>
+                            <th scope="col">开始时间</th>
+                            <th scope="col">项目名称</th>
+                            <th scope="col">服务内容</th>
+                            <th scope="col">业主单位</th>
+                            <th scope="col" class="mw-col-num">总投资(万元)</th>
+                            {% if role != 'visitor' %}<th scope="col">结算提成</th>{% endif %}
+                            <th scope="col">操作</th>
+                            <th scope="col">工具栏</th>
                         </tr>
                     </thead>
                     <tbody id="myProjectTbody">
                         {% for project in projects %}
                         <tr>
-                            <td><span class="badge bg-primary">{{ project.id }}</span></td>
+                            <td><span class="mw-id">{{ project.id }}</span></td>
                             <td>
                                 {% if project.start_date %}
-                                <span class="text-primary fw-bold">{{ project.start_date.strftime('%m-%d') }}</span>
+                                <span class="mw-date">{{ project.start_date.strftime('%m-%d') }}</span>
                                 {% else %}
-                                <span class="text-warning">未设置</span>
+                                <span class="mw-muted">未设置</span>
                                 {% endif %}
                             </td>
                             <td>
-                                <a href="/project/detail/{{ project.id }}" class="project-name-link {% if attachment_counts.get(project.id, 0) > 0 %}has-attachment{% endif %}" title="点击查看项目详情">
-                                    {{ (project.name or '无标题')|truncate(15) }}
-                                </a>
+                                <a class="mw-project-link {% if attachment_counts.get(project.id, 0) > 0 %}has-attachment{% endif %}" href="/project/detail/{{ project.id }}#reportCard" title="进入项目工作台：{{ project.name or '无标题' }}">{{ project.name or '无标题' }}</a>
                             </td>
-                            <td>{{ (project.service_content or '-')|truncate(10) }}</td>
-                            <td>{{ (project.owner or '-')|truncate(10) }}</td>
+                            <td><span class="mw-cell-clamp" title="{{ project.service_content or '' }}">{{ project.service_content or '-' }}</span></td>
+                            <td><span class="mw-cell-clamp" title="{{ project.owner or '' }}">{{ project.owner or '-' }}</span></td>
                             <td>
                                 {% if project.total_investment %}
-                                <strong class="text-success">{{ project.total_investment }}</strong>
+                                <strong class="mw-num">{{ project.total_investment }}</strong>
                                 {% else %}
-                                <span class="text-muted">-</span>
+                                <span class="mw-muted">-</span>
                                 {% endif %}
                             </td>
                             {% if role != 'visitor' %}
                             <td>
                                 {% if project.payment_settlement_status %}
-                                <span class="badge {% if project.payment_settlement_status == '已结提成' %}badge-settled{% else %}badge-unsettled{% endif %}">
-                                    {{ project.payment_settlement_status }}
-                                </span>
+                                <span class="mw-chip {{ 'mw-chip--settled' if project.payment_settlement_status == '已结提成' else 'mw-chip--unsettled' }}">{{ project.payment_settlement_status }}</span>
                                 {% else %}
-                                <span class="text-muted">-</span>
+                                <span class="mw-muted">-</span>
                                 {% endif %}
                             </td>
                             {% endif %}
                             <td>
-                                <div class="action-buttons">
-                                    <a href="/project/detail/{{ project.id }}" class="btn-action btn-view" title="查看详情"><i class="bi bi-eye"></i></a>
+                                <div class="mw-row-actions">
+                                    <a href="/project/detail/{{ project.id }}#reportCard" class="mw-icon-btn" title="进入项目工作台" aria-label="进入项目工作台查看 {{ project.name or '无标题' }}"><i class="bi bi-eye" aria-hidden="true"></i></a>
                                     {% if role != 'visitor' %}
-                                    <a href="/project/edit/{{ project.id }}{% if show_duplicates %}?from_dup=1{% endif %}" class="btn-action btn-edit" title="编辑项目"><i class="bi bi-pencil"></i></a>
-                                    <form method="post" action="/project/delete" class="d-inline" onsubmit="return confirm('确定要删除项目【{{ project.name }}】吗？\n\n此操作可由管理员在回收站恢复，不会永久丢失数据。');">
+                                    <a href="/project/edit/{{ project.id }}{% if show_duplicates %}?from_dup=1{% endif %}" class="mw-icon-btn" title="编辑项目" aria-label="编辑项目 {{ project.name or '无标题' }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+                                    <form method="post" action="/project/delete" class="mw-inline-form js-mw-delete" data-project-name="{{ project.name or '' }}">
                                         <input type="hidden" name="id" value="{{ project.id }}">
                                         {% if show_duplicates %}<input type="hidden" name="redirect_dup" value="1">{% endif %}
-                                        <button type="submit" class="btn-action btn-delete" title="删除项目"><i class="bi bi-trash"></i></button>
+                                        <button type="submit" class="mw-icon-btn mw-icon-btn--danger" title="删除项目" aria-label="删除项目 {{ project.name or '无标题' }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
                                     </form>
                                     {% endif %}
                                 </div>
                             </td>
                             <td>
-                                <div class="toolbar-buttons d-flex gap-2 flex-nowrap">
-                                    <a href="/project/{{ project.id }}/investment" class="btn btn-sm" style="background:var(--accent-blue-dim);color:var(--accent-blue);">投资估算</a>
-                                    <a href="/project/{{ project.id }}/energy" class="btn btn-sm" style="background:var(--accent-amber-dim);color:var(--accent-amber);">能耗估算</a>
-                                    <a href="/project/{{ project.id }}/finance" class="btn btn-sm" style="background:var(--accent-primary-dim);color:var(--accent-primary);">财务测算</a>
+                                <div class="mw-tool-links">
+                                    <a href="/project/{{ project.id }}/investment" class="mw-tool-link mw-tool-link--investment">投资估算</a>
+                                    <a href="/project/{{ project.id }}/energy" class="mw-tool-link mw-tool-link--energy">能耗估算</a>
+                                    <a href="/project/{{ project.id }}/finance" class="mw-tool-link mw-tool-link--finance">财务测算</a>
                                 </div>
                             </td>
                         </tr>
@@ -278,272 +337,40 @@
                     </tbody>
                 </table>
             </div>
-        </div>
-        {% else %}
-        <div class="empty-state">
-            {% if filter_year != 'all' or filter_month != 'all' or filter_settlement != 'all' %}
-            <i class="bi bi-calendar-x"></i>
-            <h4>未找到符合条件的项目</h4>
-            <p>当前筛选条件下没有找到匹配的项目</p>
-            <div class="mt-3">
-                <a href="/my_projects" class="btn btn-secondary me-2"><i class="bi bi-arrow-clockwise"></i> 重置筛选</a>
-                <a href="/project/add" class="btn btn-primary"><i class="bi bi-plus"></i> 创建新项目</a>
-            </div>
-            {% else %}
-            <i class="bi bi-clipboard-x"></i>
-            <h4>暂无项目数据</h4>
-            <p>您还没有创建任何项目</p>
-            <a href="/project/add" class="btn btn-primary mt-3"><i class="bi bi-plus"></i> 立即创建项目</a>
-            {% endif %}
-        </div>
-        {% endif %}
-        </div>
-    </div>
 
-    <!-- 使用说明 -->
-    <div style="margin-top:20px;padding:16px 20px;background:rgba(0,0,0,0.02);border:1px solid var(--border-color);border-radius:8px;">
-        <h6 style="margin-bottom:10px;color:var(--text-secondary);"><i class="bi bi-question-circle"></i> 使用说明：</h6>
-        <ul style="color:var(--text-muted);line-height:1.8;margin:0;padding-left:20px;">
-            <li><strong>筛选功能：</strong>支持按开始年份、开始月份和结算提成状态进行筛选</li>
-            <li><strong>结算提成：</strong>显示项目的提成结算状态，分为"已结提成"或"未结提成"</li>
-            <li><strong>状态说明：</strong><span class="badge badge-settled">已结提成</span> 表示该项目提成已结算，<span class="badge badge-unsettled">未结提成</span> 表示提成尚未结算</li>
-            <li><strong>导出功能：</strong>点击"导出Excel"可以将筛选后的项目导出为Excel文件</li>
-            <li><strong>项目操作：</strong>点击项目名称查看详情，通过操作列按钮可以查看、编辑或删除项目</li>
-        </ul>
-    </div>
+            <div class="mw-empty" id="myEmptyFiltered" {% if projects or not has_active_filter %}hidden{% endif %}>
+                <i class="bi bi-calendar-x" aria-hidden="true"></i>
+                <h3 class="mw-empty__title">未找到符合条件的项目</h3>
+                <p class="mw-empty__text">当前筛选条件下没有找到匹配的项目，可调整或重置筛选条件后再试。</p>
+                <div class="mw-empty__actions">
+                    <a class="mw-btn mw-btn--outline mw-btn--small" href="/my_projects"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> 重置筛选</a>
+                    {% if role != 'visitor' %}
+                    <a class="mw-btn mw-btn--outline mw-btn--small" href="/project/add"><i class="bi bi-plus-lg" aria-hidden="true"></i> 新建项目</a>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="mw-empty" id="myEmptyNone" {% if projects or has_active_filter %}hidden{% endif %}>
+                {% if role != 'visitor' %}
+                <i class="bi bi-clipboard-plus" aria-hidden="true"></i>
+                <h3 class="mw-empty__title">还没有项目</h3>
+                <p class="mw-empty__text">创建第一个项目后，即可在项目工作台里编制报告、管理资料与测算。</p>
+                <div class="mw-empty__actions">
+                    <a class="mw-btn mw-btn--soft mw-btn--small" href="/project/add"><i class="bi bi-plus-lg" aria-hidden="true"></i> 立即创建项目</a>
+                </div>
+                {% else %}
+                <i class="bi bi-shield-lock" aria-hidden="true"></i>
+                <h3 class="mw-empty__title">暂无可查看的项目</h3>
+                <p class="mw-empty__text">当前账号尚未获得项目授权，如需查看请联系管理员。</p>
+                {% endif %}
+            </div>
+
+            <nav id="myPagination" class="mw-pagination" aria-label="项目列表分页" hidden></nav>
+        </div>
+    </section>
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-    var myMonthNames = {{ month_names|tojson }};
-    var myFilterYear = '{{ filter_year|default('all') }}';
-    var myFilterMonth = '{{ filter_month|default('all') }}';
-    var myFilterSettlement = '{{ filter_settlement|default('all') }}';
-
-    function escapeHtml(str) {
-        var div = document.createElement('div');
-        div.textContent = str || '-';
-        return div.innerHTML;
-    }
-
-    function doMySearch() {
-        var year = document.getElementById('myYear').value;
-        var month = document.getElementById('myMonth').value;
-        var settlement = document.getElementById('mySettlement') ? document.getElementById('mySettlement').value : 'all';
-        var params = new URLSearchParams({ context: 'my', year: year, month: month, settlement: settlement });
-
-        var btn = document.getElementById('myFilterBtn');
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-        btn.disabled = true;
-
-        fetch('/api/projects/search?' + params.toString())
-            .then(function(r) { return r.json(); })
-            .then(function(d) {
-                if (!d.success) return;
-                myFilterYear = year; myFilterMonth = month; myFilterSettlement = settlement;
-                renderMyRows(d.rows);
-                document.getElementById('myStatsBadge').textContent = '共 ' + d.pagination.total + ' 个项目';
-                document.getElementById('myCountText').textContent = d.pagination.total;
-
-                var info = document.getElementById('myFilterInfo');
-                if (year !== 'all' || month !== 'all' || settlement !== 'all') {
-                    var labels = [];
-                    if (year !== 'all') labels.push('<span class="badge bg-info">' + year + '年</span>');
-                    if (month !== 'all') labels.push('<span class="badge bg-info">' + (myMonthNames[parseInt(month)] || month) + '</span>');
-                    if (settlement !== 'all') labels.push('<span class="badge ' + (settlement === '已结提成' ? 'badge-settled' : 'badge-unsettled') + '">' + settlement + '</span>');
-                    info.innerHTML = '<i class="bi bi-info-circle"></i> 当前筛选：' + labels.join(' ') + ' | 共找到 <strong id="myCountText">' + d.pagination.total + '</strong> 个项目';
-                    info.style.display = '';
-                } else {
-                    info.style.display = 'none';
-                }
-
-                var exportParams = [];
-                if (year !== 'all') exportParams.push('year=' + year);
-                if (month !== 'all') exportParams.push('month=' + month);
-                if (settlement !== 'all') exportParams.push('settlement=' + settlement);
-                var expUrl = '/export_my_projects' + (exportParams.length ? '?' + exportParams.join('&') : '');
-                var expLink = document.querySelector('#myTableArea a.export-btn');
-                if (!expLink) expLink = document.querySelector('a.export-btn');
-                if (expLink) expLink.href = expUrl;
-
-                if (history.pushState) {
-                    var url = '/my/projects' + (exportParams.length ? '?' + exportParams.join('&') : '');
-                    history.pushState({year: year, month: month, settlement: settlement}, '', '/my_projects' + (exportParams.length ? '?' + exportParams.join('&') : ''));
-                }
-            })
-            .catch(function(e) { console.error(e); })
-            .finally(function() {
-                btn.innerHTML = '<i class="bi bi-search"></i> 筛选';
-                btn.disabled = false;
-            });
-    }
-
-    function renderMyRows(rows) {
-        var area = document.getElementById('myTableArea');
-        if (rows.length === 0) {
-            area.innerHTML = '<div class="empty-state">' +
-                '<i class="bi bi-calendar-x"></i><h4>未找到符合条件的项目</h4>' +
-                '<p>当前筛选条件下没有找到匹配的项目</p>' +
-                '<div class="mt-3"><a href="/my_projects" class="btn btn-secondary me-2"><i class="bi bi-arrow-clockwise"></i> 重置筛选</a>' +
-                {% if role != 'visitor' %}
-                '<a href="/project/add" class="btn btn-primary"><i class="bi bi-plus"></i> 创建新项目</a>' +
-                {% endif %}
-                '</div></div>';
-            document.getElementById('myStatsBadge').textContent = '共 0 个项目';
-            return;
-        }
-        var html = '<div class="card-body p-0"><div class="table-responsive"><table class="table table-hover mb-0"><thead><tr>' +
-            '<th width="5%">ID</th><th width="12%">开始时间</th><th width="16%">项目名称</th><th width="12%">服务内容</th><th width="10%">业主单位</th><th width="10%">总投资(万元)</th>' +
-            {% if role != 'visitor' %}
-            '<th width="10%">结算提成</th>' +
-            {% endif %}
-            '<th width="15%">操作</th><th width="20%">工具栏</th></tr></thead><tbody id="myProjectTbody">';
-        for (var i = 0; i < rows.length; i++) {
-            var r = rows[i];
-            var settleClass = r.payment_settlement_status === '已结提成' ? 'badge-settled' : 'badge-unsettled';
-            var nameClass = r.has_attachment ? 'project-name-link has-attachment' : 'project-name-link';
-            html += '<tr>' +
-                '<td><span class="badge bg-primary">' + r.id + '</span></td>' +
-                '<td>' + (r.start_date ? '<span class="text-primary fw-bold">' + r.start_date + '</span>' : '<span class="text-warning">未设置</span>') + '</td>' +
-                '<td><a href="/project/detail/' + r.id + '" class="' + nameClass + '">' + escapeHtml(r.name).substring(0, 15) + '</a></td>' +
-                '<td>' + (r.service_content ? escapeHtml(r.service_content).substring(0, 10) : '-') + '</td>' +
-                '<td>' + escapeHtml(r.owner).substring(0, 10) + '</td>' +
-                '<td>' + (r.total_investment ? '<strong class="text-success">' + r.total_investment + '</strong>' : '<span class="text-muted">-</span>') + '</td>' +
-                {% if role != 'visitor' %}
-                '<td><span class="badge ' + settleClass + '">' + (r.payment_settlement_status || '<span class="text-muted">-</span>') + '</span></td>' +
-                {% endif %}
-                '<td><div class="action-buttons">' +
-                '<a href="/project/detail/' + r.id + '" class="btn-action btn-view"><i class="bi bi-eye"></i></a>' +
-                {% if role != 'visitor' %}
-                '<a href="/project/edit/' + r.id + '" class="btn-action btn-edit"><i class="bi bi-pencil"></i></a>' +
-                '<form method="post" action="/project/delete" class="d-inline" onsubmit="return confirm(\'确定要删除吗？此操作可由管理员在回收站恢复。\');"><input type="hidden" name="id" value="' + r.id + '"><button type="submit" class="btn-action btn-delete"><i class="bi bi-trash"></i></button></form>' +
-                {% endif %}
-                '</div></td>' +
-                '<td><div class="toolbar-buttons d-flex gap-2 flex-nowrap">' +
-                '<a href="/project/' + r.id + '/investment" class="btn btn-sm" style="background:var(--accent-blue-dim);color:var(--accent-blue);">投资估算</a>' +
-                '<a href="/project/' + r.id + '/energy" class="btn btn-sm" style="background:var(--accent-amber-dim);color:var(--accent-amber);">能耗估算</a>' +
-                '<a href="/project/' + r.id + '/finance" class="btn btn-sm" style="background:var(--accent-primary-dim);color:var(--accent-primary);">财务测算</a>' +
-                '</div></td></tr>';
-        }
-        html += '</tbody></table></div></div>';
-        area.innerHTML = html;
-    }
-
-    document.getElementById('myFilterBtn').addEventListener('click', doMySearch);
-    document.getElementById('myResetBtn').addEventListener('click', function(e) {
-        e.preventDefault();
-        document.getElementById('myYear').value = 'all';
-        document.getElementById('myMonth').value = 'all';
-        if (document.getElementById('mySettlement')) document.getElementById('mySettlement').value = 'all';
-        doMySearch();
-    });
-
-    window.addEventListener('popstate', function(e) {
-        if (e.state) {
-            if (e.state.year !== undefined) document.getElementById('myYear').value = e.state.year;
-            if (e.state.month !== undefined) document.getElementById('myMonth').value = e.state.month;
-            if (e.state.settlement !== undefined && document.getElementById('mySettlement')) document.getElementById('mySettlement').value = e.state.settlement;
-            doMySearch();
-        }
-    });
-
-    document.addEventListener('DOMContentLoaded', function() {
-        var urlParams = new URLSearchParams(window.location.search);
-        if (!urlParams.get('year') && !urlParams.get('month') && !urlParams.get('settlement')) {
-            document.getElementById('myYear').value = 'all';
-            document.getElementById('myMonth').value = 'all';
-            if (document.getElementById('mySettlement')) document.getElementById('mySettlement').value = 'all';
-        }
-
-        // 批量上传功能
-        const uploadInput = document.getElementById('batchUploadInput');
-        if (uploadInput) {
-            uploadInput.addEventListener('change', function(e) {
-                const file = e.target.files[0];
-                if (!file) return;
-
-                const formData = new FormData();
-                formData.append('file', file);
-
-                const btns = document.querySelectorAll('.export-btn');
-                let btn = null;
-                for (let el of btns) {
-                    if (el.tagName === 'BUTTON') {
-                        btn = el;
-                        break;
-                    }
-                }
-                if (!btn) return;
-                const originalText = btn.innerHTML;
-                btn.disabled = true;
-                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> 上传中...';
-
-                fetch('/project/batch_upload', {
-                    method: 'POST',
-                    body: formData
-                })
-                .then(response => response.json())
-                .then(data => {
-                    if (data.success) {
-                        let msg = data.message;
-                        if (data.errors && data.errors.length > 0) {
-                            msg += '，部分行导入失败：<br>' + data.errors.slice(0, 5).join('<br>');
-                            if (data.errors.length > 5) {
-                                msg += '<br>...还有 ' + (data.errors.length - 5) + ' 行错误';
-                            }
-                        }
-                        if (data.duplicates && data.duplicates.group_count > 0) {
-                            msg += '<br><br><strong>⚠ 重复项目提醒：</strong>检测到 ' + data.duplicates.group_count + ' 组重复项目';
-                            var dupGroups = data.duplicates.groups;
-                            for (var i = 0; i < Math.min(dupGroups.length, 3); i++) {
-                                var g = dupGroups[i];
-                                msg += '<br>· <em>' + g.name + '</em>（' + g.count + '条重复，ID: #' + g.project_ids.join(', #') + '）';
-                            }
-                            if (dupGroups.length > 3) {
-                                msg += '<br>· ...还有 ' + (dupGroups.length - 3) + ' 组';
-                            }
-                        }
-                        showToast(msg, (data.errors && data.errors.length > 0) || (data.duplicates && data.duplicates.group_count > 0) ? 'warning' : 'success');
-                        // 刷新页面
-                        setTimeout(function() {
-                            location.reload();
-                        }, (data.errors && data.errors.length > 0) || (data.duplicates && data.duplicates.group_count > 0) ? 4000 : 1000);
-                    } else {
-                        showToast(data.message || '上传失败', 'danger');
-                    }
-                })
-                .catch(err => {
-                    showToast('上传失败：' + err.message, 'danger');
-                })
-                .finally(function() {
-                    btn.disabled = false;
-                    btn.innerHTML = originalText;
-                    uploadInput.value = '';
-                });
-            });
-        }
-
-        // Toast提示框
-        function showToast(message, type) {
-            const existing = document.querySelector('.batch-toast');
-            if (existing) existing.remove();
-
-            const toast = document.createElement('div');
-            toast.className = 'batch-toast';
-            const bgColor = type === 'success' ? '#00b894' : type === 'warning' ? '#fdcb6e' : '#e17055';
-            const textColor = type === 'warning' ? '#2d3436' : '#fff';
-            toast.style.cssText = 'position:fixed;top:20px;right:20px;z-index:9999;padding:14px 24px;border-radius:8px;font-size:14px;font-weight:500;box-shadow:0 4px 20px rgba(0,0,0,0.15);max-width:500px;word-break:break-all;';
-            toast.style.backgroundColor = bgColor;
-            toast.style.color = textColor;
-            toast.innerHTML = message;
-            document.body.appendChild(toast);
-            setTimeout(function() {
-                toast.style.transition = 'opacity 0.5s';
-                toast.style.opacity = '0';
-                setTimeout(() => toast.remove(), 500);
-            }, 5000);
-        }
-    });
-</script>
+<script src="{{ url_for('static', filename='js/my_work.js') }}?v=20261223"></script>
 {% endblock %}

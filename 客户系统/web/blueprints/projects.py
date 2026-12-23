@@ -5,7 +5,7 @@ from flask_login import login_required, current_user
 from web.models import Project, User, Log, Attachment
 from web.ai_models import AiTask
 from web.document_models import ProjectDocumentIndex, ProjectFact, FileParseTask
-from web.report_models import Report
+from web.report_models import Report, ReportSection
 from web.extensions import db
 from sqlalchemy import func, case
 from web.services.project_service import get_index_statistics
@@ -501,14 +501,74 @@ def my_projects():
     filter_settlement = request.args.get('settlement', 'all')
 
     if current_user.role == 'admin':
-        query = Project.query.filter_by(is_valid=1)
+        visible_query = Project.query.filter_by(is_valid=1)
     elif current_user.role == 'visitor':
-        query = Project.query.filter_by(is_valid=1).filter(
+        visible_query = Project.query.filter_by(is_valid=1).filter(
             Project.visitors.any(User.id == current_user.id)
         )
     else:
-        query = Project.query.filter_by(user_id=current_user.id, is_valid=1)
+        visible_query = Project.query.filter_by(user_id=current_user.id, is_valid=1)
 
+    # F2「我的工作」概览固定按当前角色的全部可见项目统计，不随下方列表筛选变化。
+    visible_project_ids = [row[0] for row in visible_query.with_entities(Project.id).all()]
+    work_overview = {
+        'projects_total': len(visible_project_ids),
+        'ongoing_reports_total': 0,
+        'pending_review_sections_total': 0,
+    }
+    active_reports = []
+    first_pending_section = None
+
+    # 报告信息仅对非访客可见，且严格限定在当前角色的可见项目内；
+    # 报告进行中口径：report_status != '已完成'（Report 状态机无「已归档」状态）。
+    if current_user.role != 'visitor' and visible_project_ids:
+        ongoing_count = Report.query.filter(
+            Report.project_id.in_(visible_project_ids),
+            Report.report_status != '已完成',
+        ).count()
+        work_overview['ongoing_reports_total'] = ongoing_count
+
+        active_rows = db.session.query(Report, Project.name).join(
+            Project, Report.project_id == Project.id
+        ).filter(
+            Report.project_id.in_(visible_project_ids),
+            Report.report_status != '已完成',
+        ).order_by(Report.updated_at.desc(), Report.id.desc()).limit(3).all()
+        active_reports = [{
+            'report_id': report.id,
+            'report_name': report.report_name,
+            'report_status': report.report_status,
+            'updated_at': (report.updated_at.strftime('%Y-%m-%d %H:%M')
+                           if report.updated_at else ''),
+            'project_id': report.project_id,
+            'project_name': project_name or '未命名项目',
+        } for report, project_name in active_rows]
+
+        pending_query = ReportSection.query.join(
+            Report, ReportSection.report_id == Report.id
+        ).filter(
+            Report.project_id.in_(visible_project_ids),
+            ReportSection.section_status == '待人工审核',
+        )
+        work_overview['pending_review_sections_total'] = pending_query.count()
+
+        pending_row = db.session.query(ReportSection, Report.project_id).join(
+            Report, ReportSection.report_id == Report.id
+        ).filter(
+            Report.project_id.in_(visible_project_ids),
+            ReportSection.section_status == '待人工审核',
+        ).order_by(ReportSection.id.asc()).first()
+        if pending_row is not None:
+            pending_section, pending_project_id = pending_row
+            first_pending_section = {
+                'section_id': pending_section.id,
+                'report_id': pending_section.report_id,
+                'project_id': pending_project_id,
+                'section_code': pending_section.section_code,
+                'section_title': pending_section.section_title,
+            }
+
+    query = visible_query
     if filter_year != 'all':
         query = query.filter(db.extract('year', Project.start_date) == int(filter_year))
 
@@ -566,7 +626,10 @@ def my_projects():
                            dup_groups=dup_groups,
                            dup_total_extra=dup_total_extra,
                            show_duplicates=show_duplicates,
-                           attachment_counts=attachment_counts)
+                           attachment_counts=attachment_counts,
+                           work_overview=work_overview,
+                           active_reports=active_reports,
+                           first_pending_section=first_pending_section)
 
 
 @projects_bp.route('/my_projects/recheck', methods=['POST'])
