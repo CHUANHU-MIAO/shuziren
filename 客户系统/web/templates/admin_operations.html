@@ -1,354 +1,339 @@
 {% extends "base.html" %}
 
-{% block title %}经营管理{% endblock %}
+{% block title %}运营管理{% endblock %}
 
 {% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_operations.css') }}?v=20261223">
 <script src="{{ url_for('static', filename='vendor/echarts/5.4.3/echarts.min.js') }}"></script>
-<style>
-    .stat-card {
-        background: var(--bg-card);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-lg);
-        padding: 24px;
-        position: relative;
-        overflow: hidden;
-        transition: all var(--transition-normal);
-    }
-    .stat-card::before {
-        content: '';
-        position: absolute;
-        left: 0;
-        top: 0;
-        bottom: 0;
-        width: 3px;
-        background: var(--accent-primary);
-        border-radius: 0 3px 3px 0;
-    }
-    .stat-number {
-        font-family: var(--font-display);
-        font-size: 2rem;
-        font-weight: 700;
-        color: var(--text-primary);
-        line-height: 1.1;
-        margin-bottom: 4px;
-    }
-    .stat-label {
-        font-size: 0.82rem;
-        color: var(--text-secondary);
-        font-weight: 500;
-    }
-    .filter-bar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 12px;
-    }
-    .filter-bar .form-control,
-    .filter-bar .form-select {
-        width: auto;
-        min-width: 130px;
-    }
-    @media (max-width: 767.98px) {
-        .filter-bar { flex-direction: column; align-items: stretch; }
-        .filter-bar .form-control,
-        .filter-bar .form-select { width: 100%; min-width: unset; }
-        .stat-number { font-size: 1.5rem; }
-        .stat-card { padding: 16px; }
-    }
-</style>
 {% endblock %}
 
 {% block content %}
-<div class="container mt-4">
-    {% with messages = get_flashed_messages() %}
-        {% if messages %}
-            {% for message in messages %}
-            <div class="alert alert-success alert-dismissible fade show" role="alert">
-                {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+<div class="ops-page" id="operationsPage">
+    <header class="ops-head">
+        <div class="ops-head__main">
+            <div class="ops-head__title-row">
+                <span class="ops-head__icon" aria-hidden="true"><i class="bi bi-graph-up-arrow"></i></span>
+                <h1 class="ops-title">运营管理</h1>
             </div>
-            {% endfor %}
-        {% endif %}
-    {% endwith %}
+            <p class="ops-subtitle">查看收支构成与经营趋势，登记日常支出与备用金。</p>
+        </div>
+    </header>
 
-    <!-- 页头 + 时间筛选 -->
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
-        <h4 class="mb-0"><i class="bi bi-graph-up-arrow text-primary"></i> 经营管理</h4>
-        <form method="get" action="/admin/operations" class="filter-bar">
-            <label class="form-label mb-0" style="text-transform:none;letter-spacing:0;">从</label>
-            <input type="date" name="start_date" class="form-control form-control-sm" value="{{ start_date }}">
-            <label class="form-label mb-0" style="text-transform:none;letter-spacing:0;">至</label>
-            <input type="date" name="end_date" class="form-control form-control-sm" value="{{ end_date }}">
-            <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-funnel"></i> 筛选</button>
-            <a href="/admin/operations" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-clockwise"></i> 重置</a>
-            <a href="/admin/operations/export" class="btn btn-success btn-sm"><i class="bi bi-download"></i> 导出</a>
-        </form>
-    </div>
+    <form class="ops-filter" method="get" action="/admin/operations" role="search" aria-label="按日期筛选运营数据">
+        <div class="ops-field ops-field--date">
+            <label class="ops-label" for="opsStartDate">开始日期</label>
+            <input type="date" class="ops-input" id="opsStartDate" name="start_date" value="{{ start_date }}">
+        </div>
+        <div class="ops-field ops-field--date">
+            <label class="ops-label" for="opsEndDate">结束日期</label>
+            <input type="date" class="ops-input" id="opsEndDate" name="end_date" value="{{ end_date }}">
+        </div>
+        <div class="ops-filter__actions">
+            <button type="submit" class="ops-btn ops-btn--outline">
+                <i class="bi bi-funnel" aria-hidden="true"></i> 筛选
+            </button>
+            <a class="ops-btn ops-btn--ghost" href="/admin/operations">
+                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> 重置
+            </a>
+            <a class="ops-btn ops-btn--outline" href="/admin/operations/export">
+                <i class="bi bi-download" aria-hidden="true"></i> 导出
+            </a>
+        </div>
+        <p class="ops-filter__note">日期筛选作用于支出记录、支出构成与支出笔数；收入与备用金记录不受影响。</p>
+    </form>
 
-    <!-- 统计概览 -->
-    <div class="row g-3 mb-4">
-        <div class="col-lg-3 col-md-6">
-            <div class="stat-card">
-                <div class="stat-number">¥{{ "%.2f"|format(total_revenue) }}<small class="text-muted ms-1" style="font-size:0.65rem;">万元</small></div>
-                <div class="stat-label">总收入</div>
+    <section class="ops-stats" aria-label="收支概览">
+        <article class="ops-stat ops-stat--revenue">
+            <div class="ops-stat__head">
+                <span class="ops-stat__label">总收入</span>
+                <span class="ops-stat__icon" aria-hidden="true"><i class="bi bi-cash-stack"></i></span>
             </div>
-        </div>
-        <div class="col-lg-3 col-md-6">
-            <div class="stat-card" style="--accent-primary:var(--accent-coral);">
-                <div class="stat-number">¥{{ "%.2f"|format(total_expenses) }}<small class="text-muted ms-1" style="font-size:0.65rem;">万元</small></div>
-                <div class="stat-label">总支出</div>
+            <p class="ops-stat__value"><span class="ops-stat__currency">¥</span><span class="ops-stat__amount">{{ "%.2f"|format(total_revenue) }}</span><span class="ops-stat__unit">万元</span></p>
+            <p class="ops-stat__desc">已收账款与应收账款合计</p>
+        </article>
+        <article class="ops-stat ops-stat--expense">
+            <div class="ops-stat__head">
+                <span class="ops-stat__label">总支出</span>
+                <span class="ops-stat__icon" aria-hidden="true"><i class="bi bi-cash"></i></span>
             </div>
-        </div>
-        <div class="col-lg-3 col-md-6">
-            <div class="stat-card" style="--accent-primary:var(--accent-blue);">
-                <div class="stat-number">¥{{ "%.2f"|format(total_revenue - total_expenses) }}<small class="text-muted ms-1" style="font-size:0.65rem;">万元</small></div>
-                <div class="stat-label">净利润</div>
+            <p class="ops-stat__value"><span class="ops-stat__currency">¥</span><span class="ops-stat__amount">{{ "%.2f"|format(total_expenses) }}</span><span class="ops-stat__unit">万元</span></p>
+            <p class="ops-stat__desc">项目支出与运营支出合计</p>
+        </article>
+        <article class="ops-stat ops-stat--profit{% if total_revenue - total_expenses < 0 %} ops-stat--negative{% endif %}">
+            <div class="ops-stat__head">
+                <span class="ops-stat__label">净利润</span>
+                <span class="ops-stat__icon" aria-hidden="true"><i class="bi bi-graph-up-arrow"></i></span>
             </div>
-        </div>
-        <div class="col-lg-3 col-md-6">
-            <div class="stat-card" style="--accent-primary:var(--accent-lavender);">
-                <div class="stat-number">{{ expense_list|length }}</div>
-                <div class="stat-label">支出笔数</div>
+            <p class="ops-stat__value"><span class="ops-stat__currency">¥</span><span class="ops-stat__amount">{{ "%.2f"|format(total_revenue - total_expenses) }}</span><span class="ops-stat__unit">万元</span></p>
+            <p class="ops-stat__desc">总收入减总支出</p>
+        </article>
+        <article class="ops-stat ops-stat--count">
+            <div class="ops-stat__head">
+                <span class="ops-stat__label">支出笔数</span>
+                <span class="ops-stat__icon" aria-hidden="true"><i class="bi bi-receipt"></i></span>
             </div>
-        </div>
-    </div>
+            <p class="ops-stat__value"><span class="ops-stat__amount">{{ expense_list|length }}</span><span class="ops-stat__unit">笔</span></p>
+            <p class="ops-stat__desc">当前筛选范围内的支出记录</p>
+        </article>
+    </section>
 
-    <!-- 图表区域 -->
-    <div class="row g-4 mb-4">
-        <div class="col-lg-6">
-            <div class="card h-100">
-                <div class="card-header"><h6 class="mb-0"><i class="bi bi-cash-stack text-success"></i> 总收入构成</h6></div>
-                <div class="card-body chart-container" id="revenueChart" style="height:320px;"></div>
-                <div class="card-footer text-center text-muted small">已收账款: ¥{{ "%.2f"|format(received) }}万 | 应收账款: ¥{{ "%.2f"|format(receivable) }}万</div>
+    <section class="ops-charts" aria-label="收支图表">
+        <article class="ops-chart-card ops-chart-card--revenue" aria-labelledby="revenueChartTitle">
+            <div class="ops-card__head">
+                <h2 class="ops-card__title" id="revenueChartTitle"><i class="bi bi-cash-stack" aria-hidden="true"></i> 总收入构成</h2>
+                <span class="ops-card__meta">已收 / 应收占比</span>
             </div>
-        </div>
-        <div class="col-lg-6">
-            <div class="card h-100">
-                <div class="card-header"><h6 class="mb-0"><i class="bi bi-cash text-danger"></i> 总支出构成</h6></div>
-                <div class="card-body chart-container" id="expenseChart" style="height:320px;"></div>
-                <div class="card-footer text-center text-muted small">项目支出: ¥{{ "%.2f"|format(project_expenses) }}万 | 运营支出: ¥{{ "%.2f"|format(operating_expenses) }}万</div>
+            <div class="ops-chart" id="revenueChart" role="img" aria-label="总收入构成环形图：已收账款与应收账款"></div>
+            <p class="ops-chart__fallback" data-chart-fallback="revenueChart" hidden>图表组件未能加载，请稍后刷新页面重试。</p>
+            <div class="ops-card__foot">
+                <span class="ops-card__foot-item"><span class="ops-legend-dot ops-legend-dot--received" aria-hidden="true"></span>已收账款: ¥{{ "%.2f"|format(received) }}万</span>
+                <span class="ops-card__foot-item"><span class="ops-legend-dot ops-legend-dot--receivable" aria-hidden="true"></span>应收账款: ¥{{ "%.2f"|format(receivable) }}万</span>
             </div>
-        </div>
-    </div>
+        </article>
 
-    <!-- 净利润柱状图 -->
-    <div class="card mb-4">
-        <div class="card-header"><h6 class="mb-0"><i class="bi bi-bar-chart text-primary"></i> 近6个月经营状况</h6></div>
-        <div class="card-body chart-container" id="profitChart" style="height:320px;"></div>
-    </div>
+        <article class="ops-chart-card ops-chart-card--expense" aria-labelledby="expenseChartTitle">
+            <div class="ops-card__head">
+                <h2 class="ops-card__title" id="expenseChartTitle"><i class="bi bi-cash" aria-hidden="true"></i> 总支出构成</h2>
+                <span class="ops-card__meta">项目 / 运营占比</span>
+            </div>
+            <div class="ops-chart" id="expenseChart" role="img" aria-label="总支出构成环形图：项目支出与运营支出"></div>
+            <p class="ops-chart__fallback" data-chart-fallback="expenseChart" hidden>图表组件未能加载，请稍后刷新页面重试。</p>
+            <div class="ops-card__foot">
+                <span class="ops-card__foot-item"><span class="ops-legend-dot ops-legend-dot--project" aria-hidden="true"></span>项目支出: ¥{{ "%.2f"|format(project_expenses) }}万</span>
+                <span class="ops-card__foot-item"><span class="ops-legend-dot ops-legend-dot--operating" aria-hidden="true"></span>运营支出: ¥{{ "%.2f"|format(operating_expenses) }}万</span>
+            </div>
+        </article>
 
-    <!-- 支出记录 / 备用金记录 选项卡 -->
-    <div class="card mb-4">
-        <div class="card-header p-2">
-            <ul class="nav nav-tabs card-header-tabs" id="opsTabs" role="tablist">
+        <article class="ops-chart-card ops-chart-card--wide ops-chart-card--profit" aria-labelledby="profitChartTitle">
+            <div class="ops-card__head">
+                <h2 class="ops-card__title" id="profitChartTitle"><i class="bi bi-bar-chart" aria-hidden="true"></i> 近6个月经营状况</h2>
+                <span class="ops-card__meta">单位：万元</span>
+            </div>
+            <div class="ops-chart" id="profitChart" role="img" aria-label="近6个月经营状况柱状图：已收账款、总支出与经营利润"></div>
+            <p class="ops-chart__fallback" data-chart-fallback="profitChart" hidden>图表组件未能加载，请稍后刷新页面重试。</p>
+        </article>
+    </section>
+
+    <section class="ops-records" aria-labelledby="opsRecordsTitle">
+        <h2 class="ops-sr-only" id="opsRecordsTitle">支出与备用金记录</h2>
+        <div class="ops-records__head">
+            <ul class="nav ops-tabs" id="opsTabs" role="tablist" aria-label="运营记录分类">
                 <li class="nav-item" role="presentation">
-                    <button class="nav-link active" id="expense-tab" data-bs-toggle="tab" data-bs-target="#tab-expense" type="button" role="tab">
-                        <i class="bi bi-list-ul"></i> 支出记录
+                    <button class="nav-link active" id="expense-tab" data-bs-toggle="tab" data-bs-target="#tab-expense" type="button" role="tab" aria-controls="tab-expense" aria-selected="true">
+                        <i class="bi bi-list-ul" aria-hidden="true"></i> 支出记录
                     </button>
                 </li>
                 <li class="nav-item" role="presentation">
-                    <button class="nav-link" id="petty-tab" data-bs-toggle="tab" data-bs-target="#tab-petty" type="button" role="tab">
-                        <i class="bi bi-piggy-bank"></i> 备用金记录
+                    <button class="nav-link" id="petty-tab" data-bs-toggle="tab" data-bs-target="#tab-petty" type="button" role="tab" aria-controls="tab-petty" aria-selected="false">
+                        <i class="bi bi-piggy-bank" aria-hidden="true"></i> 备用金记录
                     </button>
                 </li>
             </ul>
         </div>
-        <div class="card-body p-0">
-            <div class="tab-content" id="opsTabContent">
-                <!-- 支出记录 Tab -->
-                <div class="tab-pane fade show active" id="tab-expense" role="tabpanel">
-                    <div class="d-flex justify-content-end p-2">
-                        <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addExpenseModal">
-                            <i class="bi bi-plus-circle"></i> 新增支出
-                        </button>
-                    </div>
-                    {% if expense_list %}
-                    <div class="table-responsive">
-                        <table class="table table-hover mb-0">
-                            <thead>
-                                <tr>
-                                    <th>日期</th>
-                                    <th>金额</th>
-                                    <th>支出类型</th>
-                                    <th>关联项目</th>
-                                    <th>用途</th>
-                                    <th>创建人</th>
-                                    <th>操作</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for e in expense_list %}
-                                <tr>
-                                    <td>{{ e.use_date.strftime('%Y-%m-%d') if e.use_date else '-' }}</td>
-                                    <td><strong class="text-danger">¥{{ "%.2f"|format(e.amount) }}</strong><small class="text-muted"> 元</small></td>
-                                    <td><span class="badge {% if e.expense_type == '项目支出' %}bg-primary{% else %}bg-secondary{% endif %}">{{ e.expense_type }}</span></td>
-                                    <td>{{ e.project_name or '-' }}</td>
-                                    <td>{{ e.purpose }}</td>
-                                    <td>{{ e.create_user or '-' }}</td>
-                                    <td>
-                                        <form action="/admin/operations/delete/{{ e.id }}" method="POST" onsubmit="return confirm('确定删除此支出记录？');">
-                                            <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-trash"></i></button>
-                                        </form>
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                    {% else %}
-                    <div class="empty-state">
-                        <i class="bi bi-inbox"></i>
-                        <h4>暂无支出记录</h4>
-                        <p>点击"新增支出"添加第一条记录</p>
-                    </div>
-                    {% endif %}
+        <div class="tab-content" id="opsTabContent">
+            <div class="tab-pane fade show active" id="tab-expense" role="tabpanel" aria-labelledby="expense-tab" tabindex="0">
+                <div class="ops-panel__toolbar">
+                    <p class="ops-panel__caption">共 {{ expense_list|length }} 条支出记录，按使用日期倒序排列。</p>
+                    <button type="button" class="ops-btn ops-btn--primary" data-bs-toggle="modal" data-bs-target="#addExpenseModal">
+                        <i class="bi bi-plus-circle" aria-hidden="true"></i> 新增支出
+                    </button>
                 </div>
+                {% if expense_list %}
+                <div class="ops-table-scroll" role="region" aria-label="支出记录表格，可横向滚动查看全部列" tabindex="0">
+                    <table class="ops-table">
+                        <caption class="ops-sr-only">支出记录列表，包含日期、金额、支出类型、关联项目、用途、创建人和操作</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">日期</th>
+                                <th scope="col">金额</th>
+                                <th scope="col">支出类型</th>
+                                <th scope="col">关联项目</th>
+                                <th scope="col">用途</th>
+                                <th scope="col">创建人</th>
+                                <th scope="col">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for e in expense_list %}
+                            <tr>
+                                <td class="ops-cell-date">{{ e.use_date.strftime('%Y-%m-%d') if e.use_date else '-' }}</td>
+                                <td><span class="ops-cell-amount ops-cell-amount--expense">¥{{ "%.2f"|format(e.amount) }}</span><span class="ops-cell-unit"> 元</span></td>
+                                <td>
+                                    {% if e.expense_type == '项目支出' %}
+                                    <span class="ops-badge ops-badge--project">{{ e.expense_type }}</span>
+                                    {% elif e.expense_type == '运营支出' %}
+                                    <span class="ops-badge ops-badge--operating">{{ e.expense_type }}</span>
+                                    {% else %}
+                                    <span class="ops-badge ops-badge--neutral">{{ e.expense_type }}</span>
+                                    {% endif %}
+                                </td>
+                                <td class="ops-cell-text">{{ e.project_name or '-' }}</td>
+                                <td class="ops-cell-text">{{ e.purpose }}</td>
+                                <td class="ops-cell-user">{{ e.create_user or '-' }}</td>
+                                <td class="ops-cell-actions">
+                                    <form class="ops-delete-form" action="/admin/operations/delete/{{ e.id }}" method="POST" data-confirm="确定删除这条支出记录吗？删除后不可恢复。" data-confirm-title="删除支出记录？" data-confirm-ok="删除">
+                                        <button type="submit" class="ops-btn ops-btn--danger-ghost ops-btn--sm" aria-label="删除 {{ e.use_date.strftime('%Y-%m-%d') if e.use_date else '' }} 的支出记录">
+                                            <i class="bi bi-trash" aria-hidden="true"></i> 删除
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="ops-empty">
+                    <span class="ops-empty__icon" aria-hidden="true"><i class="bi bi-inbox"></i></span>
+                    <p class="ops-empty__title">暂无支出记录</p>
+                    <p class="ops-empty__text">点击“新增支出”添加第一条记录，或调整日期筛选条件。</p>
+                </div>
+                {% endif %}
+            </div>
 
-                <!-- 备用金记录 Tab -->
-                <div class="tab-pane fade" id="tab-petty" role="tabpanel">
-                    <div class="d-flex justify-content-end p-2">
-                        <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addPettyCashModal">
-                            <i class="bi bi-plus-circle"></i> 新增备用金
-                        </button>
-                    </div>
-                    {% if petty_cash_list %}
-                    <div class="table-responsive">
-                        <table class="table table-hover mb-0">
-                            <thead>
-                                <tr>
-                                    <th>收到时间</th>
-                                    <th>方式</th>
-                                    <th>金额</th>
-                                    <th>备注</th>
-                                    <th>记录人</th>
-                                    <th>记录时间</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for pc in petty_cash_list %}
-                                <tr>
-                                    <td>{{ pc.received_time.strftime('%Y-%m-%d') if pc.received_time else '-' }}</td>
-                                    <td>
-                                        {% if pc.method == '微信' %}
-                                        <span class="badge bg-success">微信</span>
-                                        {% elif pc.method == '现金' %}
-                                        <span class="badge bg-warning text-dark">现金</span>
-                                        {% elif pc.method == '银行卡' %}
-                                        <span class="badge bg-primary">银行卡</span>
-                                        {% else %}
-                                        <span class="badge bg-secondary">{{ pc.method }}</span>
-                                        {% endif %}
-                                    </td>
-                                    <td><strong class="text-success">¥{{ "%.2f"|format(pc.amount) }}</strong><small class="text-muted"> 元</small></td>
-                                    <td>{{ pc.remark or '-' }}</td>
-                                    <td>{{ pc.create_user or '-' }}</td>
-                                    <td>{{ pc.create_time.strftime('%Y-%m-%d %H:%M') if pc.create_time else '-' }}</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                    {% else %}
-                    <div class="empty-state">
-                        <i class="bi bi-piggy-bank"></i>
-                        <h4>暂无备用金记录</h4>
-                        <p>点击"新增备用金"添加第一条记录</p>
-                    </div>
-                    {% endif %}
+            <div class="tab-pane fade" id="tab-petty" role="tabpanel" aria-labelledby="petty-tab" tabindex="0">
+                <div class="ops-panel__toolbar">
+                    <p class="ops-panel__caption">共 {{ petty_cash_list|length }} 条备用金记录，按收到时间倒序排列。</p>
+                    <button type="button" class="ops-btn ops-btn--primary" data-bs-toggle="modal" data-bs-target="#addPettyCashModal">
+                        <i class="bi bi-plus-circle" aria-hidden="true"></i> 新增备用金
+                    </button>
                 </div>
+                {% if petty_cash_list %}
+                <div class="ops-table-scroll" role="region" aria-label="备用金记录表格，可横向滚动查看全部列" tabindex="0">
+                    <table class="ops-table ops-table--petty">
+                        <caption class="ops-sr-only">备用金记录列表，包含收到时间、方式、金额、备注、记录人和记录时间</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">收到时间</th>
+                                <th scope="col">方式</th>
+                                <th scope="col">金额</th>
+                                <th scope="col">备注</th>
+                                <th scope="col">记录人</th>
+                                <th scope="col">记录时间</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for pc in petty_cash_list %}
+                            <tr>
+                                <td class="ops-cell-date">{{ pc.received_time.strftime('%Y-%m-%d') if pc.received_time else '-' }}</td>
+                                <td>
+                                    {% if pc.method == '微信' %}
+                                    <span class="ops-badge ops-badge--success">微信</span>
+                                    {% elif pc.method == '现金' %}
+                                    <span class="ops-badge ops-badge--warning">现金</span>
+                                    {% elif pc.method == '银行卡' %}
+                                    <span class="ops-badge ops-badge--info">银行卡</span>
+                                    {% else %}
+                                    <span class="ops-badge ops-badge--neutral">{{ pc.method }}</span>
+                                    {% endif %}
+                                </td>
+                                <td><span class="ops-cell-amount ops-cell-amount--income">¥{{ "%.2f"|format(pc.amount) }}</span><span class="ops-cell-unit"> 元</span></td>
+                                <td class="ops-cell-text">{{ pc.remark or '-' }}</td>
+                                <td class="ops-cell-user">{{ pc.create_user or '-' }}</td>
+                                <td class="ops-cell-date">{{ pc.create_time.strftime('%Y-%m-%d %H:%M') if pc.create_time else '-' }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="ops-empty">
+                    <span class="ops-empty__icon" aria-hidden="true"><i class="bi bi-piggy-bank"></i></span>
+                    <p class="ops-empty__title">暂无备用金记录</p>
+                    <p class="ops-empty__text">点击“新增备用金”添加第一条记录。</p>
+                </div>
+                {% endif %}
             </div>
         </div>
-    </div>
+    </section>
 </div>
 
-<!-- 新增备用金模态框 -->
-<div class="modal fade" id="addPettyCashModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
+<div class="modal fade" id="addPettyCashModal" tabindex="-1" aria-labelledby="addPettyCashModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered ops-dialog">
+        <div class="modal-content ops-modal">
             <div class="modal-header">
-                <h5 class="modal-title"><i class="bi bi-piggy-bank text-success"></i> 新增备用金记录</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h2 class="modal-title" id="addPettyCashModalLabel"><i class="bi bi-piggy-bank" aria-hidden="true"></i> 新增备用金记录</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
             <form method="post" action="/admin/operations">
                 <input type="hidden" name="form_type" value="petty_cash">
                 <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label required">收到时间</label>
-                        <input type="date" name="received_time" class="form-control" required>
+                    <div class="ops-field">
+                        <label class="ops-label" for="pettyReceivedTime">收到时间 <span class="ops-required" aria-hidden="true">*</span></label>
+                        <input type="date" class="ops-input" id="pettyReceivedTime" name="received_time" required>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label required">收到方式</label>
-                        <select name="method" class="form-select" required>
+                    <div class="ops-field">
+                        <label class="ops-label" for="pettyMethod">收到方式 <span class="ops-required" aria-hidden="true">*</span></label>
+                        <select class="ops-select" id="pettyMethod" name="method" required>
                             <option value="微信">微信</option>
                             <option value="现金">现金</option>
                             <option value="银行卡">银行卡</option>
                         </select>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label required">金额（元）</label>
-                        <input type="number" step="0.01" name="amount" class="form-control" placeholder="请输入金额" required>
+                    <div class="ops-field">
+                        <label class="ops-label" for="pettyAmount">金额（元） <span class="ops-required" aria-hidden="true">*</span></label>
+                        <input type="number" step="0.01" class="ops-input" id="pettyAmount" name="amount" placeholder="请输入金额" required>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label">备注（谁给的）</label>
-                        <input type="text" name="remark" class="form-control" placeholder="例如：张三">
+                    <div class="ops-field">
+                        <label class="ops-label" for="pettyRemark">备注（谁给的）</label>
+                        <input type="text" class="ops-input" id="pettyRemark" name="remark" placeholder="例如：张三">
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-success"><i class="bi bi-check-lg"></i> 添加</button>
+                    <button type="button" class="ops-btn ops-btn--outline" data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="ops-btn ops-btn--primary"><i class="bi bi-check-lg" aria-hidden="true"></i> 添加</button>
                 </div>
             </form>
         </div>
     </div>
 </div>
 
-<!-- 新增支出模态框 -->
-<div class="modal fade" id="addExpenseModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
+<div class="modal fade" id="addExpenseModal" tabindex="-1" aria-labelledby="addExpenseModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered ops-dialog">
+        <div class="modal-content ops-modal">
             <div class="modal-header">
-                <h5 class="modal-title"><i class="bi bi-plus-circle text-primary"></i> 新增支出</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h2 class="modal-title" id="addExpenseModalLabel"><i class="bi bi-plus-circle" aria-hidden="true"></i> 新增支出</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
             <form method="post" action="/admin/operations">
                 <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label required">支出类型</label>
-                        <select name="expense_type" id="expenseType" class="form-select" required>
+                    <div class="ops-field">
+                        <label class="ops-label" for="expenseType">支出类型 <span class="ops-required" aria-hidden="true">*</span></label>
+                        <select class="ops-select" id="expenseType" name="expense_type" required>
                             <option value="">请选择支出类型</option>
                             <option value="项目支出">项目支出</option>
                             <option value="运营支出">运营支出</option>
                         </select>
                     </div>
-                    <div class="mb-3" id="projectSelectGroup" style="display:none;">
-                        <label class="form-label required">关联项目</label>
-                        <select name="project_id" class="form-select">
+                    <div class="ops-field" id="projectSelectGroup" hidden>
+                        <label class="ops-label" for="projectSelect">关联项目 <span class="ops-required" aria-hidden="true">*</span></label>
+                        <select class="ops-select" id="projectSelect" name="project_id">
                             <option value="">请选择项目</option>
                             {% for p in all_projects %}
                             <option value="{{ p.id }}">{{ p.name }}</option>
                             {% endfor %}
                         </select>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label required">金额</label>
-                        <input type="number" name="amount" class="form-control" step="0.01" min="0" placeholder="0.00" required>
+                    <div class="ops-field">
+                        <label class="ops-label" for="expenseAmount">金额 <span class="ops-required" aria-hidden="true">*</span></label>
+                        <input type="number" name="amount" id="expenseAmount" class="ops-input" step="0.01" min="0" placeholder="0.00" required>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label required">使用日期</label>
-                        <input type="date" name="use_date" class="form-control" required>
+                    <div class="ops-field">
+                        <label class="ops-label" for="expenseUseDate">使用日期 <span class="ops-required" aria-hidden="true">*</span></label>
+                        <input type="date" name="use_date" id="expenseUseDate" class="ops-input" required>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label">用途</label>
-                        <input type="text" name="purpose" class="form-control" placeholder="例如：办公用品、差旅费等">
+                    <div class="ops-field">
+                        <label class="ops-label" for="expensePurpose">用途</label>
+                        <input type="text" name="purpose" id="expensePurpose" class="ops-input" placeholder="例如：办公用品、差旅费等">
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label">备注</label>
-                        <textarea name="remark" class="form-control" rows="2" placeholder="补充说明..."></textarea>
+                    <div class="ops-field">
+                        <label class="ops-label" for="expenseRemark">备注</label>
+                        <textarea name="remark" id="expenseRemark" class="ops-textarea" rows="2" placeholder="补充说明..."></textarea>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary"><i class="bi bi-check-circle"></i> 保存</button>
+                    <button type="button" class="ops-btn ops-btn--outline" data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="ops-btn ops-btn--primary"><i class="bi bi-check-circle" aria-hidden="true"></i> 保存</button>
                 </div>
             </form>
         </div>
@@ -357,264 +342,28 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-    document.getElementById('expenseType')?.addEventListener('change', function() {
-        const group = document.getElementById('projectSelectGroup');
-        group.style.display = this.value === '项目支出' ? 'block' : 'none';
-        const select = group.querySelector('select');
-        select.required = this.value === '项目支出';
-    });
-
-    document.addEventListener('DOMContentLoaded', function() {
-        const textColor = '#5a6b7a';
-        const borderColor = 'rgba(0,0,0,0.06)';
-
-        // 总收入环形图
-        const revenueChart = echarts.init(document.getElementById('revenueChart'));
-        revenueChart.setOption({
-            tooltip: {
-                trigger: 'item',
-                backgroundColor: 'rgba(255,255,255,0.95)',
-                borderColor: 'rgba(0,184,148,0.3)',
-                textStyle: { color: '#1a2332' },
-                formatter: '{b}: ¥{c}万 ({d}%)'
-            },
-            legend: {
-                bottom: 0,
-                textStyle: { color: textColor },
-                data: ['已收账款', '应收账款']
-            },
-            series: [{
-                type: 'pie',
-                radius: ['45%', '70%'],
-                center: ['50%', '45%'],
-                avoidLabelOverlap: false,
-                label: {
-                    show: true,
-                    formatter: '¥{c}万',
-                    fontSize: 11,
-                    color: textColor
-                },
-                emphasis: {
-                    label: { show: true, fontSize: 13, fontWeight: 'bold' }
-                },
-                data: [
-                    { value: {{ received }}, name: '已收账款', itemStyle: { color: '#00b894' } },
-                    { value: {{ receivable }}, name: '应收账款', itemStyle: { color: '#f0a500' } }
-                ]
-            }],
-            graphic: [{
-                type: 'text',
-                left: 'center',
-                top: '38%',
-                style: {
-                    text: '¥{{ "%.2f"|format(total_revenue) }}万',
-                    textAlign: 'center',
-                    fill: '#1a2332',
-                    font: 'bold 18px Sora, sans-serif'
-                }
-            }]
-        });
-
-        revenueChart.on('click', function(params) {
-            if (params.name === '已收账款') {
-                window.location.href = '/admin/projects?payment_group=received';
-            } else if (params.name === '应收账款') {
-                window.location.href = '/admin/projects?payment_group=receivable';
-            }
-        });
-
-        // 总支出环形图
-        const expenseChart = echarts.init(document.getElementById('expenseChart'));
-        expenseChart.setOption({
-            tooltip: {
-                trigger: 'item',
-                backgroundColor: 'rgba(255,255,255,0.95)',
-                borderColor: 'rgba(229,85,85,0.3)',
-                textStyle: { color: '#1a2332' },
-                formatter: '{b}: ¥{c}万 ({d}%)'
-            },
-            legend: {
-                bottom: 0,
-                textStyle: { color: textColor },
-                data: ['项目支出', '运营支出']
-            },
-            series: [{
-                type: 'pie',
-                radius: ['45%', '70%'],
-                center: ['50%', '45%'],
-                avoidLabelOverlap: false,
-                label: {
-                    show: true,
-                    formatter: '¥{c}万',
-                    fontSize: 11,
-                    color: textColor
-                },
-                emphasis: {
-                    label: { show: true, fontSize: 13, fontWeight: 'bold' }
-                },
-                data: [
-                    { value: {{ project_expenses }}, name: '项目支出', itemStyle: { color: '#8b74e0' } },
-                    { value: {{ operating_expenses }}, name: '运营支出', itemStyle: { color: '#d49400' } }
-                ]
-            }],
-            graphic: [{
-                type: 'text',
-                left: 'center',
-                top: '38%',
-                style: {
-                    text: '¥{{ "%.2f"|format(total_expenses) }}万',
-                    textAlign: 'center',
-                    fill: '#1a2332',
-                    font: 'bold 18px Sora, sans-serif'
-                }
-            }]
-        });
-
-        // 近6个月经营状况柱状图
-        const profitChart = echarts.init(document.getElementById('profitChart'));
-        const monthLabels = {{ month_labels|tojson }};
-        const monthRevenues = {{ month_revenues|tojson }};
-        const monthExpenses = {{ month_expenses_list|tojson }};
-        const monthProfits = {{ month_profits|tojson }};
-
-        profitChart.setOption({
-            color: ['#00b894', '#e17055', '#6c5ce7'],
-            tooltip: {
-                trigger: 'axis',
-                backgroundColor: 'rgba(255,255,255,0.95)',
-                borderColor: 'rgba(0,184,148,0.3)',
-                textStyle: { color: '#1a2332' },
-                axisPointer: {
-                    type: 'shadow',
-                    label: {
-                        backgroundColor: '#6c5ce7',
-                        color: '#fff',
-                        fontSize: 10,
-                        padding: [3, 8]
-                    }
-                },
-                formatter: function(params) {
-                    var s = '<div style="font-size:13px;font-weight:600;margin-bottom:6px;border-bottom:1px solid #eee;padding-bottom:4px;">' + params[0].axisValue + '</div>';
-                    var colors = { '已收账款': '#00b894', '总支出': '#e17055', '经营利润': '#6c5ce7' };
-                    for (var i = 0; i < params.length; i++) {
-                        var p = params[i];
-                        var prefix = p.value >= 0 ? '+' : '';
-                        s += '<div style="display:flex;align-items:center;justify-content:space-between;gap:20px;padding:2px 0;">'
-                            + '<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:' + (colors[p.seriesName] || '#999') + ';margin-right:6px;"></span>' + p.seriesName + '</span>'
-                            + '<strong style="font-family:monospace;">' + prefix + '¥' + p.value.toFixed(2) + '万</strong>'
-                            + '</div>';
-                    }
-                    return s;
-                }
-            },
-            legend: {
-                data: ['已收账款', '总支出', '经营利润'],
-                top: 0,
-                left: 'center',
-                textStyle: { color: textColor, fontSize: 12 },
-                itemWidth: 14,
-                itemHeight: 10
-            },
-            xAxis: {
-                type: 'category',
-                data: monthLabels,
-                axisLabel: { color: textColor, fontSize: 11 },
-                axisLine: { lineStyle: { color: borderColor } },
-                axisTick: { alignWithLabel: true }
-            },
-            yAxis: {
-                type: 'value',
-                name: '金额 (万元)',
-                nameTextStyle: { color: textColor, fontSize: 11 },
-                axisLabel: {
-                    color: textColor,
-                    formatter: function(v) { return '¥' + v.toFixed(0) + '万'; }
-                },
-                splitLine: { show: false }
-            },
-            grid: { left: '12%', right: '5%', bottom: '18%', top: '18%', containLabel: true },
-            series: [
-                {
-                    name: '已收账款',
-                    type: 'bar',
-                    barWidth: '28%',
-                    barGap: '0%',
-                    barCategoryGap: '70%',
-                    data: monthRevenues.map(function(v) {
-                        return {
-                            value: v,
-                            itemStyle: {
-                                color: '#00b894',
-                                borderRadius: [3, 3, 0, 0]
-                            }
-                        };
-                    }),
-                    label: {
-                        show: true,
-                        position: 'top',
-                        formatter: function(p) { return '¥' + p.value.toFixed(1) + '万'; },
-                        fontSize: 9,
-                        color: '#00b894'
-                    }
-                },
-                {
-                    name: '总支出',
-                    type: 'bar',
-                    barWidth: '28%',
-                    barGap: '0%',
-                    barCategoryGap: '70%',
-                    data: monthExpenses.map(function(v) {
-                        return {
-                            value: v,
-                            itemStyle: {
-                                color: '#e17055',
-                                borderRadius: [3, 3, 0, 0]
-                            }
-                        };
-                    }),
-                    label: {
-                        show: true,
-                        position: 'top',
-                        formatter: function(p) { return '¥' + p.value.toFixed(1) + '万'; },
-                        fontSize: 9,
-                        color: '#e17055'
-                    }
-                },
-                {
-                    name: '经营利润',
-                    type: 'bar',
-                    barWidth: '28%',
-                    barGap: '0%',
-                    barCategoryGap: '70%',
-                    data: monthProfits.map(function(v) {
-                        return {
-                            value: v,
-                            itemStyle: {
-                                color: v >= 0 ? '#6c5ce7' : '#d63031',
-                                borderRadius: [3, 3, 0, 0]
-                            }
-                        };
-                    }),
-                    label: {
-                        show: true,
-                        position: 'top',
-                        formatter: function(p) {
-                            return (p.value >= 0 ? '+' : '') + '¥' + p.value.toFixed(1) + '万';
-                        },
-                        fontSize: 9,
-                        color: function(p) { return p.value >= 0 ? '#6c5ce7' : '#d63031'; }
-                    }
-                }
-            ]
-        });
-
-        // Resize
-        window.addEventListener('resize', function() {
-            revenueChart.resize();
-            expenseChart.resize();
-            profitChart.resize();
-        });
-    });
-</script>
+{% set ops_data = {
+    "revenue": {
+        "received": received,
+        "receivable": receivable,
+        "total": total_revenue
+    },
+    "expense": {
+        "project": project_expenses,
+        "operating": operating_expenses,
+        "total": total_expenses
+    },
+    "profit": {
+        "labels": month_labels,
+        "revenues": month_revenues,
+        "expenses": month_expenses_list,
+        "profits": month_profits
+    },
+    "links": {
+        "received": "/admin/projects?payment_group=received",
+        "receivable": "/admin/projects?payment_group=receivable"
+    }
+} %}
+<script type="application/json" id="opsData">{{ ops_data|tojson }}</script>
+<script src="{{ url_for('static', filename='js/admin_operations.js') }}?v=20261223"></script>
 {% endblock %}
