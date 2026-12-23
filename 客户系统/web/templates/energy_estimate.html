@@ -55,9 +55,10 @@
     .electricity-table .delete-btn:hover { background: #fee; }
     .electricity-table input.modified { background: #fff3cd; }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/calculator_skin.css') }}?v=20261223">
 {% endblock %}
 {% block content %}
-<div class="container mt-4 py-3">
+<div class="container mt-4 py-3 calc-page calc-energy">
     {% with messages = get_flashed_messages() %}
         {% if messages %}
             {% for message in messages %}

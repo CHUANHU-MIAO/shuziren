@@ -19,11 +19,12 @@
         vertical-align: middle;
     }
 </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/calculator_skin.css') }}?v=20261223">
 {% endblock %}
 
 {% block content %}
     <!-- 主体内容 -->
-    <div class="container mt-5 py-4">
+    <div class="container mt-5 py-4 calc-page calc-invest">
         <!-- 隐藏的项目信息 -->
         <input type="hidden" id="projectLocation" value="{{ project.location or '' }}">
         <!-- 显示消息提示 -->

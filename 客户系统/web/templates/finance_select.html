@@ -2,8 +2,12 @@
 
 {% block title %}财务测算 - 选择模式{% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/calculator_skin.css') }}?v=20261223">
+{% endblock %}
+
 {% block content %}
-<div class="container mt-4 py-3">
+<div class="container mt-4 py-3 calc-page calc-select">
     <div class="info-card">
         <div class="info-header">
             <i class="bi bi-calculator"></i> 财务测算
