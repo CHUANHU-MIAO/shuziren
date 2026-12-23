@@ -1,562 +1,321 @@
 {% extends "base.html" %}
 
-{% block title %}项目管理系统 - 首页{% endblock %}
+{% block title %}经营总览{% endblock %}
 
 {% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home_dashboard.css') }}?v=20261223">
 <script src="{{ url_for('static', filename='vendor/echarts/5.4.3/echarts.min.js') }}"></script>
 {% endblock %}
 
 {% block content %}
-<div class="container mt-5">
-    <!-- 统计概览 -->
-    <div class="row g-4 mb-4">
-        <div class="col-lg-3 col-md-6">
-            <div class="stat-card">
-                <div class="stat-number">{{ year_total|default(0) }}</div>
-                <div class="stat-label">项目总数</div>
-            </div>
-        </div>
-        <div class="col-lg-3 col-md-6">
-            <div class="stat-card">
-                <div class="stat-number" id="recent-month-count">0</div>
-                <div class="stat-label">最近一个月</div>
-            </div>
-        </div>
-        <div class="col-lg-3 col-md-6">
-            <div class="stat-card">
-                <div class="stat-number">{{ eng_dict|length }}</div>
-                <div class="stat-label">编制人员数</div>
-            </div>
-        </div>
-        <div class="col-lg-3 col-md-6">
-            <div class="stat-card">
-                <div class="stat-number">{{ area_dict|length }}</div>
-                <div class="stat-label">地区分布数</div>
-            </div>
-        </div>
-    </div>
+{% set has_projects = projects and projects.items and projects.items|length > 0 %}
+{% set current_page = projects.page if projects else 1 %}
+{% set total_pages = projects.pages if projects else 0 %}
+{% set year_total_value = year_total|default(0) %}
+{% set recent_month_count = month_data[-1] if month_data else 0 %}
+{% set area_total = area_dict.values()|sum if area_dict else 0 %}
+{% set eng_total = eng_dict.values()|sum if eng_dict else 0 %}
 
-    <!-- 统计图表区域 -->
-    <div class="row g-4 mb-5">
-        <div class="col-lg-4 col-md-12">
-            <div class="card h-100">
-                <div class="card-header">
-                    <h6 class="mb-0"><i class="bi bi-bar-chart"></i> 最近12个月项目统计</h6>
-                    <small class="text-muted">按项目开始时间统计，从本月开始向前统计12个月</small>
+<div class="hd-page" id="homePage" data-role="{{ role|default('') }}" data-page="{{ page|default(1) }}">
+    <header class="hd-head">
+        <nav class="hd-crumbs" aria-label="面包屑">
+            <ol class="hd-crumbs__list">
+                <li class="hd-crumbs__item"><span>经营管理</span></li>
+                <li class="hd-crumbs__item hd-crumbs__item--current" aria-current="page">经营总览</li>
+            </ol>
+        </nav>
+        <div class="hd-head__row">
+            <div class="hd-head__main">
+                <div class="hd-head__title-row">
+                    <span class="hd-head__icon" aria-hidden="true"><i class="bi bi-graph-up-arrow"></i></span>
+                    <h1 class="hd-title">经营总览</h1>
                 </div>
-                <div class="card-body chart-container" id="monthChart"></div>
+                <p class="hd-subtitle">查看项目总体规模、分布与列表；数据来自有效项目。</p>
             </div>
+            <p class="hd-head__meta"><i class="bi bi-info-circle" aria-hidden="true"></i> 图表按有效项目统计，不随列表搜索变化</p>
         </div>
-        <div class="col-lg-4 col-md-12">
-            <div class="card h-100">
-                <div class="card-header">
-                    <h6 class="mb-0"><i class="bi bi-globe"></i> 地区分布</h6>
-                </div>
-                <div class="card-body chart-container" id="areaChart"></div>
-                <div class="card-footer" id="areaLegend"></div>
-            </div>
-        </div>
-        <div class="col-lg-4 col-md-12">
-            <div class="card h-100">
-                <div class="card-header">
-                    <h6 class="mb-0"><i class="bi bi-person-workspace"></i> 编制人分布</h6>
-                </div>
-                <div class="card-body chart-container" id="engChart"></div>
-                <div class="card-footer" id="engLegend"></div>
-            </div>
-        </div>
-    </div>
+    </header>
 
-    <!-- 项目列表卡片 -->
-    <div class="card">
-        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-3">
-            <h5 class="mb-0"><i class="bi bi-clipboard-data text-primary"></i> 项目列表</h5>
-        </div>
-
-        <div class="card-body p-0">
-            <div class="d-flex align-items-center gap-2 px-3 py-2" style="background:#f8f9fa;border-bottom:1px solid #dee2e6;">
-                <div class="input-group" style="width:280px;">
-                    <span class="input-group-text"><i class="bi bi-search"></i></span>
-                    <input type="text" id="searchKeyword" class="form-control py-1" placeholder="搜索项目..." value="{{ keyword|default('') }}">
-                    <button class="btn btn-outline-secondary" type="button" id="searchBtn">搜索</button>
-                </div>
-                <button type="button" class="btn btn-outline-secondary" id="resetBtn">
-                    <i class="bi bi-arrow-counterclockwise"></i> 重置
-                </button>
-                <div class="d-flex align-items-center gap-2 ms-auto">
-                    <a href="/export_projects?keyword={{ keyword|urlencode }}" target="_blank" class="btn btn-primary" id="exportBtn">
-                        <i class="bi bi-download"></i> 导出Excel
-                    </a>
-                    <span class="badge bg-info" id="totalBadge">总数: {{ year_total|default(0) }}</span>
-                    <small class="text-muted text-nowrap">时间: <span id="current-time"></span></small>
-                </div>
+    <section class="hd-stats" aria-label="经营概览">
+        <article class="hd-stat hd-stat--projects">
+            <div class="hd-stat__head">
+                <span class="hd-stat__label">项目总数</span>
+                <span class="hd-stat__icon" aria-hidden="true"><i class="bi bi-folder2-open"></i></span>
             </div>
-            <div class="table-responsive">
-                <table class="table table-hover mb-0">
-                    <thead>
-                        <tr>
-                            <th width="8%">项目ID</th>
-                            <th width="20%">项目名称</th>
-                            <th width="15%">业主单位</th>
-                            <th width="10%">总投资(万元)</th>
-                            <th width="10%">合同金额(万元)</th>
-                            <th width="12%">合同情况</th>
-                            <th width="15%">编制人</th>
-                            <th width="10%">开始时间</th>
-                        </tr>
-                    </thead>
-                    <tbody id="projectTbody">
-                        {% if projects and projects.items %}
-                        {% for project in projects.items %}
-                        <tr>
-                            <td><span class="badge bg-primary">{{ project.id }}</span></td>
-                            <td>
-                                <a href="/project/detail/{{ project.id }}" class="project-name-link" title="点击查看项目详情">
-                                    <i class="bi bi-eye me-1"></i>{{ (project.name or '-')|truncate(20) }}
-                                </a>
-                            </td>
-                            <td>{{ (project.owner or '-')|truncate(15) }}</td>
-                            <td><strong>{{ project.total_investment|default('-') }}</strong></td>
-                            <td><strong>{{ project.contract_amount|default('-') }}</strong></td>
-                            <td>
-                                {% if project.contract_status %}
-                                <span class="badge {% if project.contract_status == '已签订' %}bg-success{% elif project.contract_status == '未签订' %}bg-warning{% else %}bg-secondary{% endif %}">
-                                    {{ project.contract_status }}
-                                </span>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td>{{ project.author|default('未知') }}</td>
-                            <td>
-                                {% if project.start_date %}
-                                <span class="text-primary fw-bold">{{ project.start_date.strftime('%m-%d') }}</span>
-                                {% else %}
-                                <span class="text-warning">未设置</span>
-                                {% endif %}
-                            </td>
-                        </tr>
-                        {% endfor %}
-                        {% else %}
-                        <tr>
-                            <td colspan="8" class="text-center py-5 text-muted">
-                                <i class="bi bi-folder-x fs-1 d-block mb-3"></i>
-                                暂无项目数据
-                                {% if keyword %}
-                                <br><small class="text-danger">未找到 "{{ keyword }}" 相关项目</small>
-                                {% endif %}
-                            </td>
-                        </tr>
-                        {% endif %}
-                    </tbody>
-                </table>
+            <p class="hd-stat__value"><strong class="hd-stat__num">{{ year_total_value }}</strong><span class="hd-stat__unit">个</span></p>
+            <p class="hd-stat__desc">当前系统内的全部有效项目</p>
+        </article>
+        <article class="hd-stat hd-stat--recent">
+            <div class="hd-stat__head">
+                <span class="hd-stat__label">最近一个月新增</span>
+                <span class="hd-stat__icon" aria-hidden="true"><i class="bi bi-calendar-plus"></i></span>
+            </div>
+            <p class="hd-stat__value"><strong class="hd-stat__num" id="recent-month-count">{{ recent_month_count }}</strong><span class="hd-stat__unit">个</span></p>
+            <p class="hd-stat__desc">按项目开始时间统计的本月新增</p>
+        </article>
+        <article class="hd-stat hd-stat--engineers">
+            <div class="hd-stat__head">
+                <span class="hd-stat__label">编制人员数</span>
+                <span class="hd-stat__icon" aria-hidden="true"><i class="bi bi-people"></i></span>
+            </div>
+            <p class="hd-stat__value"><strong class="hd-stat__num">{{ eng_dict|length }}</strong><span class="hd-stat__unit">人</span></p>
+            <p class="hd-stat__desc">参与有效项目编制的账号数</p>
+        </article>
+        <article class="hd-stat hd-stat--areas">
+            <div class="hd-stat__head">
+                <span class="hd-stat__label">地区分布数</span>
+                <span class="hd-stat__icon" aria-hidden="true"><i class="bi bi-geo-alt"></i></span>
+            </div>
+            <p class="hd-stat__value"><strong class="hd-stat__num">{{ area_dict|length }}</strong><span class="hd-stat__unit">个</span></p>
+            <p class="hd-stat__desc">有效项目覆盖的项目所在地数量</p>
+        </article>
+    </section>
+
+    <section class="hd-charts" aria-label="项目统计图表">
+        <article class="hd-card hd-chart-card hd-chart-card--month" aria-labelledby="monthChartTitle">
+            <div class="hd-card__head">
+                <div class="hd-card__heading">
+                    <h2 class="hd-card__title" id="monthChartTitle"><i class="bi bi-bar-chart" aria-hidden="true"></i> 近12个月项目统计</h2>
+                    <p class="hd-card__sub">按项目开始时间统计，从本月开始向前统计 12 个月。</p>
+                </div>
+                <span class="hd-card__tag">单位：个</span>
+            </div>
+            <div class="hd-card__body">
+                <div class="hd-chart" id="monthChart" role="img" aria-label="近12个月项目数量柱状图"{% if not month_data %} hidden{% endif %}></div>
+                <p class="hd-chart__fallback" data-chart-fallback="monthChart"{% if month_data %} hidden{% endif %}>暂无近12个月项目数据。</p>
+            </div>
+        </article>
+
+        <article class="hd-card hd-chart-card hd-chart-card--area" aria-labelledby="areaChartTitle">
+            <div class="hd-card__head">
+                <div class="hd-card__heading">
+                    <h2 class="hd-card__title" id="areaChartTitle"><i class="bi bi-globe2" aria-hidden="true"></i> 地区分布</h2>
+                    <p class="hd-card__sub">按项目所在地统计有效项目数量与占比。</p>
+                </div>
+                <span class="hd-card__tag">项目占比</span>
+            </div>
+            <div class="hd-card__body">
+                <div class="hd-chart" id="areaChart" role="img" aria-label="地区分布环形图"{% if not area_dict %} hidden{% endif %}></div>
+                <p class="hd-chart__fallback" data-chart-fallback="areaChart"{% if area_dict %} hidden{% endif %}>暂无地区分布数据。</p>
+            </div>
+            <div class="hd-legend" id="areaLegend" aria-label="地区分布图例">
+                {% if area_dict %}
+                {% for area, count in area_dict.items() %}
+                <span class="hd-legend__item"><span class="hd-legend__swatch hd-legend__swatch--{{ loop.index0 % 5 }}" aria-hidden="true"></span><span class="hd-legend__text">{{ area }} {{ count }}个 ({{ '%.1f'|format((count / area_total * 100) if area_total else 0) }}%)</span></span>
+                {% endfor %}
+                {% else %}
+                <p class="hd-legend__empty">暂无地区分布数据</p>
+                {% endif %}
+            </div>
+        </article>
+
+        <article class="hd-card hd-chart-card hd-chart-card--eng" aria-labelledby="engChartTitle">
+            <div class="hd-card__head">
+                <div class="hd-card__heading">
+                    <h2 class="hd-card__title" id="engChartTitle"><i class="bi bi-person-workspace" aria-hidden="true"></i> 编制人分布</h2>
+                    <p class="hd-card__sub">按编制人统计有效项目数量与占比。</p>
+                </div>
+                <span class="hd-card__tag">项目占比</span>
+            </div>
+            <div class="hd-card__body">
+                <div class="hd-chart" id="engChart" role="img" aria-label="编制人分布环形图"{% if not eng_dict %} hidden{% endif %}></div>
+                <p class="hd-chart__fallback" data-chart-fallback="engChart"{% if eng_dict %} hidden{% endif %}>暂无编制人分布数据。</p>
+            </div>
+            <div class="hd-legend" id="engLegend" aria-label="编制人分布图例">
+                {% if eng_dict %}
+                {% for eng, count in eng_dict.items() %}
+                <span class="hd-legend__item"><span class="hd-legend__swatch hd-legend__swatch--{{ loop.index0 % 5 }}" aria-hidden="true"></span><span class="hd-legend__text">{{ eng }} {{ count }}个 ({{ '%.1f'|format((count / eng_total * 100) if eng_total else 0) }}%)</span></span>
+                {% endfor %}
+                {% else %}
+                <p class="hd-legend__empty">暂无编制人分布数据</p>
+                {% endif %}
+            </div>
+        </article>
+    </section>
+
+    <section class="hd-card hd-list" aria-labelledby="homeListTitle">
+        <div class="hd-card__head hd-list__head">
+            <div class="hd-card__heading">
+                <h2 class="hd-card__title" id="homeListTitle"><i class="bi bi-clipboard-data" aria-hidden="true"></i> 项目列表</h2>
+                <p class="hd-card__sub">查看有效项目，点击项目名称进入项目工作台。</p>
             </div>
         </div>
 
-        <!-- 分页控件 -->
-        <div id="paginationContainer">
-        {% if projects and projects.total > 0 %}
-        <div class="card-footer">
-            <nav aria-label="Page navigation" class="d-flex justify-content-center">
-                <ul class="pagination mb-0">
-                    <li class="page-item {% if not projects.has_prev %}disabled{% endif %}">
-                        <a class="page-link" href="?page={{ projects.prev_num }}&keyword={{ keyword|urlencode }}">上一页</a>
-                    </li>
-                    {% set current_page = projects.page %}
-                    {% set total_pages = projects.pages %}
-                    {% if total_pages <= 10 %}
-                        {% for p in range(1, total_pages + 1) %}
-                            <li class="page-item {% if p == current_page %}active{% endif %}">
-                                <a class="page-link" href="?page={{ p }}&keyword={{ keyword|urlencode }}">{{ p }}</a>
-                            </li>
-                        {% endfor %}
-                    {% else %}
-                        {% set start = [current_page - 4, 1] | max %}
-                        {% set end = [current_page + 4, total_pages] | min %}
-                        {% if end - start < 8 %}
-                            {% if start == 1 %}
-                                {% set end = [start + 8, total_pages] | min %}
+        <div class="hd-list-toolbar">
+            <form class="hd-search" id="homeSearchForm" method="get" action="/home" role="search" aria-label="搜索项目">
+                <label class="hd-sr-only" for="searchKeyword">搜索项目</label>
+                <div class="hd-search__control">
+                    <i class="bi bi-search" aria-hidden="true"></i>
+                    <input type="search" class="hd-input" id="searchKeyword" name="keyword" value="{{ keyword|default('') }}" placeholder="搜索项目名称、业主单位、编制人等" aria-label="搜索项目" autocomplete="off">
+                </div>
+                <button type="submit" class="hd-btn hd-btn--primary" id="searchBtn"><i class="bi bi-search" aria-hidden="true"></i><span id="searchBtnLabel">搜索</span></button>
+                <button type="button" class="hd-btn hd-btn--outline" id="resetBtn"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> 重置</button>
+            </form>
+            <div class="hd-list-meta">
+                <a href="/export_projects?keyword={{ keyword|urlencode }}" target="_blank" rel="noopener" class="hd-btn hd-btn--outline" id="exportBtn"><i class="bi bi-download" aria-hidden="true"></i> 导出Excel</a>
+                <span class="hd-count-badge" id="totalBadge" aria-live="polite">总数: {{ year_total_value }}</span>
+                <small class="hd-time">时间: <span id="current-time"></span></small>
+            </div>
+        </div>
+
+        <p class="hd-list-message" id="homeListMessage" role="alert" hidden></p>
+
+        <div class="hd-table-scroll" id="homeTableWrap" role="region" aria-label="项目列表，可横向滚动查看全部列" tabindex="0"{% if not has_projects %} hidden{% endif %}>
+            <table class="hd-table">
+                <caption class="hd-sr-only">项目列表，包含项目编号、项目名称、业主单位、总投资、合同金额、合同情况、编制人与开始时间</caption>
+                <colgroup>
+                    <col class="hd-col-id">
+                    <col class="hd-col-name">
+                    <col class="hd-col-owner">
+                    <col class="hd-col-amount">
+                    <col class="hd-col-amount">
+                    <col class="hd-col-status">
+                    <col class="hd-col-engineer">
+                    <col class="hd-col-date">
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th scope="col">项目ID</th>
+                        <th scope="col">项目名称</th>
+                        <th scope="col">业主单位</th>
+                        <th scope="col" class="hd-cell-num">总投资(万元)</th>
+                        <th scope="col" class="hd-cell-num">合同金额(万元)</th>
+                        <th scope="col">合同情况</th>
+                        <th scope="col">编制人</th>
+                        <th scope="col">开始时间</th>
+                    </tr>
+                </thead>
+                <tbody id="projectTbody">
+                    {% if has_projects %}
+                    {% for project in projects.items %}
+                    <tr>
+                        <td><span class="hd-badge hd-badge--id">{{ project.id }}</span></td>
+                        <td>
+                            <a class="hd-project-link" href="/project/detail/{{ project.id }}" title="查看项目详情：{{ project.name or '-' }}">
+                                <i class="bi bi-eye" aria-hidden="true"></i><span class="hd-cell-clamp">{{ project.name or '-' }}</span>
+                            </a>
+                        </td>
+                        <td><span class="hd-cell-clamp hd-cell-owner" title="{{ project.owner or '-' }}">{{ project.owner or '-' }}</span></td>
+                        <td class="hd-cell-num"><strong>{{ project.total_investment if project.total_investment else '-' }}</strong></td>
+                        <td class="hd-cell-num"><strong>{{ project.contract_amount if project.contract_amount else '-' }}</strong></td>
+                        <td>
+                            {% if project.contract_status %}
+                            <span class="hd-badge {% if project.contract_status == '已签订' %}hd-badge--success{% elif project.contract_status == '未签订' %}hd-badge--warning{% else %}hd-badge--neutral{% endif %}">{{ project.contract_status }}</span>
                             {% else %}
-                                {% set start = [end - 8, 1] | max %}
+                            <span class="hd-muted">-</span>
                             {% endif %}
-                        {% endif %}
-                        {% if start > 1 %}
-                            <li class="page-item">
-                                <a class="page-link" href="?page=1&keyword={{ keyword|urlencode }}">1</a>
-                            </li>
-                            {% if start > 2 %}
-                                <li class="page-item disabled"><span class="page-link">...</span></li>
+                        </td>
+                        <td>{{ project.author or '未知' }}</td>
+                        <td>
+                            {% if project.start_date %}
+                            <time class="hd-date" datetime="{{ project.start_date.strftime('%Y-%m-%d') }}">{{ project.start_date.strftime('%Y-%m-%d') }}</time>
+                            {% else %}
+                            <span class="hd-badge hd-badge--warning">未设置</span>
                             {% endif %}
-                        {% endif %}
-                        {% for p in range(start, end + 1) %}
-                            <li class="page-item {% if p == current_page %}active{% endif %}">
-                                <a class="page-link" href="?page={{ p }}&keyword={{ keyword|urlencode }}">{{ p }}</a>
-                            </li>
-                        {% endfor %}
-                        {% if end < total_pages %}
-                            {% if end < total_pages - 1 %}
-                                <li class="page-item disabled"><span class="page-link">...</span></li>
-                            {% endif %}
-                            <li class="page-item">
-                                <a class="page-link" href="?page={{ total_pages }}&keyword={{ keyword|urlencode }}">{{ total_pages }}</a>
-                            </li>
-                        {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
                     {% endif %}
-                    <li class="page-item {% if not projects.has_next %}disabled{% endif %}">
-                        <a class="page-link" href="?page={{ projects.next_num }}&keyword={{ keyword|urlencode }}">下一页</a>
-                    </li>
-                    <li class="page-item disabled"><span class="page-link">共 {{ projects.pages }} 页</span></li>
-                </ul>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="hd-empty" id="homeEmptyNone"{% if has_projects or keyword %} hidden{% endif %}>
+            <span class="hd-empty__icon" aria-hidden="true"><i class="bi bi-folder-x"></i></span>
+            <h3 class="hd-empty__title">暂无项目</h3>
+            <p class="hd-empty__text">当前没有有效项目，新增或导入项目后即可在这里查看经营数据与项目列表。</p>
+            <div class="hd-empty__actions">
+                {% if role == 'visitor' %}
+                <a class="hd-btn hd-btn--outline" href="/my_projects"><i class="bi bi-arrow-left" aria-hidden="true"></i> 返回授权项目</a>
+                {% else %}
+                <a class="hd-btn hd-btn--outline" href="/project/add"><i class="bi bi-plus-lg" aria-hidden="true"></i> 新建项目</a>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="hd-empty" id="homeEmptySearch"{% if has_projects or not keyword %} hidden{% endif %}>
+            <span class="hd-empty__icon" aria-hidden="true"><i class="bi bi-search"></i></span>
+            <h3 class="hd-empty__title">未找到相关项目</h3>
+            <p class="hd-empty__text">没有找到与“<strong id="emptySearchKeyword">{{ keyword|default('') }}</strong>”匹配的项目，可更换关键词或清空搜索后重试。</p>
+            <div class="hd-empty__actions">
+                <a class="hd-btn hd-btn--outline" href="/home" data-home-reset><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> 清空搜索</a>
+            </div>
+        </div>
+
+        <div id="paginationContainer"{% if not (projects and projects.total > 0 and projects.pages > 1) %} hidden{% endif %}>
+            {% if projects and projects.total > 0 and projects.pages > 1 %}
+            {% set page_items = [] %}
+            {% if total_pages <= 10 %}
+                {% for p in range(1, total_pages + 1) %}
+                    {% set _ = page_items.append(p) %}
+                {% endfor %}
+            {% else %}
+                {% set start = [current_page - 4, 1] | max %}
+                {% set end = [current_page + 4, total_pages] | min %}
+                {% if end - start < 8 %}
+                    {% if start == 1 %}
+                        {% set end = [start + 8, total_pages] | min %}
+                    {% else %}
+                        {% set start = [end - 8, 1] | max %}
+                    {% endif %}
+                {% endif %}
+                {% if start > 1 %}
+                    {% set _ = page_items.append(1) %}
+                    {% if start > 2 %}
+                        {% set _ = page_items.append('...') %}
+                    {% endif %}
+                {% endif %}
+                {% for p in range(start, end + 1) %}
+                    {% set _ = page_items.append(p) %}
+                {% endfor %}
+                {% if end < total_pages %}
+                    {% if end < total_pages - 1 %}
+                        {% set _ = page_items.append('...') %}
+                    {% endif %}
+                    {% set _ = page_items.append(total_pages) %}
+                {% endif %}
+            {% endif %}
+            <nav class="hd-pagination" aria-label="项目列表分页">
+                <span class="hd-pagination__info">第 {{ current_page }} / {{ total_pages }} 页 · 共 {{ projects.total }} 个项目</span>
+                <div class="hd-pagination__controls">
+                    {% if projects.has_prev %}
+                    <a class="hd-page-btn" href="?page={{ projects.prev_num }}&keyword={{ keyword|urlencode }}" data-page="{{ projects.prev_num }}" aria-label="上一页">上一页</a>
+                    {% else %}
+                    <button type="button" class="hd-page-btn is-disabled" disabled title="已是第一页">上一页</button>
+                    {% endif %}
+                    {% for p in page_items %}
+                        {% if p == '...' %}
+                        <span class="hd-page-ellipsis" aria-hidden="true">…</span>
+                        {% elif p == current_page %}
+                        <a class="hd-page-btn is-current" href="?page={{ p }}&keyword={{ keyword|urlencode }}" data-page="{{ p }}" aria-current="page" aria-label="第 {{ p }} 页，当前页">{{ p }}</a>
+                        {% else %}
+                        <a class="hd-page-btn" href="?page={{ p }}&keyword={{ keyword|urlencode }}" data-page="{{ p }}" aria-label="第 {{ p }} 页">{{ p }}</a>
+                        {% endif %}
+                    {% endfor %}
+                    {% if projects.has_next %}
+                    <a class="hd-page-btn" href="?page={{ projects.next_num }}&keyword={{ keyword|urlencode }}" data-page="{{ projects.next_num }}" aria-label="下一页">下一页</a>
+                    {% else %}
+                    <button type="button" class="hd-page-btn is-disabled" disabled title="已是最后一页">下一页</button>
+                    {% endif %}
+                </div>
             </nav>
+            {% endif %}
         </div>
-        {% endif %}
-        </div>
-    </div>
+    </section>
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-    var currentPage = {{ page|default(1) }};
-    var currentKeyword = '{{ keyword|default('') }}';
-
-    function resetSearch() {
-        document.getElementById('searchKeyword').value = '';
-        doSearch(1);
-    }
-
-    function doSearch(page) {
-        var kw = document.getElementById('searchKeyword').value.trim();
-        var params = new URLSearchParams({ context: 'index', page: page, per_page: 20, keyword: kw });
-        currentKeyword = kw;
-        currentPage = page;
-
-        var btn = document.getElementById('searchBtn');
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-        btn.disabled = true;
-
-        fetch('/api/projects/search?' + params.toString())
-            .then(function(r) { return r.json(); })
-            .then(function(d) {
-                if (!d.success) return;
-                renderIndexRows(d.rows);
-                renderPagination(d.pagination);
-                document.getElementById('totalBadge').textContent = '总数: ' + d.pagination.total;
-                document.getElementById('exportBtn').href = '/export_projects?keyword=' + encodeURIComponent(kw);
-                if (history.pushState) {
-                    var url = '/' + (kw ? '?keyword=' + encodeURIComponent(kw) + (page > 1 ? '&page=' + page : '') : (page > 1 ? '?page=' + page : ''));
-                    history.pushState({page: page, keyword: kw}, '', url);
-                }
-            })
-            .catch(function(e) { console.error(e); })
-            .finally(function() {
-                btn.innerHTML = '搜索';
-                btn.disabled = false;
-            });
-    }
-
-    function renderIndexRows(rows) {
-        var tbody = document.getElementById('projectTbody');
-        if (rows.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-5 text-muted"><i class="bi bi-folder-x fs-1 d-block mb-3"></i>暂无项目数据' + (currentKeyword ? '<br><small class="text-danger">未找到 "' + currentKeyword + '" 相关项目</small>' : '') + '</td></tr>';
-            return;
-        }
-        var html = '';
-        for (var i = 0; i < rows.length; i++) {
-            var r = rows[i];
-            var statusClass = 'bg-secondary';
-            if (r.contract_status === '已签订') statusClass = 'bg-success';
-            else if (r.contract_status === '未签订') statusClass = 'bg-warning';
-            html += '<tr>' +
-                '<td><span class="badge bg-primary">' + r.id + '</span></td>' +
-                '<td><a href="/project/detail/' + r.id + '" class="project-name-link" title="点击查看项目详情"><i class="bi bi-eye me-1"></i>' + escapeHtml(r.name).substring(0, 20) + '</a></td>' +
-                '<td>' + escapeHtml(r.owner).substring(0, 15) + '</td>' +
-                '<td><strong>' + escapeHtml(r.total_investment) + '</strong></td>' +
-                '<td><strong>' + escapeHtml(r.contract_amount) + '</strong></td>' +
-                '<td><span class="badge ' + statusClass + '">' + (r.contract_status || '<span class="text-muted">-</span>') + '</span></td>' +
-                '<td>' + escapeHtml(r.engineer_name) + '</td>' +
-                '<td><span class="text-primary fw-bold">' + (r.start_date || '<span class="text-warning">未设置</span>') + '</span></td>' +
-                '</tr>';
-        }
-        tbody.innerHTML = html;
-    }
-
-    function renderPagination(pg) {
-        var container = document.getElementById('paginationContainer');
-        if (pg.total_pages <= 1) { container.innerHTML = ''; return; }
-
-        var current = pg.current_page;
-        var total = pg.total_pages;
-        var pages = [];
-
-        if (total <= 10) {
-            // 总页数 <= 10，显示所有页码
-            for (var i = 1; i <= total; i++) {
-                pages.push(i);
-            }
-        } else {
-            // 总页数 > 10，显示当前页附近的页码
-            var start = Math.max(1, current - 4);
-            var end = Math.min(total, current + 4);
-
-            // 确保显示至少 9 个页码
-            if (end - start < 8) {
-                if (start === 1) {
-                    end = Math.min(total, start + 8);
-                } else {
-                    start = Math.max(1, end - 8);
-                }
-            }
-
-            // 添加第一页和省略号
-            if (start > 1) {
-                pages.push(1);
-                if (start > 2) {
-                    pages.push('...');
-                }
-            }
-
-            // 添加中间页码
-            for (var i = start; i <= end; i++) {
-                pages.push(i);
-            }
-
-            // 添加省略号和最后一页
-            if (end < total) {
-                if (end < total - 1) {
-                    pages.push('...');
-                }
-                pages.push(total);
-            }
-        }
-
-        var html = '<div class="card-footer"><nav class="d-flex justify-content-center"><ul class="pagination mb-0">';
-        html += '<li class="page-item' + (!pg.has_prev ? ' disabled' : '') + '">';
-        html += '<a class="page-link" href="javascript:void(0)" onclick="doSearch(' + pg.prev_num + ')">上一页</a></li>';
-
-        for (var i = 0; i < pages.length; i++) {
-            if (pages[i] === '...') {
-                html += '<li class="page-item disabled"><span class="page-link">...</span></li>';
-            } else if (pages[i] === current) {
-                html += '<li class="page-item active"><span class="page-link">' + pages[i] + '</span></li>';
-            } else {
-                html += '<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="doSearch(' + pages[i] + ')">' + pages[i] + '</a></li>';
-            }
-        }
-
-        html += '<li class="page-item' + (!pg.has_next ? ' disabled' : '') + '">';
-        html += '<a class="page-link" href="javascript:void(0)" onclick="doSearch(' + pg.next_num + ')">下一页</a></li>';
-        html += '<li class="page-item disabled"><span class="page-link">共 ' + pg.total_pages + ' 页</span></li>';
-        html += '</ul></nav></div>';
-        container.innerHTML = html;
-    }
-
-    function escapeHtml(str) {
-        var div = document.createElement('div');
-        div.textContent = str || '-';
-        return div.innerHTML;
-    }
-
-    document.getElementById('searchBtn').addEventListener('click', function() { doSearch(1); });
-    document.getElementById('resetBtn').addEventListener('click', resetSearch);
-    document.getElementById('searchKeyword').addEventListener('keydown', function(e) { if (e.key === 'Enter') doSearch(1); });
-
-    window.addEventListener('popstate', function(e) {
-        if (e.state) {
-            document.getElementById('searchKeyword').value = e.state.keyword || '';
-            doSearch(e.state.page || 1);
-        }
-    });
-
-    function updateCurrentTime() {
-        const now = new Date();
-        const el = document.getElementById('current-time');
-        if (el) el.textContent = now.toLocaleTimeString();
-    }
-    setInterval(updateCurrentTime, 1000);
-
-    // 计算最近一个月的项目数量
-    function calculateRecentMonthCount() {
-        const monthData = {{ month_data|tojson }};
-        if (monthData.length > 0) {
-            const recentMonthCount = monthData[monthData.length - 1];
-            document.getElementById('recent-month-count').textContent = recentMonthCount;
-        }
-    }
-
-    // ECharts 图表初始化
-    document.addEventListener('DOMContentLoaded', function() {
-        // Chart theme colors
-        const textColor = '#5a6b7a';
-        const splitLineColor = 'rgba(0,0,0,0.06)';
-
-        const monthChart = echarts.init(document.getElementById('monthChart'));
-        const areaChart = echarts.init(document.getElementById('areaChart'));
-        const engChart = echarts.init(document.getElementById('engChart'));
-
-        // 月度柱状图
-        const monthLabels = {{ month_labels|tojson }};
-        const monthData = {{ month_data|tojson }};
-
-        monthChart.setOption({
-            tooltip: {
-                trigger: 'axis',
-                backgroundColor: 'rgba(255,255,255,0.95)',
-                borderColor: 'rgba(0,184,148,0.3)',
-                textStyle: { color: '#1a2332' },
-                formatter: function(params) {
-                    return params[0].name + '<br/>项目数量: <strong style="color:#00b894">' + params[0].value + '</strong>';
-                }
-            },
-            xAxis: {
-                type: 'category',
-                data: monthLabels,
-                axisLabel: { rotate: 45, fontSize: 10, interval: 0, color: textColor },
-                axisLine: { lineStyle: { color: splitLineColor } },
-                axisTick: { alignWithLabel: true }
-            },
-            yAxis: {
-                type: 'value',
-                min: 0,
-                name: '项目数量',
-                nameTextStyle: { fontSize: 12, color: textColor },
-                axisLabel: { color: textColor },
-                splitLine: { lineStyle: { color: splitLineColor } }
-            },
-            series: [{
-                name: '项目数量',
-                type: 'bar',
-                data: monthData,
-                itemStyle: {
-                    color: function(params) {
-                        var colorList = [
-                            '#00b894', '#009d7a', '#00a884', '#009874',
-                            '#008864', '#007854', '#006844', '#005834',
-                            '#00b894', '#009d7a', '#00a884', '#009874'
-                        ];
-                        return colorList[params.dataIndex] || '#00b894';
-                    },
-                    borderRadius: [4, 4, 0, 0]
-                },
-                emphasis: {
-                    itemStyle: {
-                        color: '#00eabb',
-                        shadowBlur: 10,
-                        shadowColor: 'rgba(0, 184, 148, 0.4)'
-                    }
-                },
-                label: { show: true, position: 'top', fontSize: 10, color: textColor }
-            }],
-            grid: { left: '10%', right: '5%', bottom: '20%', top: '15%', containLabel: true },
-            title: {
-                text: '最近12个月项目统计',
-                subtext: '按项目开始时间统计',
-                left: 'center',
-                textStyle: { fontSize: 14, fontWeight: 'bold', color: '#1a2332' },
-                subtextStyle: { color: textColor }
-            },
-            toolbox: {
-                feature: { saveAsImage: { title: '保存图片', pixelRatio: 2 } },
-                iconStyle: { borderColor: textColor }
-            }
-        });
-
-        // 地区分布 (圆环)
-        const areaData = [];
-        {% for area, count in area_dict.items() %}
-        areaData.push({ name: '{{ area }}', value: {{ count }} });
-        {% endfor %}
-
-        const areaTotal = areaData.reduce((sum, item) => sum + item.value, 0);
-        const areaLegend = document.getElementById('areaLegend');
-        areaLegend.innerHTML = '';
-        areaLegend.style.display = 'flex';
-        areaLegend.style.flexWrap = 'wrap';
-        areaLegend.style.gap = '8px';
-        const areaColors = ['#00d4aa', '#3b82f6', '#a78bfa', '#f0a500', '#ff6b6b'];
-        areaData.forEach((item, index) => {
-            const percentage = areaTotal > 0 ? (item.value / areaTotal * 100).toFixed(1) : 0;
-            const legendItem = document.createElement('div');
-            legendItem.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;color:#5a6b7a;';
-            const colorBox = document.createElement('div');
-            colorBox.style.cssText = `width:10px;height:10px;background:${areaColors[index % areaColors.length]};border-radius:2px;`;
-            legendItem.appendChild(colorBox);
-            legendItem.appendChild(document.createTextNode(`${item.name} ${item.value}个 (${percentage}%)`));
-            areaLegend.appendChild(legendItem);
-        });
-
-        areaChart.setOption({
-            tooltip: {
-                trigger: 'item',
-                backgroundColor: 'rgba(255,255,255,0.95)',
-                borderColor: 'rgba(0,184,148,0.3)',
-                textStyle: { color: '#1a2332' },
-                formatter: '{a} <br/>{b}: {c} ({d}%)'
-            },
-            series: [{
-                name: '地区分布',
-                type: 'pie',
-                radius: ['40%', '70%'],
-                avoidLabelOverlap: false,
-                label: { show: false },
-                emphasis: { label: { show: true, fontSize: '14', color: '#1a2332' } },
-                data: areaData
-            }],
-            color: areaColors
-        });
-
-        // 编制人分布 (圆环)
-        const engData = [];
-        {% for eng, count in eng_dict.items() %}
-        engData.push({ name: '{{ eng }}', value: {{ count }} });
-        {% endfor %}
-
-        const engTotal = engData.reduce((sum, item) => sum + item.value, 0);
-        const engLegend = document.getElementById('engLegend');
-        engLegend.innerHTML = '';
-        engLegend.style.display = 'flex';
-        engLegend.style.flexWrap = 'wrap';
-        engLegend.style.gap = '8px';
-        const engColors = ['#f0a500', '#ff9800', '#e65100', '#ff6b6b', '#a78bfa'];
-        engData.forEach((item, index) => {
-            const percentage = engTotal > 0 ? (item.value / engTotal * 100).toFixed(1) : 0;
-            const legendItem = document.createElement('div');
-            legendItem.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;color:#5a6b7a;';
-            const colorBox = document.createElement('div');
-            colorBox.style.cssText = `width:10px;height:10px;background:${engColors[index % engColors.length]};border-radius:2px;`;
-            legendItem.appendChild(colorBox);
-            legendItem.appendChild(document.createTextNode(`${item.name} ${item.value}个 (${percentage}%)`));
-            engLegend.appendChild(legendItem);
-        });
-
-        engChart.setOption({
-            tooltip: {
-                trigger: 'item',
-                backgroundColor: 'rgba(255,255,255,0.95)',
-                borderColor: 'rgba(212,148,0,0.3)',
-                textStyle: { color: '#1a2332' },
-                formatter: '{a} <br/>{b}: {c} ({d}%)'
-            },
-            series: [{
-                name: '编制人分布',
-                type: 'pie',
-                radius: ['40%', '70%'],
-                avoidLabelOverlap: false,
-                label: { show: false },
-                emphasis: { label: { show: true, fontSize: '14', color: '#1a2332' } },
-                data: engData
-            }],
-            color: engColors
-        });
-
-        calculateRecentMonthCount();
-        updateCurrentTime();
-
-        window.addEventListener('resize', function() {
-            monthChart.resize();
-            areaChart.resize();
-            engChart.resize();
-        });
-    });
-</script>
+{% set home_data = {
+    'month_labels': month_labels|default([]),
+    'month_data': month_data|default([]),
+    'area_dict': area_dict|default({}),
+    'eng_dict': eng_dict|default({}),
+    'year_total': year_total|default(0),
+    'keyword': keyword|default(''),
+    'role': role|default(''),
+    'page': page|default(1)
+} %}
+<script type="application/json" id="homeData">{{ home_data|tojson }}</script>
+<script src="{{ url_for('static', filename='js/home_dashboard.js') }}?v=20261223"></script>
 {% endblock %}
