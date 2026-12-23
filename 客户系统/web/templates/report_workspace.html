@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+{% set rw_can_edit = can_edit|default(false) %}
+{% set rw_is_owner = is_owner|default(false) %}
+{% set rw_can_review = (role == 'admin') or rw_is_owner %}
+
+{% block title %}{{ p.name }} · 报告编制{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/report_workspace.css') }}?v=20261223">
+{% endblock %}
+
+{% block content %}
+<div class="rw-page">
+    <header class="rw-topbar">
+        <nav class="rw-breadcrumb" aria-label="面包屑导航">
+            <a class="rw-back" href="/project/detail/{{ p.id }}#reportCard">← 项目工作台</a>
+            <span class="rw-sep" aria-hidden="true">/</span>
+            <a href="/project/detail/{{ p.id }}#reportCard">{{ p.name }}</a>
+            <span class="rw-sep" aria-hidden="true">/</span>
+            <span aria-current="page">报告编制</span>
+        </nav>
+
+        <div class="rw-topbar-row">
+            <div class="rw-report-picker">
+                <label for="rwReportSelect" class="rw-label">当前报告</label>
+                <select id="rwReportSelect" class="rw-select"></select>
+                {% if rw_can_edit %}
+                <button id="rwNewReportBtn" type="button" class="rw-btn rw-btn-primary" aria-expanded="false" aria-controls="rwCreateForm">新建报告</button>
+                {% endif %}
+            </div>
+            <div class="rw-report-meta" aria-label="报告状态">
+                <span class="rw-muted">报告状态</span>
+                <span id="rwReportStatus" class="rw-badge" data-tone="neutral">加载中…</span>
+                <span id="rwReportVersion" class="rw-muted rw-small"></span>
+                {% if rw_can_edit %}
+                <span class="rw-advance" id="rwAdvanceWrap">
+                    <button id="rwAdvanceBtn" type="button" class="rw-btn rw-btn-outline" aria-haspopup="menu" aria-expanded="false" aria-controls="rwAdvanceMenu" disabled>推进下一阶段</button>
+                    <span id="rwAdvanceMenu" class="rw-menu" role="menu" aria-label="可推进的报告状态" hidden></span>
+                </span>
+                {% endif %}
+            </div>
+        </div>
+
+        {% if rw_can_edit %}
+        <form id="rwCreateForm" class="rw-create-form" hidden novalidate>
+            <div class="rw-field">
+                <label for="rwCreateName" class="rw-label">报告名称 <span class="rw-required">必填</span></label>
+                <input id="rwCreateName" name="report_name" type="text" class="rw-input" maxlength="120" autocomplete="off" aria-describedby="rwCreateError">
+            </div>
+            <div class="rw-field">
+                <label for="rwCreateTemplate" class="rw-label">大纲模板</label>
+                <select id="rwCreateTemplate" name="template_type" class="rw-select">
+                    <option value="government">304号·政府投资项目大纲</option>
+                    <option value="enterprise">304号·企业投资项目大纲</option>
+                </select>
+            </div>
+            <div class="rw-form-actions">
+                <button type="submit" id="rwCreateSubmit" class="rw-btn rw-btn-primary">创建报告</button>
+                <button type="button" id="rwCreateCancel" class="rw-btn rw-btn-ghost">取消</button>
+            </div>
+            <p id="rwCreateError" class="rw-inline-error" role="alert" hidden></p>
+            <p class="rw-muted rw-small rw-form-note">创建后系统会按 304 号大纲自动生成章节，可再逐章起草与审核。</p>
+        </form>
+        {% endif %}
+
+        <div id="rwGlobalError" class="rw-alert" role="alert" hidden></div>
+        <div id="rwReportMsg" class="rw-inline-msg" role="status" aria-live="polite" hidden></div>
+    </header>
+
+    <div class="rw-layout">
+        <aside class="rw-outline" aria-label="章节大纲">
+            <div class="rw-outline-head">
+                <div>
+                    <h2 class="rw-panel-title">章节</h2>
+                    <p id="rwOutlineProgress" class="rw-muted rw-small" role="status">正在加载…</p>
+                </div>
+                <button id="rwOutlineToggle" type="button" class="rw-btn rw-btn-outline rw-btn-sm rw-outline-toggle" aria-expanded="true" aria-controls="rwOutlineBody">
+                    <span id="rwOutlineToggleText">收起章节</span>
+                </button>
+            </div>
+            <div id="rwOutlineBody" class="rw-outline-body">
+                <div class="rw-chips" role="group" aria-label="按状态筛选章节">
+                    <button type="button" class="rw-chip is-active" data-filter="all" aria-pressed="true">全部</button>
+                    <button type="button" class="rw-chip" data-filter="todo" aria-pressed="false">待办</button>
+                    <button type="button" class="rw-chip" data-filter="review" aria-pressed="false">待审核</button>
+                    <button type="button" class="rw-chip" data-filter="reviewed" aria-pressed="false">已审核</button>
+                </div>
+                <div id="rwOutline" class="rw-outline-list">
+                    <p class="rw-empty-note">正在加载报告…</p>
+                </div>
+            </div>
+        </aside>
+
+        <section class="rw-editor" aria-label="章节正文">
+            <div id="rwSectionEmpty" class="rw-empty rw-empty-center">
+                <p class="rw-empty-title">请选择左侧章节</p>
+                <p class="rw-muted">从左侧大纲选择章节后，在此查看正文与版本、编辑内容或送审。</p>
+            </div>
+
+            <div id="rwSectionPane" hidden>
+                <header class="rw-editor-head">
+                    <div class="rw-heading-main">
+                        <p id="rwSectionCrumb" class="rw-eyebrow"></p>
+                        <h2 id="rwSectionTitle" class="rw-section-title" tabindex="-1"></h2>
+                    </div>
+                    <div class="rw-heading-side">
+                        <span id="rwSectionStatus" class="rw-badge" data-tone="neutral"></span>
+                        <span id="rwLockedHint" class="rw-muted rw-small" hidden>已锁定章节不可编辑或送审</span>
+                        <button id="rwSendBtn" type="button" class="rw-btn rw-btn-outline" hidden>送审</button>
+                        <button id="rwEditBtn" type="button" class="rw-btn rw-btn-outline" hidden>编辑</button>
+                    </div>
+                </header>
+
+                <div id="rwSectionMsg" class="rw-inline-msg" role="status" aria-live="polite" hidden></div>
+
+                <div id="rwVersionBar" class="rw-version-bar" hidden>
+                    <label for="rwVersionSelect" class="rw-label">版本</label>
+                    <select id="rwVersionSelect" class="rw-select rw-select-sm"></select>
+                    <span id="rwVersionFlag" class="rw-badge" data-tone="neutral"></span>
+                    <span id="rwVersionMeta" class="rw-muted rw-small"></span>
+                </div>
+
+                <div id="rwReader" class="rw-reader" tabindex="0" aria-label="章节正文" hidden>
+                    <pre id="rwContent" class="rw-content"></pre>
+                </div>
+
+                <div id="rwNoVersion" class="rw-empty" hidden>
+                    <p class="rw-empty-title">本章节还没有正文版本</p>
+                    <p id="rwNoVersionHint" class="rw-muted"></p>
+                </div>
+
+                <form id="rwEditForm" class="rw-edit-form" hidden novalidate>
+                    <div class="rw-field">
+                        <label for="rwEditContent" class="rw-label">正文（Markdown）</label>
+                        <textarea id="rwEditContent" class="rw-textarea" spellcheck="false" aria-describedby="rwEditHint rwEditError"></textarea>
+                        <p id="rwEditHint" class="rw-muted rw-small">保存后会生成一个新版本，不会覆盖历史版本；来源引用沿用当前版本。按 Ctrl/⌘ + Enter 可保存。</p>
+                    </div>
+                    <div class="rw-field">
+                        <label for="rwEditSummary" class="rw-label">修改说明（可选）</label>
+                        <input id="rwEditSummary" type="text" class="rw-input" maxlength="300" autocomplete="off">
+                    </div>
+                    <p id="rwEditError" class="rw-inline-error" role="alert" hidden></p>
+                    <div class="rw-form-actions">
+                        <button type="submit" id="rwSaveBtn" class="rw-btn rw-btn-primary">保存为新版本</button>
+                        <button type="button" id="rwEditCancel" class="rw-btn rw-btn-ghost">取消</button>
+                    </div>
+                </form>
+            </div>
+        </section>
+
+        <aside class="rw-context" aria-label="情境面板">
+            <div class="rw-tabs" role="tablist" aria-label="报告情境面板">
+                <button type="button" role="tab" id="rwTabReview" class="rw-tab is-active" aria-selected="true" aria-controls="rwPanelReview" tabindex="0">审核</button>
+                <button type="button" role="tab" id="rwTabAi" class="rw-tab" aria-selected="false" aria-controls="rwPanelAi" tabindex="-1">AI 助手</button>
+                <button type="button" role="tab" id="rwTabOutput" class="rw-tab" aria-selected="false" aria-controls="rwPanelOutput" tabindex="-1">成果与跟进</button>
+            </div>
+
+            <div role="tabpanel" id="rwPanelReview" aria-labelledby="rwTabReview" class="rw-tabpanel" tabindex="0">
+                <div id="rwReviewBody" class="rw-panel-body">
+                    <p class="rw-empty-note">请选择左侧章节后查看审核信息。</p>
+                </div>
+            </div>
+
+            <div role="tabpanel" id="rwPanelAi" aria-labelledby="rwTabAi" class="rw-tabpanel" tabindex="0" hidden>
+                <div class="rw-panel-body">
+                    <section class="rw-ai-block" aria-labelledby="rwDraftHeading">
+                        <h3 id="rwDraftHeading" class="rw-subtitle">起草本章</h3>
+                        <p class="rw-muted rw-small">AI 结合项目资料与已确认事实起草当前章节，结果写入章节新版本作为草稿，仍需人工审核。</p>
+                        {% if rw_can_edit %}
+                        <button id="rwDraftBtn" type="button" class="rw-btn rw-btn-accent" disabled>AI 起草本章</button>
+                        {% else %}
+                        <p class="rw-note">仅管理员或项目负责人可发起 AI 起草与质量审查。</p>
+                        {% endif %}
+                        <p id="rwDraftHint" class="rw-muted rw-small"></p>
+                        <div id="rwDraftJob" class="rw-job" aria-live="polite"></div>
+                        <div id="rwDraftOutcome" class="rw-job" aria-live="polite"></div>
+                    </section>
+
+                    <hr class="rw-rule">
+
+                    <section class="rw-ai-block" aria-labelledby="rwQualityHeading">
+                        <h3 id="rwQualityHeading" class="rw-subtitle">全篇质量审查</h3>
+                        <p class="rw-muted rw-small">从全篇一致性、引用与章节覆盖角度检查当前报告，输出问题清单与修改建议。</p>
+                        {% if rw_can_edit %}
+                        <button id="rwQualityBtn" type="button" class="rw-btn rw-btn-accent" disabled>质量审查（全篇）</button>
+                        {% endif %}
+                        <div id="rwQualityJob" class="rw-job" aria-live="polite"></div>
+                        <div id="rwQualityResult" class="rw-quality" hidden></div>
+                    </section>
+
+                    <hr class="rw-rule">
+
+                    <section class="rw-ai-block" aria-labelledby="rwRecentHeading">
+                        <h3 id="rwRecentHeading" class="rw-subtitle">最近任务</h3>
+                        <p class="rw-muted rw-small">报告中最近的 AI 起草与质量审查任务，点击可查看状态或结果。</p>
+                        <ul id="rwRecentTasks" class="rw-task-list"></ul>
+                        <p id="rwRecentEmpty" class="rw-muted rw-small">加载中…</p>
+                    </section>
+                </div>
+            </div>
+
+            <div role="tabpanel" id="rwPanelOutput" aria-labelledby="rwTabOutput" class="rw-tabpanel" tabindex="0" hidden>
+                <div class="rw-panel-body">
+                    <section aria-labelledby="rwDeliverableHeading">
+                        <div class="rw-block-head">
+                            <h3 id="rwDeliverableHeading" class="rw-subtitle">正式成果</h3>
+                            <div class="rw-btn-row">
+                                <button id="rwConsistencyBtn" type="button" class="rw-btn rw-btn-outline rw-btn-sm">生成前检查</button>
+                                {% if rw_can_edit %}
+                                <button id="rwGenerateBtn" type="button" class="rw-btn rw-btn-primary rw-btn-sm">生成 Word 成果</button>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <p class="rw-muted rw-small">生成前会检查章节审核、来源引用与数据依赖；生成的 Word 为正式成果，可转 PDF、归档或废止。</p>
+                        <div id="rwDeliverableMsg" class="rw-inline-msg" role="status" aria-live="polite" hidden></div>
+                        <div id="rwConsistencyBox" class="rw-checkbox" hidden></div>
+                        <div id="rwDeliverables" class="rw-deliverables">
+                            <p class="rw-empty-note">加载中…</p>
+                        </div>
+                    </section>
+
+                    <hr class="rw-rule">
+
+                    <section aria-labelledby="rwFollowupHeading">
+                        <div class="rw-block-head">
+                            <h3 id="rwFollowupHeading" class="rw-subtitle">跟进</h3>
+                            <button id="rwFollowupRefresh" type="button" class="rw-linkbtn">刷新</button>
+                        </div>
+                        <p class="rw-muted rw-small">定时跟进只读取业务记录与项目文件，不会修改审批、合同、应收款或回款状态。</p>
+                        <div id="rwFollowupMsg" class="rw-inline-msg" role="status" aria-live="polite" hidden></div>
+                        <div id="rwFollowups" class="rw-followups">
+                            <p class="rw-empty-note">加载中…</p>
+                        </div>
+                    </section>
+                </div>
+            </div>
+        </aside>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+window.REPORT_WORKSPACE = {{ {
+    'projectId': p.id,
+    'initialReportId': initial_report_id if initial_report_id is defined else none,
+    'role': role if role is defined else '',
+    'isOwner': rw_is_owner,
+    'canEdit': rw_can_edit,
+    'canReview': rw_can_review
+}|tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/report_workspace.js') }}?v=20261223"></script>
+{% endblock %}
