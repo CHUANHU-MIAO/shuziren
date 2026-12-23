@@ -1,0 +1,12 @@
+{
+  "name": "xmglxtv5-offline-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "仓库内离线 E2E 冒烟测试（dev-only；使用 playwright-core + 系统 Edge/Chrome，不下载浏览器、不进入生产依赖）",
+  "scripts": {
+    "e2e": "node run_smoke.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}
