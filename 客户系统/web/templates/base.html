@@ -15,7 +15,18 @@
     <!-- 顶部导航栏 -->
     <nav class="navbar navbar-expand-lg navbar-dark sticky-top">
         <div class="container">
-            <a class="navbar-brand" href="{{ url_for('projects.index') }}">
+            {# 部分路由未显式传 active_page（/home、/my_projects、/admin/*），用 request.endpoint 兜底当前页高亮 #}
+            {% set current_endpoint = request.endpoint %}
+            {% set brand_url = '/my_projects' if role in ('engineer', 'visitor') else url_for('projects.index') %}
+            {% set home_active = active_page == 'home' or current_endpoint == 'projects.index' %}
+            {% set my_active = active_page == 'my' or current_endpoint == 'projects.my_projects' %}
+            {% set admin_projects_active = active_page == 'admin_projects' or current_endpoint == 'admin.projects' %}
+            {% set trash_active = active_page == 'trash' or current_endpoint == 'admin.trash' %}
+            {% set users_active = active_page == 'users' or current_endpoint == 'admin.users' %}
+            {% set operations_active = active_page == 'operations' or current_endpoint == 'admin.operations' %}
+            {% set seal_active = active_page == 'seal' or current_endpoint == 'seal.index' %}
+            {% set database_active = active_page == 'database' or current_endpoint == 'admin.database' %}
+            <a class="navbar-brand" href="{{ brand_url }}">
                 <i class="bi bi-building"></i> 项目管理系统
                 {% if system_version %}<small class="ms-1" style="font-size:0.6em;opacity:0.7;">{{ system_version }}</small>{% endif %}
             </a>
@@ -24,42 +35,37 @@
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav me-auto">
+                    {% if role == 'admin' %}
                     <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'home' %}active{% endif %}" href="{{ url_for('projects.index') }}">
-                            <i class="bi bi-house-door"></i> 首页
-                        </a>
-                    </li>
-                    {% if role != 'visitor' %}
-                    <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'add' %}active{% endif %}" href="/project/add">
-                            <i class="bi bi-plus-circle"></i> 新增项目
+                        <a class="nav-link {% if home_active %}active{% endif %}" href="{{ url_for('projects.index') }}"{% if home_active %} aria-current="page"{% endif %}>
+                            <i class="bi bi-graph-up"></i> 经营总览
                         </a>
                     </li>
                     {% endif %}
                     <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'my' %}active{% endif %}" href="/my_projects">
-                            <i class="bi bi-list-task"></i> 我的项目
+                        <a class="nav-link {% if my_active %}active{% endif %}" href="/my_projects"{% if my_active %} aria-current="page"{% endif %}>
+                            <i class="bi bi-list-task"></i> {% if role == 'engineer' %}我的工作{% elif role == 'admin' %}项目档案{% elif role == 'visitor' %}授权项目{% else %}我的项目{% endif %}
                         </a>
                     </li>
                     {% if role == 'admin' %}
                     <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'admin_projects' %}active{% endif %}" href="/admin/projects">
+                        <a class="nav-link {% if admin_projects_active %}active{% endif %}" href="/admin/projects"{% if admin_projects_active %} aria-current="page"{% endif %}>
                             <i class="bi bi-kanban"></i> 项目管理
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'trash' %}active{% endif %}" href="/admin/projects/trash">
+                        <a class="nav-link {% if trash_active %}active{% endif %}" href="/admin/projects/trash"{% if trash_active %} aria-current="page"{% endif %}>
                             <i class="bi bi-recycle"></i> 回收站
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'users' %}active{% endif %}" href="/admin/users">
+                        <a class="nav-link {% if users_active %}active{% endif %}" href="/admin/users"{% if users_active %} aria-current="page"{% endif %}>
                             <i class="bi bi-people"></i> 人员管理
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'operations' %}active{% endif %}" href="/admin/operations">
-                            <i class="bi bi-graph-up-arrow"></i> 经营管理
+                        <a class="nav-link {% if operations_active %}active{% endif %}" href="/admin/operations"{% if operations_active %} aria-current="page"{% endif %}>
+                            <i class="bi bi-graph-up-arrow"></i> 运营管理
                         </a>
                     </li>
                     {% endif %}
@@ -67,14 +73,14 @@
                 <ul class="navbar-nav">
                     {% if current_user.is_authenticated and role != 'visitor' %}
                     <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'seal' %}active{% endif %}" href="{{ url_for('seal.index') }}">
+                        <a class="nav-link {% if seal_active %}active{% endif %}" href="{{ url_for('seal.index') }}"{% if seal_active %} aria-current="page"{% endif %}>
                             <i class="bi bi-patch-check"></i> 签章
                         </a>
                     </li>
                     {% endif %}
                     <li class="nav-item">
-                        <a class="nav-link {% if active_page == 'database' %}active{% endif %}" href="/admin/database">
-                            <i class="bi bi-database"></i> 常用文件
+                        <a class="nav-link {% if database_active %}active{% endif %}" href="/admin/database"{% if database_active %} aria-current="page"{% endif %}>
+                            <i class="bi bi-database"></i> 标准文件库
                         </a>
                     </li>
                     {% block nav_right %}
