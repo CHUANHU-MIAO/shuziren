@@ -1,0 +1,904 @@
+/* ========================================
+   F3c-1 签章页 / seal 页面样式
+   作用域：.sealp-page 及其内部 .sealp- 组件；不修改 style.css / ui.css / base.html。
+   设计令牌（UI-001）：深海军蓝主色 + 蓝色焦点/链接 + 绿色进度/成功 + 中性表面。
+   ======================================== */
+
+.sealp-page {
+    --sealp-primary: #1E3A5F;
+    --sealp-primary-strong: #162C48;
+    --sealp-primary-soft: #EAF0F7;
+    --sealp-secondary: #2563EB;
+    --sealp-secondary-strong: #1D4ED8;
+    --sealp-secondary-soft: #EFF6FF;
+    --sealp-secondary-border: #BFDBFE;
+    --sealp-accent: #059669;
+    --sealp-accent-strong: #047857;
+    --sealp-success-soft: #ECFDF5;
+    --sealp-success-border: #A7F3D0;
+    --sealp-success-fg: #065F46;
+    --sealp-bg: #F8FAFC;
+    --sealp-card: #FFFFFF;
+    --sealp-fg: #0F172A;
+    --sealp-muted: #475569;
+    --sealp-border: #E4E7EB;
+    --sealp-border-strong: #CBD5E1;
+    --sealp-danger: #DC2626;
+    --sealp-danger-strong: #B91C1C;
+    --sealp-danger-soft: #FEF2F2;
+    --sealp-danger-border: #FCA5A5;
+    --sealp-warning: #B45309;
+
+    width: 100%;
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 28px 20px 48px;
+    background: var(--sealp-bg);
+    color: var(--sealp-fg);
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+}
+
+.sealp-page,
+.sealp-page *,
+.sealp-page *::before,
+.sealp-page *::after {
+    box-sizing: border-box;
+}
+
+.sealp-page [hidden] {
+    display: none !important;
+}
+
+.sealp-page :focus-visible {
+    outline: 2px solid var(--sealp-secondary);
+    outline-offset: 2px;
+}
+
+.sealp-sr-only {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+}
+
+/* ---------- 页面头部 ---------- */
+
+.sealp-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px 20px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+}
+
+.sealp-head__main {
+    min-width: 0;
+}
+
+.sealp-eyebrow {
+    margin: 0 0 4px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    color: var(--sealp-accent-strong);
+}
+
+.sealp-title {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    color: var(--sealp-primary);
+}
+
+.sealp-lead {
+    margin: 8px 0 0;
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--sealp-muted);
+    overflow-wrap: anywhere;
+}
+
+.sealp-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 6px 12px;
+    border: 1px solid var(--sealp-border-strong);
+    border-radius: 999px;
+    background: var(--sealp-card);
+    color: var(--sealp-muted);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.sealp-note i {
+    color: var(--sealp-accent-strong);
+    font-size: 1.05em;
+}
+
+/* ---------- 错误提示 ---------- */
+
+.sealp-alert {
+    margin: 0 0 16px;
+    padding: 12px 16px;
+    border: 1px solid var(--sealp-danger-border);
+    border-left: 4px solid var(--sealp-danger);
+    border-radius: 8px;
+    background: var(--sealp-danger-soft);
+    color: var(--sealp-danger-strong);
+    font-size: 14px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.sealp-alert:focus-visible {
+    outline: 2px solid var(--sealp-secondary);
+    outline-offset: 2px;
+}
+
+/* ---------- 布局 ---------- */
+
+.sealp-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 24px;
+    align-items: start;
+}
+
+.sealp-main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+.sealp-panel {
+    background: var(--sealp-card);
+    border: 1px solid var(--sealp-border);
+    border-radius: 8px;
+}
+
+.sealp-step {
+    padding: 24px;
+}
+
+.sealp-step + .sealp-step {
+    border-top: 1px solid var(--sealp-border);
+}
+
+.sealp-step__head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.sealp-step__num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    margin-top: 1px;
+    border-radius: 50%;
+    background: var(--sealp-primary-soft);
+    color: var(--sealp-primary);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.sealp-step__heading {
+    min-width: 0;
+}
+
+.sealp-step__title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--sealp-fg);
+}
+
+.sealp-step__desc {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--sealp-muted);
+    overflow-wrap: anywhere;
+}
+
+/* ---------- 按钮 ---------- */
+
+.sealp-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 10px 18px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.sealp-btn i {
+    font-size: 1.05em;
+    line-height: 1;
+}
+
+.sealp-btn:hover {
+    text-decoration: none;
+}
+
+.sealp-btn:focus-visible {
+    outline: 2px solid var(--sealp-secondary);
+    outline-offset: 2px;
+}
+
+.sealp-btn:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.sealp-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.65;
+    transform: none;
+}
+
+.sealp-btn--primary {
+    background: var(--sealp-primary);
+    border-color: var(--sealp-primary);
+    color: #FFFFFF;
+}
+
+.sealp-btn--primary:not(:disabled):hover {
+    background: var(--sealp-primary-strong);
+    border-color: var(--sealp-primary-strong);
+    color: #FFFFFF;
+}
+
+.sealp-btn--outline {
+    background: var(--sealp-card);
+    border-color: var(--sealp-border-strong);
+    color: var(--sealp-primary);
+}
+
+.sealp-btn--outline:not(:disabled):hover {
+    background: var(--sealp-bg);
+    border-color: var(--sealp-primary);
+    color: var(--sealp-primary-strong);
+}
+
+/* ---------- 第 1 步：上传区 ---------- */
+
+.sealp-drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 168px;
+    padding: 24px 16px;
+    border: 1.5px dashed var(--sealp-border-strong);
+    border-radius: 8px;
+    background: var(--sealp-bg);
+    color: var(--sealp-fg);
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sealp-drop:hover {
+    border-color: var(--sealp-secondary);
+    background: var(--sealp-secondary-soft);
+}
+
+.sealp-drop:focus-visible {
+    outline: 2px solid var(--sealp-secondary);
+    outline-offset: 2px;
+}
+
+.sealp-drop--dragover,
+.sealp-drop[aria-busy="true"] {
+    border-color: var(--sealp-secondary);
+    background: var(--sealp-secondary-soft);
+    box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.16);
+}
+
+.sealp-drop[aria-busy="true"] {
+    cursor: progress;
+}
+
+.sealp-drop:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.sealp-drop__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 2px;
+    color: var(--sealp-primary);
+    font-size: 30px;
+    line-height: 1;
+}
+
+.sealp-drop__title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--sealp-primary);
+}
+
+.sealp-drop__sub {
+    font-size: 13px;
+    color: var(--sealp-muted);
+}
+
+.sealp-file-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 12px;
+    min-height: 21px;
+}
+
+.sealp-fileinfo {
+    margin: 0;
+    min-width: 0;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--sealp-muted);
+    overflow-wrap: anywhere;
+}
+
+.sealp-fileinfo--loading {
+    color: var(--sealp-secondary-strong);
+}
+
+.sealp-fileinfo--success {
+    color: var(--sealp-accent-strong);
+}
+
+.sealp-fileinfo--danger {
+    color: var(--sealp-danger-strong);
+}
+
+.sealp-inline-spinner {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    margin-top: 4px;
+    border: 2px solid var(--sealp-secondary-border);
+    border-top-color: var(--sealp-secondary);
+    border-radius: 50%;
+    animation: sealp-spin 0.8s linear infinite;
+}
+
+/* ---------- 第 2 步：封面信息 ---------- */
+
+.sealp-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.sealp-field {
+    min-width: 0;
+}
+
+.sealp-field--full {
+    grid-column: 1 / -1;
+}
+
+.sealp-label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--sealp-fg);
+}
+
+.sealp-req {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--sealp-danger-soft);
+    color: var(--sealp-danger-strong);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.sealp-input,
+.sealp-select {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 9px 12px;
+    border: 1px solid var(--sealp-border-strong);
+    border-radius: 6px;
+    background: var(--sealp-card);
+    color: var(--sealp-fg);
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1.5;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sealp-select {
+    padding-right: 32px;
+}
+
+.sealp-input::placeholder {
+    color: #64748B;
+    opacity: 1;
+}
+
+.sealp-input:hover,
+.sealp-select:hover {
+    border-color: #94A3B8;
+}
+
+.sealp-input:focus-visible,
+.sealp-select:focus-visible {
+    outline: 2px solid var(--sealp-secondary);
+    outline-offset: 1px;
+    border-color: var(--sealp-secondary);
+}
+
+.sealp-input[aria-invalid="true"],
+.sealp-select[aria-invalid="true"] {
+    border-color: var(--sealp-danger);
+    box-shadow: 0 0 0 1px var(--sealp-danger);
+}
+
+.sealp-input:disabled,
+.sealp-select:disabled {
+    background: #F1F5F9;
+    color: var(--sealp-muted);
+    cursor: not-allowed;
+    opacity: 1;
+}
+
+.sealp-help {
+    margin: 6px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--sealp-muted);
+}
+
+/* ---------- 第 3 步：资质与印章 ---------- */
+
+.sealp-group-title {
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--sealp-fg);
+}
+
+.sealp-group-title--seal {
+    margin-top: 20px;
+}
+
+.sealp-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.sealp-option {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-height: 76px;
+    padding: 13px 14px;
+    border: 1px solid var(--sealp-border-strong);
+    border-radius: 8px;
+    background: var(--sealp-card);
+    color: var(--sealp-fg);
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sealp-option:hover {
+    border-color: var(--sealp-primary);
+    background: var(--sealp-bg);
+}
+
+.sealp-option:focus-visible {
+    outline: 2px solid var(--sealp-secondary);
+    outline-offset: 2px;
+}
+
+.sealp-option.active,
+.sealp-option[aria-checked="true"] {
+    border-color: var(--sealp-primary);
+    background: var(--sealp-primary-soft);
+    box-shadow: inset 0 0 0 1px var(--sealp-primary);
+}
+
+.sealp-option:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.sealp-option__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sealp-option__name {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--sealp-fg);
+}
+
+.sealp-option__check {
+    flex: 0 0 auto;
+    color: var(--sealp-primary);
+    font-size: 18px;
+    line-height: 1;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+.sealp-option.active .sealp-option__check,
+.sealp-option[aria-checked="true"] .sealp-option__check {
+    opacity: 1;
+}
+
+.sealp-option__desc {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--sealp-muted);
+    overflow-wrap: anywhere;
+}
+
+/* ---------- 生成操作 / 进度 ---------- */
+
+.sealp-action {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+    padding: 20px 24px 8px;
+}
+
+.sealp-btn--generate {
+    min-height: 48px;
+    padding: 11px 24px;
+    font-size: 16px;
+}
+
+.sealp-btn--generate[data-mode="busy"],
+.sealp-btn--generate[data-mode="again"] {
+    background: var(--sealp-card);
+    border-color: var(--sealp-border-strong);
+    color: var(--sealp-primary);
+}
+
+.sealp-btn--generate[data-mode="again"]:not(:disabled):hover {
+    background: var(--sealp-bg);
+    border-color: var(--sealp-primary);
+    color: var(--sealp-primary-strong);
+}
+
+.sealp-btn--generate[data-mode="busy"] {
+    opacity: 0.8;
+}
+
+.sealp-spin {
+    display: inline-block;
+    animation: sealp-spin 0.9s linear infinite;
+}
+
+.sealp-progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 240px;
+    min-width: 0;
+    max-width: 360px;
+    min-height: 44px;
+}
+
+.sealp-progress__track {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 12px;
+    border-radius: 999px;
+    background: #E2E8F0;
+    overflow: hidden;
+}
+
+.sealp-progress__bar {
+    width: 0;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--sealp-accent);
+    transition: width 0.25s linear;
+}
+
+.sealp-progress__text {
+    flex: 0 0 auto;
+    min-width: 42px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--sealp-primary);
+    white-space: nowrap;
+}
+
+.sealp-progress-hint {
+    margin: 0;
+    padding: 4px 24px 20px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--sealp-muted);
+    overflow-wrap: anywhere;
+}
+
+/* ---------- 结果 ---------- */
+
+.sealp-result {
+    padding: 20px 24px;
+    border: 1px solid var(--sealp-success-border);
+    border-left: 4px solid var(--sealp-accent);
+    border-radius: 8px;
+    background: var(--sealp-success-soft);
+}
+
+.sealp-result__head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.sealp-result__icon {
+    flex: 0 0 auto;
+    color: var(--sealp-accent-strong);
+    font-size: 22px;
+    line-height: 1.3;
+}
+
+.sealp-result__text {
+    min-width: 0;
+}
+
+.sealp-result__title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--sealp-success-fg);
+    overflow-wrap: anywhere;
+}
+
+.sealp-result__name {
+    margin: 4px 0 0;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--sealp-fg);
+    overflow-wrap: anywhere;
+}
+
+.sealp-result__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.sealp-result__tip {
+    margin: 12px 0 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--sealp-muted);
+}
+
+/* ---------- 使用说明 ---------- */
+
+.sealp-aside {
+    min-width: 0;
+}
+
+.sealp-tips {
+    position: sticky;
+    top: 88px;
+    padding: 20px;
+    border: 1px solid var(--sealp-border);
+    border-radius: 8px;
+    background: var(--sealp-card);
+}
+
+.sealp-tips__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--sealp-fg);
+}
+
+.sealp-tips__title i {
+    color: var(--sealp-primary);
+    font-size: 1.05em;
+}
+
+.sealp-tips__list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding-left: 20px;
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--sealp-muted);
+}
+
+.sealp-tips__list strong {
+    font-weight: 600;
+    color: var(--sealp-fg);
+}
+
+.sealp-tips__list li::marker {
+    color: var(--sealp-primary);
+    font-weight: 600;
+}
+
+/* ---------- 动效 ---------- */
+
+@keyframes sealp-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+/* ---------- 响应式 ---------- */
+
+@media (max-width: 980px) {
+    .sealp-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sealp-tips {
+        position: static;
+    }
+}
+
+@media (max-width: 640px) {
+    .sealp-page {
+        padding: 20px 14px 36px;
+    }
+
+    .sealp-step {
+        padding: 20px 16px;
+    }
+
+    .sealp-fields,
+    .sealp-options {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sealp-action {
+        padding: 16px 16px 8px;
+    }
+
+    .sealp-action .sealp-btn--generate {
+        width: 100%;
+    }
+
+    .sealp-progress {
+        flex-basis: 100%;
+        max-width: none;
+    }
+
+    .sealp-progress-hint {
+        padding: 4px 16px 16px;
+    }
+
+    .sealp-result {
+        padding: 18px 16px;
+    }
+
+    .sealp-result__actions .sealp-btn {
+        width: 100%;
+    }
+
+    .sealp-note {
+        white-space: normal;
+    }
+}
+
+@media (max-width: 390px) {
+    .sealp-page {
+        padding: 16px 12px 32px;
+    }
+
+    .sealp-step {
+        padding: 18px 14px;
+    }
+
+    .sealp-drop {
+        min-height: 152px;
+        padding: 20px 12px;
+    }
+
+    .sealp-action {
+        padding: 14px 14px 8px;
+    }
+
+    .sealp-progress-hint {
+        padding: 4px 14px 14px;
+    }
+
+    .sealp-result {
+        padding: 16px 14px;
+    }
+}
+
+/* ---------- 减弱动效 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+    .sealp-page *,
+    .sealp-page *::before,
+    .sealp-page *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .sealp-inline-spinner,
+    .sealp-spin {
+        animation: none !important;
+    }
+
+    .sealp-progress__bar {
+        transition: none !important;
+    }
+}
