@@ -8,6 +8,18 @@ import datetime
 auth_bp = Blueprint('auth', __name__, url_prefix='/auth')
 
 
+def _home_url_for(user):
+    """按角色返回登录（或改密）成功后的落地页。
+
+    管理员回经营总览 /home；项目负责人回“我的工作”、访客回授权项目，
+    两者共用 /my_projects；未知角色保守回 /home。
+    """
+    role = getattr(user, 'role', None)
+    if role in ('engineer', 'visitor'):
+        return '/my_projects'
+    return '/home'
+
+
 @auth_bp.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
@@ -21,7 +33,7 @@ def login():
                 return redirect(url_for('auth.change_password'))
             user.last_active_time = datetime.datetime.utcnow()
             db.session.commit()
-            return redirect('/home')
+            return redirect(_home_url_for(user))
         flash('用户名或密码错误')
     else:
         cutoff = datetime.datetime.utcnow() - datetime.timedelta(days=365)
@@ -61,5 +73,5 @@ def change_password():
             current_user.last_active_time = datetime.datetime.utcnow()
             db.session.commit()
             flash('密码修改成功')
-            return redirect('/home')
+            return redirect(_home_url_for(current_user))
     return render_template('change_password.html', role=current_user.role)

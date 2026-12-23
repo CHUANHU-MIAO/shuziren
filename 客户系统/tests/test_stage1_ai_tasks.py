@@ -112,13 +112,21 @@ class Stage1AiTaskTest(unittest.TestCase):
             db.session.commit()
 
     def _login(self, username):
+        # F2 角色落地：管理员 /home，项目负责人与访客 /my_projects
+        with self.app.app_context():
+            user = User.query.filter_by(username=username).first()
+            self.assertIsNotNone(user, username)
+            expected_landing = '/home' if user.role == 'admin' else '/my_projects'
         response = self.client.post(
             '/auth/login',
             data={'username': username, 'password': self.PASSWORD},
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(response.headers['Location'].endswith('/home'), response.headers.get('Location'))
+        self.assertTrue(
+            response.headers['Location'].endswith(expected_landing),
+            response.headers.get('Location'),
+        )
 
     def _create_direct(self, **overrides):
         params = {
