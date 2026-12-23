@@ -1,118 +1,188 @@
 {% extends "base.html" %}
 
-{% block title %}项目管理系统 - 常用文件{% endblock %}
+{% block title %}标准文件库{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/standard_library.css') }}?v=20261223">
+{% endblock %}
 
 {% block content %}
-<div class="container mt-5">
-    <div class="row mb-4">
-        <div class="col-md-6">
-            <h2 class="mb-3"><i class="bi bi-database text-primary"></i> 常用文件</h2>
-            <p class="text-muted">管理国标等标准文件，支持上传、下载和版本管理</p>
+<div class="sl-page" id="standardLibraryPage" data-role="{{ role }}">
+    <header class="sl-head">
+        <div class="sl-head__main">
+            <nav class="sl-breadcrumb" aria-label="面包屑">
+                <span>我的工作</span>
+                <span class="sl-breadcrumb__sep" aria-hidden="true">/</span>
+                <span aria-current="page">标准文件库</span>
+            </nav>
+            <h1>标准文件库</h1>
+            <p class="sl-subtitle">上传、检索并下载标准、定额与政策文件；所有登录用户可查看下载，管理员可上传与删除。</p>
+            <p class="sl-count" id="slResultCount" role="status" aria-live="polite" aria-atomic="true" data-total="{{ files|length }}">共 {{ files|length }} 份标准文件</p>
         </div>
-        <div class="col-md-6 text-end">
-            {% if role == 'admin' %}
-            <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModal">
-                <i class="bi bi-cloud-upload"></i> 上传新文件
+        {% if role == 'admin' %}
+        <div class="sl-head__actions">
+            <button type="button" class="sl-btn sl-btn--primary" data-bs-toggle="modal" data-bs-target="#uploadModal">
+                <i class="bi bi-cloud-upload" aria-hidden="true"></i> 上传新文件
             </button>
-            {% endif %}
         </div>
-    </div>
+        {% endif %}
+    </header>
 
-    <form action="/admin/database" method="get" class="mb-4">
-        <div class="row g-3">
-            <div class="col-md-3">
-                <div class="search-box">
-                    <i class="bi bi-search"></i>
-                    <input type="text" class="form-control" placeholder="搜索文件名、标准名..." id="searchInput">
+    <section class="sl-panel sl-filter-panel" aria-labelledby="slFilterTitle">
+        <div class="sl-panel__head">
+            <div>
+                <h2 class="sl-panel__title" id="slFilterTitle">检索与筛选</h2>
+                <p class="sl-panel__desc">输入关键词即时筛选当前列表，或按文件类型、上传人筛选。</p>
+            </div>
+        </div>
+        <form class="sl-filters" id="slFilterForm" method="get" action="/admin/database" role="search" aria-label="筛选标准文件">
+            <div class="sl-field sl-field--search">
+                <label class="sl-label" for="searchInput">搜索关键词</label>
+                <div class="sl-input-wrap">
+                    <i class="bi bi-search sl-input-icon" aria-hidden="true"></i>
+                    <input type="search" class="sl-input" id="searchInput" placeholder="搜索文件名、标准名称、上传人…" autocomplete="off">
                 </div>
             </div>
-            <div class="col-md-3">
-                <select class="form-select" name="file_type">
-                    <option value="">所有文件类型</option>
+            <div class="sl-field">
+                <label class="sl-label" for="fileTypeFilter">文件类型</label>
+                <select class="sl-select" id="fileTypeFilter" name="file_type">
+                    <option value="">全部文件类型</option>
                     {% for type in file_types %}
                     <option value="{{ type }}" {% if type == selected_file_type %}selected{% endif %}>{{ type }}</option>
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-md-3">
-                <select class="form-select" name="upload_user">
-                    <option value="">所有上传人</option>
+            <div class="sl-field">
+                <label class="sl-label" for="uploadUserFilter">上传人</label>
+                <select class="sl-select" id="uploadUserFilter" name="upload_user">
+                    <option value="">全部上传人</option>
                     {% for user in upload_users %}
                     <option value="{{ user }}" {% if user == selected_upload_user %}selected{% endif %}>{{ user }}</option>
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-md-3">
-                <button type="submit" class="btn btn-primary w-100"><i class="bi bi-filter"></i> 筛选</button>
+            <div class="sl-filter-actions">
+                <button type="submit" class="sl-btn sl-btn--secondary">
+                    <i class="bi bi-funnel" aria-hidden="true"></i> 筛选
+                </button>
+                <a class="sl-btn sl-btn--ghost" href="/admin/database">
+                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> 重置
+                </a>
             </div>
-        </div>
-    </form>
+        </form>
+    </section>
 
-    <div class="card">
-        <div class="card-header"><h6 class="mb-0"><i class="bi bi-list-ul"></i> 标准文件列表</h6></div>
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="standard-table">
-                    <thead>
-                        <tr><th width="5%">序号</th><th width="18%">文件名</th><th width="18%">标准名</th><th width="10%">文件类型</th><th width="8%">版本号</th><th width="10%">上传人</th><th width="15%">上传时间</th><th width="16%">操作</th></tr>
-                    </thead>
-                    <tbody>
-                        {% for file in files %}
-                        <tr>
-                            <td>{{ loop.index }}</td>
-                            <td><a href="/admin/database/view/{{ file.id }}" target="_blank" class="text-decoration-none" title="在线查看">{{ file.filename }}</a></td>
-                            <td>{{ file.standard_name }}</td>
-                            <td><span class="badge bg-secondary">{{ file.file_type }}</span></td>
-                            <td><span class="badge bg-primary">{{ file.version }}</span></td>
-                            <td>{{ file.upload_user }}</td>
-                            <td>{{ file.upload_time.strftime('%Y-%m-%d %H:%M') }}</td>
-                            <td>
-                                <div class="btn-group btn-group-sm" role="group">
-                                    <a href="/admin/database/view/{{ file.id }}" target="_blank" class="btn btn-info btn-sm" title="查看"><i class="bi bi-eye"></i></a>
-                                    <a href="/admin/database/download/{{ file.id }}" class="btn btn-success btn-sm" title="下载"><i class="bi bi-download"></i></a>
-                                    {% if role == 'admin' %}
-                                    <a href="/admin/database/delete/{{ file.id }}" class="btn btn-danger btn-sm" title="删除" onclick="return confirm('确定删除此文件？')"><i class="bi bi-trash"></i></a>
-                                    {% endif %}
-                                </div>
-                            </td>
-                        </tr>
-                        {% else %}
-                        <tr>
-                            <td colspan="8" class="text-center text-muted py-4">
-                                <i class="bi bi-inbox display-4"></i>
-                                <p class="mt-2">暂无标准文件，请上传第一个文件</p>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+    <section class="sl-panel sl-list-panel" aria-labelledby="slListTitle">
+        <div class="sl-panel__head">
+            <div>
+                <h2 class="sl-panel__title" id="slListTitle">标准文件列表</h2>
+                <p class="sl-panel__desc">点击文件名称可在线查看；列表按上传时间倒序排列。</p>
             </div>
+            <span class="sl-panel__meta">按上传时间倒序</span>
         </div>
-    </div>
+        <div class="sl-table-scroll" tabindex="0" role="region" aria-label="标准文件列表，可横向滚动查看全部列">
+            <table class="sl-table{% if not files %} sl-table--empty{% endif %}">
+                <caption class="sl-sr-only">标准文件列表，包含序号、文件名称、标准名称、文件类型、版本、上传人、上传时间和操作</caption>
+                <thead>
+                    <tr>
+                        <th scope="col" class="sl-col-index">序号</th>
+                        <th scope="col">文件名称</th>
+                        <th scope="col">标准名称</th>
+                        <th scope="col">文件类型</th>
+                        <th scope="col">版本</th>
+                        <th scope="col">上传人</th>
+                        <th scope="col">上传时间</th>
+                        <th scope="col">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="standardFileBody">
+                    {% for file in files %}
+                    <tr data-file-id="{{ file.id }}">
+                        <td class="sl-col-index">{{ loop.index }}</td>
+                        <td class="sl-col-name">
+                            <a class="sl-file-link" href="/admin/database/view/{{ file.id }}" target="_blank" rel="noopener" title="在线查看 {{ file.filename }}">{{ file.filename }}</a>
+                        </td>
+                        <td class="sl-col-standard">{{ file.standard_name }}</td>
+                        <td>
+                            <span class="sl-badge sl-badge--type">{{ file.file_type }}</span>
+                        </td>
+                        <td>
+                            <span class="sl-badge sl-badge--version">{{ file.version }}</span>
+                        </td>
+                        <td class="sl-col-user">{{ file.upload_user }}</td>
+                        <td class="sl-col-time">
+                            <time datetime="{{ file.upload_time.strftime('%Y-%m-%dT%H:%M') }}">{{ file.upload_time.strftime('%Y-%m-%d %H:%M') }}</time>
+                        </td>
+                        <td class="sl-col-actions">
+                            <div class="sl-row-actions">
+                                <a href="/admin/database/view/{{ file.id }}" target="_blank" rel="noopener" class="sl-btn sl-btn--ghost" aria-label="查看 {{ file.filename }}"><i class="bi bi-eye" aria-hidden="true"></i> 查看</a>
+                                <a href="/admin/database/download/{{ file.id }}" class="sl-btn sl-btn--primary-soft" aria-label="下载 {{ file.filename }}"><i class="bi bi-download" aria-hidden="true"></i> 下载</a>
+                                {% if role == 'admin' %}
+                                <button type="button" class="sl-btn sl-btn--danger js-delete" data-delete-url="/admin/database/delete/{{ file.id }}" data-filename="{{ file.filename }}" aria-label="删除 {{ file.filename }}"><i class="bi bi-trash" aria-hidden="true"></i> 删除</button>
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr class="sl-empty-row" data-empty-state="library">
+                        <td colspan="8">
+                            {% if selected_file_type or selected_upload_user %}
+                            <div class="sl-empty">
+                                <span class="sl-empty__icon" aria-hidden="true"><i class="bi bi-search"></i></span>
+                                <p class="sl-empty__title">未找到匹配文件</p>
+                                <p class="sl-empty__text">没有匹配的标准文件，试试更换关键词或筛选条件。</p>
+                                <p class="sl-empty__hint"><a class="sl-link" href="/admin/database">重置筛选</a></p>
+                            </div>
+                            {% else %}
+                            <div class="sl-empty">
+                                <span class="sl-empty__icon" aria-hidden="true"><i class="bi bi-inbox"></i></span>
+                                <p class="sl-empty__title">还没有标准文件</p>
+                                <p class="sl-empty__text">暂无标准文件；管理员可上传第一份标准文件。</p>
+                            </div>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    <tr class="sl-empty-row" id="slSearchEmpty" hidden>
+                        <td colspan="8">
+                            <div class="sl-empty">
+                                <span class="sl-empty__icon" aria-hidden="true"><i class="bi bi-search"></i></span>
+                                <p class="sl-empty__title">未找到匹配文件</p>
+                                <p class="sl-empty__text">没有匹配的标准文件，试试更换关键词或筛选条件。</p>
+                            </div>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
 </div>
 
-<!-- 上传文件模态框 -->
 {% if role == 'admin' %}
 <div class="modal fade" id="uploadModal" tabindex="-1" aria-labelledby="uploadModalLabel" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title" id="uploadModalLabel">上传标准文件</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content sl-modal">
+            <div class="modal-header sl-modal__head">
+                <div>
+                    <h2 class="modal-title sl-modal__title" id="uploadModalLabel">上传标准文件</h2>
+                    <p class="sl-modal__desc">上传后所有登录用户可查看和下载；请核对标准名称、版本与文件类型。</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
-            <form action="/admin/database/upload" method="post" enctype="multipart/form-data">
-                <div class="modal-body">
-                    <div class="mb-3">
-                        <label for="standardName" class="form-label">标准名称</label>
-                        <input type="text" class="form-control" id="standardName" name="standard_name" required>
+            <form id="libraryUploadForm" action="/admin/database/upload" method="post" enctype="multipart/form-data">
+                <div class="modal-body sl-modal__body">
+                    <div class="sl-form-field">
+                        <label class="sl-label" for="standardName">标准名称 <span class="sl-required" aria-hidden="true">*</span></label>
+                        <input type="text" class="sl-input" id="standardName" name="standard_name" maxlength="200" autocomplete="off" required aria-describedby="standardNameHint">
+                        <p class="sl-field-hint" id="standardNameHint">用于检索和辨识标准，例如“建筑设计防火规范”。</p>
                     </div>
-                    <div class="mb-3">
-                        <label for="version" class="form-label">版本号</label>
-                        <input type="text" class="form-control" id="version" name="version" value="1.0" required>
+                    <div class="sl-form-field">
+                        <label class="sl-label" for="version">版本号 <span class="sl-required" aria-hidden="true">*</span></label>
+                        <input type="text" class="sl-input" id="version" name="version" value="1.0" maxlength="50" autocomplete="off" required>
                     </div>
-                    <div class="mb-3">
-                        <label for="fileType" class="form-label">文件类型</label>
-                        <select class="form-select" id="fileType" name="file_type" required>
+                    <div class="sl-form-field">
+                        <label class="sl-label" for="fileType">文件类型 <span class="sl-required" aria-hidden="true">*</span></label>
+                        <select class="sl-select" id="fileType" name="file_type" required>
                             <option value="建设标准">建设标准</option>
                             <option value="国家标准">国家标准</option>
                             <option value="地方标准">地方标准</option>
@@ -120,16 +190,15 @@
                             <option value="常用定额">常用定额</option>
                         </select>
                     </div>
-                    <div class="upload-area">
-                        <i class="bi bi-cloud-arrow-up display-4 text-muted"></i>
-                        <h5>选择文件</h5>
-                        <p class="text-muted">支持的文件格式：PDF, DOC, DOCX, XLS, XLSX, TXT</p>
-                        <input type="file" class="form-control" name="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt" required>
+                    <div class="sl-form-field">
+                        <label class="sl-label" for="libraryFile">选择文件 <span class="sl-required" aria-hidden="true">*</span></label>
+                        <input type="file" class="sl-file-input" id="libraryFile" name="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt" required aria-describedby="libraryFileHint">
+                        <p class="sl-field-hint" id="libraryFileHint">支持 PDF、DOC、DOCX、XLS、XLSX、TXT 格式。</p>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                    <button type="submit" class="btn btn-primary">上传</button>
+                <div class="modal-footer sl-modal__foot">
+                    <button type="button" class="sl-btn sl-btn--secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="submit" class="sl-btn sl-btn--primary"><i class="bi bi-cloud-upload" aria-hidden="true"></i> <span class="sl-btn__text">上传</span></button>
                 </div>
             </form>
         </div>
@@ -139,24 +208,5 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-    document.getElementById('searchInput').addEventListener('input', function() {
-        const searchTerm = this.value.toLowerCase();
-        document.querySelectorAll('.standard-table tbody tr').forEach(row => {
-            const text = row.textContent.toLowerCase();
-            row.style.display = text.includes(searchTerm) ? '' : 'none';
-        });
-    });
-
-    document.getElementById('uploadModal').addEventListener('show.bs.modal', function(event) {
-        const button = event.relatedTarget;
-        const fileId = button ? button.getAttribute('data-file-id') : null;
-        if (fileId) {
-            document.getElementById('uploadModalLabel').textContent = '上传新版本';
-        } else {
-            document.getElementById('uploadModalLabel').textContent = '上传标准文件';
-            document.querySelector('#uploadModal form').reset();
-        }
-    });
-</script>
+<script src="{{ url_for('static', filename='js/standard_library.js') }}?v=20261223"></script>
 {% endblock %}
