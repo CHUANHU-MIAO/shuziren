@@ -1,0 +1,7 @@
+# E2E 本地依赖与运行产物（均不入库）
+node_modules/
+.runtime/
+__pycache__/
+*.pyc
+*.log
+*.png
