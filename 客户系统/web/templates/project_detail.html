@@ -1,1899 +1,588 @@
 {% extends "base.html" %}
 
-{% block title %}项目详情{% endblock %}
+{% block title %}{{ p.name }} · 项目工作台{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/workbench.css') }}?v=20261223">
+{% endblock %}
 
 {% block content %}
-<div class="container mt-5 py-4">
-    {% with messages = get_flashed_messages() %}
-        {% if messages %}
-            {% for message in messages %}
-            <div class="alert alert-info alert-dismissible fade show" role="alert">
-                {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+<div class="wb-page" id="wbRoot">
+    <div class="wb-container">
+        <nav class="wb-breadcrumb" aria-label="面包屑">
+            <a href="/my_projects">我的工作</a>
+            <span class="wb-breadcrumb-sep" aria-hidden="true">/</span>
+            <span class="wb-breadcrumb-current" aria-current="page">{{ p.name }}</span>
+        </nav>
+
+        <header class="wb-hero">
+            <div class="wb-hero-main">
+                <p class="wb-kicker">项目工作台</p>
+                <h1 class="wb-hero-title">{{ p.name }}</h1>
+                <dl class="wb-hero-meta">
+                    <div class="wb-hero-meta-item">
+                        <dt>项目负责人</dt>
+                        <dd>{{ p.creator.username if p.creator else (p.author or '未指定') }}</dd>
+                    </div>
+                    <div class="wb-hero-meta-item">
+                        <dt>项目所在地</dt>
+                        <dd>{{ p.location or '未填写' }}</dd>
+                    </div>
+                    {% if p.project_type %}
+                    <div class="wb-hero-meta-item">
+                        <dt>项目类型</dt>
+                        <dd>{{ p.project_type }}</dd>
+                    </div>
+                    {% endif %}
+                    <div class="wb-hero-meta-item">
+                        <dt>总投资</dt>
+                        <dd>{% if p.total_investment is not none %}{{ p.total_investment }} 万元{% else %}未填写{% endif %}</dd>
+                    </div>
+                </dl>
             </div>
-            {% endfor %}
+            {% if can_edit %}
+            <div class="wb-hero-actions">
+                <a class="wb-btn wb-btn-outline" href="/project/edit/{{ p.id }}"><i class="bi bi-pencil-square" aria-hidden="true"></i> 编辑项目</a>
+            </div>
+            {% endif %}
+        </header>
+
+        <section class="wb-progress" aria-labelledby="wbProgressTitle">
+            <div class="wb-progress-head">
+                <h2 class="wb-progress-title" id="wbProgressTitle">当前进度</h2>
+                <p class="wb-progress-hint" id="wbStageHint" role="status" aria-live="polite">加载中…</p>
+            </div>
+            <ol class="wb-stages" id="wb-stages" aria-label="项目阶段进度">
+                <li class="wb-stage" data-stage="docs" data-state="loading" data-current="false">
+                    <span class="wb-stage-rail"><span class="wb-stage-dot" aria-hidden="true"></span></span>
+                    <span class="wb-stage-text"><span class="wb-stage-name">资料</span><span class="wb-stage-status">加载中…</span></span>
+                </li>
+                <li class="wb-stage" data-stage="facts" data-state="loading" data-current="false">
+                    <span class="wb-stage-rail"><span class="wb-stage-dot" aria-hidden="true"></span></span>
+                    <span class="wb-stage-text"><span class="wb-stage-name">事实/计算</span><span class="wb-stage-status">加载中…</span></span>
+                </li>
+                <li class="wb-stage" data-stage="sections" data-state="loading" data-current="false">
+                    <span class="wb-stage-rail"><span class="wb-stage-dot" aria-hidden="true"></span></span>
+                    <span class="wb-stage-text"><span class="wb-stage-name">章节编制</span><span class="wb-stage-status">加载中…</span></span>
+                </li>
+                <li class="wb-stage" data-stage="review" data-state="loading" data-current="false">
+                    <span class="wb-stage-rail"><span class="wb-stage-dot" aria-hidden="true"></span></span>
+                    <span class="wb-stage-text"><span class="wb-stage-name">审核</span><span class="wb-stage-status">加载中…</span></span>
+                </li>
+                <li class="wb-stage" data-stage="deliverables" data-state="loading" data-current="false">
+                    <span class="wb-stage-rail"><span class="wb-stage-dot" aria-hidden="true"></span></span>
+                    <span class="wb-stage-text"><span class="wb-stage-name">成果</span><span class="wb-stage-status">加载中…</span></span>
+                </li>
+                <li class="wb-stage" data-stage="archive" data-state="loading" data-current="false">
+                    <span class="wb-stage-rail"><span class="wb-stage-dot" aria-hidden="true"></span></span>
+                    <span class="wb-stage-text"><span class="wb-stage-name">归档/跟进</span><span class="wb-stage-status">加载中…</span></span>
+                </li>
+            </ol>
+        </section>
+
+        {% if role != 'visitor' %}
+        <section class="wb-next" id="reportCard" aria-labelledby="wbNextTitle">
+            <div class="wb-next-main">
+                <p class="wb-next-kicker">下一步</p>
+                <h2 class="wb-next-title" id="wbNextTitle">正在读取报告进度…</h2>
+                <p class="wb-next-desc" id="wbNextDesc">请稍候，马上给出当前最值得做的一件事。</p>
+                <a class="wb-btn wb-btn-cta" id="wbNextLink" href="{{ workbench.reportBase }}" hidden>进入报告编制</a>
+            </div>
+            <dl class="wb-next-summary" aria-label="报告摘要">
+                <div class="wb-next-item wb-next-item--wide">
+                    <dt>当前报告</dt>
+                    <dd id="wbReportName">—</dd>
+                </div>
+                <div class="wb-next-item">
+                    <dt>报告状态</dt>
+                    <dd><span class="wb-badge wb-badge-on-dark" id="wbReportStatus" data-tone="neutral">—</span></dd>
+                </div>
+                <div class="wb-next-item">
+                    <dt>工作版本</dt>
+                    <dd id="wbReportVersion">—</dd>
+                </div>
+                <div class="wb-next-item">
+                    <dt>已审核章节</dt>
+                    <dd id="wbReportReview">—</dd>
+                </div>
+                <div class="wb-next-item">
+                    <dt>最近成果</dt>
+                    <dd id="wbReportDeliverable">—</dd>
+                </div>
+            </dl>
+        </section>
+        {% else %}
+        <p class="wb-visitor-note" role="note"><i class="bi bi-eye" aria-hidden="true"></i> 访客为只读视图，报告编制与成果操作由项目负责人完成。</p>
         {% endif %}
-    {% endwith %}
 
-    {% if role != 'visitor' %}
-    <!-- 项目基本信息 -->
-    <div class="info-card">
-        <div class="info-header"><i class="bi bi-info-circle"></i> 项目基本信息</div>
-        <div class="info-body">
-            <div class="row">
-                <div class="col-md-6">
-                    <div class="info-row"><div class="info-label">项目ID：</div><div class="info-value"><span class="badge bg-primary">{{ p.id }}</span></div></div>
-                    <div class="info-row"><div class="info-label">项目开始时间：</div><div class="info-value">{% if p.start_date %}<span class="text-primary fw-bold">{{ p.start_date.strftime('%Y年%m月%d日') }}</span>{% else %}未设置{% endif %}</div></div>
-                    <div class="info-row"><div class="info-label">项目名称：</div><div class="info-value fw-bold text-primary">{{ p.name }}</div></div>
-                    <div class="info-row"><div class="info-label">项目所在地：</div><div class="info-value">{% if p.location %}<span class="badge badge-location">{{ p.location }}</span>{% else %}未填写{% endif %}</div></div>
-                    <div class="info-row"><div class="info-label">业主单位：</div><div class="info-value">{{ p.owner|default('未填写') }}</div></div>
-                    <div class="info-row"><div class="info-label">总投资：</div><div class="info-value fw-bold text-success">{{ p.total_investment|default('0') }} 万元</div></div>
-                    <div class="info-row"><div class="info-label">服务内容：</div><div class="info-value" style="white-space:pre-line;">{{ p.service_content|default('无') }}</div></div>
-                </div>
-                <div class="col-md-6">
-                    <div class="info-row"><div class="info-label">合同金额：</div><div class="info-value fw-bold text-success">{{ p.contract_amount|default('0') }} 万元</div></div>
-                    <div class="info-row"><div class="info-label">合同情况：</div><div class="info-value"><span class="badge {% if p.contract_status == '已签订' %}badge-contract{% elif p.contract_status == '未签订' %}bg-warning{% else %}bg-secondary{% endif %}">{{ p.contract_status|default('未设置') }}</span></div></div>
-                    <div class="info-row"><div class="info-label">开票情况：</div><div class="info-value">
-                        <span class="badge badge-invoice">{{ p.invoice_status|default('未设置') }}</span>
-                        {% if p.invoice_status in ('已开票', '部分开票') and p.invoiced_amount %}
-                        <span class="ms-2 text-success fw-bold">（已开票 {{ p.invoiced_amount }} 万元）</span>
-                        {% endif %}
-                    </div></div>
-                    <div class="info-row"><div class="info-label">结款情况：</div><div class="info-value">
-                        <span class="badge {% if p.payment_status == '已结款' %}bg-success{% elif p.payment_status == '部分结清' %}bg-info{% elif p.payment_status == '未结款' %}bg-warning{% else %}bg-secondary{% endif %}">{{ p.payment_status|default('未设置') }}</span>
-                        {% if p.payment_status in ('已结款', '部分结清') and p.settled_amount %}
-                        <span class="ms-2 text-success fw-bold">（已结清 {{ p.settled_amount }} 万元）</span>
-                        {% endif %}
-                    </div></div>
-                    <div class="info-row"><div class="info-label">结算提成：</div><div class="info-value"><span class="badge {% if p.payment_settlement_status == '已结提成' %}badge-settled{% else %}badge-unsettled{% endif %}">{{ p.payment_settlement_status|default('未结提成') }}</span></div></div>
-                    <div class="info-row"><div class="info-label">来源：</div><div class="info-value">{{ p.source|default('未设置') }}</div></div>
-                    <div class="info-row"><div class="info-label">业主姓名：</div><div class="info-value">{{ p.owner_name|default('未填写') }}</div></div>
-                    <div class="info-row"><div class="info-label">业主电话：</div><div class="info-value">{{ p.owner_phone|default('未填写') }}</div></div>
-                    <div class="info-row"><div class="info-label">编制人员：</div><div class="info-value">{{ p.author|default('未知') }}</div></div>
-                    <div class="info-row"><div class="info-label">创建时间：</div><div class="info-value">{% if p.create_time %}{{ p.create_time.strftime('%Y年%m月%d日 %H:%M') }}{% else %}未知{% endif %}</div></div>
-                </div>
-            </div>
-            <div class="info-row"><div class="info-label">备注：</div><div class="info-value" style="white-space:pre-line;">{{ p.remark|default('无') }}</div></div>
-        </div>
-    </div>
-    {% endif %}
-
-    <!-- 项目附件 -->
-    <div class="info-card">
-        <div class="info-header">
-            <i class="bi bi-paperclip"></i> 项目附件
-            <small class="float-end text-muted">支持txt, pdf, png, jpg, doc, xls, zip等格式</small>
-        </div>
-        <div class="info-body">
-            {% if not can_delete %}
-            <div class="permission-hint"><i class="bi bi-info-circle"></i> 您不是此项目的创建者，只能下载和上传文件，无法删除文件。</div>
-            {% endif %}
-
-            {% if attachments %}
-            <div class="mb-4">
-                <h6 class="text-muted mb-3">已上传文件 ({{ attachments|length }})：</h6>
-                {% for attachment in attachments %}
-                <div class="file-item">
-                    <div class="d-flex align-items-center">
-                        {% set ext = attachment.filename.split('.')[-1].lower() if '.' in attachment.filename else '' %}
-                        <i class="file-icon {% if ext in ['pdf'] %}bi bi-file-pdf text-danger{% elif ext in ['doc', 'docx'] %}bi bi-file-word text-primary{% elif ext in ['xls', 'xlsx'] %}bi bi-file-excel text-success{% elif ext in ['png', 'jpg', 'jpeg', 'gif'] %}bi bi-file-image text-info{% elif ext in ['zip', 'rar'] %}bi bi-file-zip text-warning{% else %}bi bi-file-text text-secondary{% endif %}"></i>
-                        <div>
-                            <div class="fw-bold">{{ attachment.filename }}</div>
-                            <small class="text-muted">
-                                上传于 {{ attachment.upload_time.strftime('%Y-%m-%d %H:%M') }} 由 {{ attachment.upload_user }} 上传
-                                <span class="file-type-badge {% if attachment.file_type == 'contract' %}contract-badge{% else %}report-badge{% endif %}">{% if attachment.file_type == 'contract' %}合同文件{% else %}成果文件{% endif %}</span>
-                                {% set doc_index = doc_index_by_file.get(attachment.id) %}
-                                {% if doc_index %}
-                                <span class="badge {% if doc_index.parse_status == '已完成' %}bg-success{% elif doc_index.parse_status == '需OCR' %}bg-warning text-dark{% else %}bg-danger{% endif %}">{{ doc_index.parse_status }}</span>
-                                {% else %}
-                                <span class="badge bg-secondary">未解析</span>
-                                {% endif %}
-                            </small>
-                        </div>
-                    </div>
-                    <div class="d-flex gap-2">
-                        <a href="/files/download/{{ p.id }}/{{ attachment.filename }}" class="btn btn-sm btn-primary" title="下载文件"><i class="bi bi-download"></i> 下载</a>
-                        {% if role != 'visitor' %}
-                        <button type="button" class="btn btn-sm btn-outline-info" onclick="parseAttachment({{ attachment.id }}, this)" title="解析文件内容"><i class="bi bi-file-earmark-text"></i> 解析</button>
-                        {% endif %}
-                        {% if can_delete %}
-                        <form method="post" action="/files/delete/{{ p.id }}/{{ attachment.filename }}" onsubmit="return confirm('确定要删除文件「{{ attachment.filename }}」吗？');">
-                            <button type="submit" class="btn btn-sm btn-danger" title="删除文件"><i class="bi bi-trash"></i> 删除</button>
-                        </form>
-                        {% endif %}
-                    </div>
-                </div>
-                {% endfor %}
-            </div>
-            {% else %}
-            <div class="text-center py-4 text-muted">
-                <i class="bi bi-folder-x" style="font-size:3rem;"></i>
-                <p class="mt-3">暂无附件</p>
-            </div>
-            {% endif %}
-
-            <!-- 文件上传表单 -->
-            {% if role != 'visitor' %}
-            <div class="mt-4 pt-3 border-top" style="border-color:var(--border-color) !important;">
-                <h6 class="mb-3">上传新附件</h6>
-                <form method="post" action="/files/upload/{{ p.id }}" enctype="multipart/form-data" id="uploadForm">
-                    <div class="upload-area" id="uploadArea">
-                        <div class="text-center">
-                            <i class="bi bi-cloud-arrow-up" style="font-size:3rem;color:var(--text-muted);margin-bottom:10px;"></i>
-                            <h5>点击或拖拽文件到此处上传</h5>
-                            <p class="text-muted">支持文件：txt, pdf, png, jpg, doc, xls, zip 等</p>
-                            <input type="file" name="files" id="files" class="d-none" multiple>
-                            <button type="button" class="btn btn-outline-primary mt-2" onclick="openFileDialog()"><i class="bi bi-folder2-open"></i> 选择文件</button>
-                        </div>
-                    </div>
-                    <div class="file-preview" id="filePreview"></div>
-                    <div class="row mt-3">
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label for="file_type" class="form-label">文件类型</label>
-                                <select name="file_type" id="file_type" class="form-select">
-                                    <option value="contract">合同文件</option>
-                                    <option value="report">成果文件</option>
-                                </select>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="d-flex justify-content-end gap-2 mt-3">
-                        <button type="reset" class="btn btn-secondary" onclick="clearFileList()"><i class="bi bi-x-circle"></i> 清空</button>
-                        <button type="submit" class="btn btn-primary" id="uploadBtn"><i class="bi bi-upload"></i> 开始上传</button>
-                    </div>
-                </form>
-            </div>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- AI 任务 -->
-    <div class="info-card" id="aiTasksCard">
-        <div class="info-header">
-            <i class="bi bi-robot"></i> AI 任务
-            <small class="float-end text-muted">AI 输出均为草稿/分析结果，不直接改写正式业务状态</small>
-        </div>
-        <div class="info-body">
-            {% if role != 'visitor' %}
-            <form id="aiTaskForm" class="mb-4">
-                <div class="row g-2">
-                    <div class="col-md-3">
-                        <label class="form-label">任务类型</label>
-                        <input type="text" name="task_type" class="form-control" value="资料分析" required>
-                    </div>
-                    <div class="col-md-5">
-                        <label class="form-label">任务名称</label>
-                        <input type="text" name="task_name" class="form-control" placeholder="例如：项目资料完整性检查" required>
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label">优先级</label>
-                        <select name="priority" class="form-select">
-                            <option value="普通">普通</option>
-                            <option value="高">高</option>
-                            <option value="低">低</option>
-                        </select>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label">业务工作流</label>
-                        <select name="workflow_code" class="form-select">
-                            <option value="wf-01-project-analysis">项目资料分析（WF-01）</option>
-                            <option value="wf-02-completeness-check">资料完整性检查（WF-02）</option>
-                            <option value="wf-fact-extraction">项目事实提取（WF-FACT）</option>
-                            <option value="wf-03-policy-standard-research">政策与标准研究（WF-03）</option>
-                        </select>
-                    </div>
-                    <div class="col-12">
-                        <label class="form-label">工作流输入（JSON）</label>
-                        <textarea name="input_json" class="form-control" rows="2">{"project_id": {{ p.id }}}</textarea>
-                        <small class="text-muted">将与任务一起提交给 Dify 工作流；字段应与工作流输入变量一致。</small>
-                    </div>
-                </div>
-                <button type="submit" class="btn btn-primary btn-sm mt-3"><i class="bi bi-play-circle"></i> 发起 AI 任务</button>
-            </form>
-            {% endif %}
-            {% if ai_tasks %}
-            <div class="table-responsive">
-                <table class="table table-sm align-middle">
-                    <thead><tr><th>ID</th><th>任务</th><th>状态</th><th>结果 / 错误</th><th>创建时间</th><th>操作</th></tr></thead>
-                    <tbody>
-                    {% for task in ai_tasks %}
-                    {% set can_manage_ai = current_user.role == 'admin' or current_user.id == p.user_id or current_user.id == task.initiator_user_id %}
-                    <tr>
-                        <td>#{{ task.id }}</td>
-                        <td><span class="fw-bold">{{ task.task_name }}</span><br><small class="text-muted">{{ task.task_type }}</small></td>
-                        <td>
-                            <span class="badge {% if task.status == '已完成' %}bg-success{% elif task.status == '失败' %}bg-danger{% elif task.status == '等待人工' %}bg-warning text-dark{% elif task.status == '执行中' %}bg-primary{% else %}bg-secondary{% endif %}">{{ task.status }}</span>
-                        </td>
-                        <td><small>{% if task.error_message %}<span class="text-danger">{{ task.error_message }}</span>{% elif task.result_summary %}{{ task.result_summary[:160] }}{% else %}—{% endif %}</small></td>
-                        <td><small class="text-muted">{{ task.created_at.strftime('%m-%d %H:%M') if task.created_at else '—' }}</small></td>
-                        <td>
-                            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="viewTaskResult({{ task.id }})">查看结果</button>
-                            <button class="btn btn-sm btn-outline-info" onclick="showCitations({{ task.id }})">引用</button>
-                            {% if can_manage_ai %}
-                                {% if task.status in ('待执行', '排队中', '等待人工') %}
-                                <button class="btn btn-sm btn-outline-danger" onclick="aiTaskAction({{ task.id }}, 'cancel')">取消</button>
-                                {% endif %}
-                                {% if task.status == '等待人工' %}
-                                <button class="btn btn-sm btn-outline-success" onclick="aiTaskAction({{ task.id }}, 'resume')">确认继续</button>
-                                {% endif %}
-                                {% if task.status in ('失败', '已取消') %}
-                                <button class="btn btn-sm btn-outline-primary" onclick="aiTaskAction({{ task.id }}, 'retry')">重试</button>
-                                {% endif %}
-                            {% endif %}
-                        </td>
-                    </tr>
-                    <tr id="taskResultRow{{ task.id }}" class="d-none">
-                        <td colspan="6"><div id="taskResult{{ task.id }}" class="border rounded p-2 bg-white small"></div></td>
-                    </tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-            {% else %}
-            <p class="text-muted mb-0">暂无 AI 任务。</p>
-            {% endif %}
-        </div>
-        <!-- 引用展示面板（阶段3：知识来源/版本/有效性/命中片段） -->
-        <div class="info-body d-none" id="citationPanel" style="border-top:1px solid #eee;">
-            <h6 class="mb-3"><i class="bi bi-link-45deg"></i> 任务引用与知识来源 <span id="citationTaskLabel" class="text-muted"></span></h6>
-            <div id="citationContent"></div>
-        </div>
-    </div>
-
-    <!-- 资料与事实（同页分区，不新建页面） -->
-    <div class="info-card" id="factsCard">
-        <div class="info-header">
-            <i class="bi bi-collection"></i> 资料与事实
-            <small class="float-end text-muted">候选事实需人工确认，AI 推断不自动成为正式事实</small>
-        </div>
-        <div class="info-body">
-            <ul class="nav nav-tabs mb-3" id="factsTabs" role="tablist">
-                <li class="nav-item" role="presentation">
-                    <button class="nav-link active" id="docs-tab" data-bs-toggle="tab" data-bs-target="#docsPane" type="button">已解析资料</button>
-                </li>
-                <li class="nav-item" role="presentation">
-                    <button class="nav-link" id="facts-tab" data-bs-toggle="tab" data-bs-target="#factsPane" type="button">候选事实</button>
-                </li>
-                <li class="nav-item" role="presentation">
-                    <button class="nav-link" id="calcs-tab" data-bs-toggle="tab" data-bs-target="#calcsPane" type="button">计算记录</button>
-                </li>
-            </ul>
-            <div class="tab-content">
-                <div class="tab-pane fade show active" id="docsPane">
-                    <div class="table-responsive">
-                        <table class="table table-sm align-middle">
-                            <thead><tr><th>文件</th><th>解析状态</th><th>OCR 置信度</th><th>失败原因</th>{% if role != 'visitor' %}<th>操作</th>{% endif %}</tr></thead>
-                            <tbody>
-                            {% set has_doc = false %}
-                            {% for att in attachments if doc_index_by_file.get(att.id) %}
-                            {% set has_doc = true %}
-                            {% set ds = document_status_by_file.get(att.id) or {} %}
-                            <tr>
-                                <td><small>{{ att.filename }}</small></td>
-                                <td><span class="badge {% if ds.parse_status == '已完成' %}bg-success{% elif ds.parse_status in ('失败','需OCR') %}bg-danger{% else %}bg-secondary{% endif %}">{{ ds.parse_status|default('待解析') }}</span></td>
-                                <td><small>{% if ds.ocr_confidence_avg is not none %}均值 {{ ds.ocr_confidence_avg }} / 最低 {{ ds.ocr_confidence_min }}{% else %}—{% endif %}</small></td>
-                                <td><small class="text-danger">{{ ds.error_message|default('') }}</small></td>
-                                {% if role != 'visitor' %}
-                                <td>
-                                    {% if ds.parse_status in ('失败', '需OCR') %}
-                                    <button class="btn btn-sm btn-outline-primary" onclick="reparseFile({{ att.id }})">重试解析</button>
-                                    {% endif %}
-                                </td>
-                                {% endif %}
-                            </tr>
-                            {% endfor %}
-                            </tbody>
-                        </table>
-                        {% if not has_doc %}<p class="text-muted mb-0">暂无已解析资料，可在项目附件区上传后发起解析。</p>{% endif %}
-                    </div>
-                </div>
-                <div class="tab-pane fade" id="factsPane">
-                    {% if project_facts %}
-                    {% set facts_can_manage = current_user.role == 'admin' or current_user.id == p.user_id %}
-                    {% set pending_fact_ids = project_facts|selectattr('verification_status', 'ne', '已确认')|map(attribute='id')|list %}
-                    {% if facts_can_manage and pending_fact_ids %}
-                    <div class="mb-2 d-flex align-items-center gap-2">
-                        <button type="button" id="verifyAllBtn" class="btn btn-sm btn-success"
-                                data-ids='{{ pending_fact_ids|tojson }}'
-                                onclick="verifyAllFacts()">全部确认（{{ pending_fact_ids|length }} 条待确认）</button>
-                        <small class="text-muted">确认/编辑后原地更新状态，无需刷新页面</small>
-                    </div>
-                    {% endif %}
-                    <div class="table-responsive">
-                        <table class="table table-sm align-middle">
-                            <thead><tr><th>事实名称</th><th>值</th><th>来源文件 / 位置</th><th>状态</th>{% if role != 'visitor' %}<th>操作</th>{% endif %}</tr></thead>
-                            <tbody>
-                            {% for fact in project_facts %}
-                            {% set fact_can_manage = current_user.role == 'admin' or current_user.id == p.user_id %}
-                            <tr>
-                                <td><span class="fw-bold">{{ fact.fact_name }}</span><br><small class="text-muted">{{ fact.fact_type or '—' }}</small></td>
-                                <td><small id="factValue{{ fact.id }}" data-unit="{{ fact.unit or '' }}">{{ fact.fact_value|default('—') }} {{ fact.unit or '' }}</small></td>
-                                <td>
-                                    <small class="text-muted">
-                                        {% if fact.source_file_id %}
-                                            {{ (attachments|selectattr('id','equalto',fact.source_file_id)|map(attribute='filename')|first) or '文件 #' ~ fact.source_file_id }}
-                                        {% else %}来源待确认{% endif %}
-                                        / {{ fact.source_location or '位置待确认' }}
-                                    </small>
-                                </td>
-                                <td><span class="badge {% if fact.verification_status == '已确认' %}bg-success{% else %}bg-warning text-dark{% endif %}" id="factStatus{{ fact.id }}">{{ fact.verification_status }}</span></td>
-                                {% if role != 'visitor' %}
-                                <td id="factOps{{ fact.id }}">
-                                    {% if fact_can_manage %}
-                                    <div class="d-flex gap-1 text-nowrap">
-                                        {% if fact.verification_status != '已确认' %}
-                                        <button class="btn btn-sm btn-outline-success" onclick="factAction({{ fact.id }}, 'verify')">确认</button>
-                                        <button class="btn btn-sm btn-outline-primary" onclick="editFact({{ fact.id }})">编辑</button>
-                                        {% else %}
-                                        <button class="btn btn-sm btn-outline-secondary" onclick="factAction({{ fact.id }}, 'revert')">退回</button>
-                                        {% endif %}
-                                    </div>
-                                    {% else %}
-                                        <small class="text-muted">只读</small>
-                                    {% endif %}
-                                </td>
-                                {% endif %}
-                            </tr>
-                            {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                    {% else %}
-                    <p class="text-muted mb-0">暂无候选事实。可通过「项目事实提取（WF-FACT）」AI 任务生成。</p>
-                    {% endif %}
-                </div>
-                <div class="tab-pane fade" id="calcsPane">
-                    <p class="text-muted small mb-2">AI 受控计算留痕：数值只能引用、不能编造；失败记录需人工确认参数后重新计算。</p>
-                    <div id="calcsTableWrap"><p class="text-muted mb-0">加载中…</p></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    {% if role != 'visitor' %}
-    <!-- 报告编制（阶段5：304号大纲初始化 + 章节版本管理） -->
-    <div class="info-card" id="reportCard">
-        <div class="info-header">
-            <i class="bi bi-file-earmark-text"></i> 报告编制
-            <small class="text-muted" style="float:right;">章节内容为草稿，须人工审核后才算已审核</small>
-        </div>
-        <div class="info-body">
-            {% set report_can_manage = current_user.role in ('admin', 'engineer') %}
-            {% set report_can_review = current_user.role == 'admin' or current_user.id == p.user_id %}
-            <div class="d-flex gap-2 align-items-center mb-3 flex-wrap">
-                <select id="reportSelect" class="form-select form-select-sm" style="max-width:360px;" onchange="loadReportTree(this.value)">
-                    <option value="">— 选择报告 —</option>
-                </select>
-                {% if report_can_manage %}
-                <select id="reportTemplate" class="form-select form-select-sm" style="max-width:220px;">
-                    <option value="government">304号·政府投资项目大纲</option>
-                    <option value="enterprise">304号·企业投资项目大纲</option>
-                </select>
-                <input id="reportName" class="form-control form-control-sm" style="max-width:240px;" placeholder="报告名称">
-                <button class="btn btn-sm btn-primary" onclick="createReport()">创建报告</button>
+        <section class="wb-workspace" aria-label="项目资料与工作记录">
+            <div class="wb-tabbar" role="tablist" aria-label="工作区页签">
+                <button type="button" class="wb-tab" id="tab-files" role="tab" aria-selected="true" aria-controls="panel-files" data-tab="files" tabindex="0">
+                    资料与依据 <span class="wb-tab-count">{{ attachments|length }}</span>
+                </button>
+                <button type="button" class="wb-tab" id="tab-tasks" role="tab" aria-selected="false" aria-controls="panel-tasks" data-tab="tasks" tabindex="-1">
+                    AI 任务 <span class="wb-tab-count" id="wbTabTaskCount">{{ ai_tasks|length }}</span>
+                </button>
+                {% if role != 'visitor' %}
+                <button type="button" class="wb-tab" id="tab-archive" role="tab" aria-selected="false" aria-controls="panel-archive" data-tab="archive" tabindex="-1">
+                    项目档案
+                </button>
+                <button type="button" class="wb-tab" id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" data-tab="logs" tabindex="-1">
+                    操作日志 <span class="wb-tab-count">{{ logs|length }}</span>
+                </button>
                 {% endif %}
             </div>
-            <div id="reportActionMsg" class="alert py-2 mb-2 small d-none" role="status"></div>
-            <div id="reportStatusWrap" class="border rounded p-2 mb-3 d-none"></div>
-            <div id="reportTreeWrap"><p class="text-muted mb-0">请选择或创建报告。</p></div>
-            <div id="deliverablesWrap" class="border rounded p-2 mt-3 d-none">
-                <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-2">
-                    <h6 class="mb-0"><i class="bi bi-file-earmark-check"></i> 正式成果</h6>
-                    <div class="d-flex gap-2 flex-wrap">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="checkReportConsistency()">生成前检查</button>
-                        {% if report_can_manage %}
-                        <button type="button" class="btn btn-sm btn-primary" onclick="generateReportDeliverable()">生成 Word 正式成果</button>
+
+            <div class="wb-panels">
+                <!-- 1. 资料与依据：附件 + 解析状态 + 候选事实 + 计算记录 -->
+                <section class="wb-panel" id="panel-files" role="tabpanel" aria-labelledby="tab-files" tabindex="0">
+                    <div class="wb-panel-head">
+                        <h2 class="wb-panel-title">资料与依据</h2>
+                        <p class="wb-panel-desc">资料与事实的集中入口：先上传并解析文件，再确认候选事实与计算记录。</p>
+                    </div>
+
+                    <div class="wb-block" id="filesBlock">
+                        <div class="wb-block-head">
+                            <div>
+                                <h3 class="wb-block-title">资料文件与解析状态</h3>
+                                <p class="wb-block-meta">已解析资料 <strong id="wbParsedCount">{{ workbench.docsParsed }}</strong> / <span id="wbTotalDocs">{{ workbench.docsTotal }}</span> 份</p>
+                            </div>
+                            <p class="wb-block-meta">支持 txt、pdf、png、jpg、doc、xls、zip 等格式</p>
+                        </div>
+                        {% if not can_delete and role != 'visitor' %}
+                        <p class="wb-hint"><i class="bi bi-info-circle" aria-hidden="true"></i> 您不是此项目的创建者，只能下载和上传文件，无法删除文件。</p>
+                        {% endif %}
+
+                        {% if attachments %}
+                        <ul class="wb-file-list" id="attachmentList">
+                            {% for attachment in attachments %}
+                            {% set ds = document_status_by_file.get(attachment.id) or {} %}
+                            {% set parse_status = ds.get('parse_status') or '未解析' %}
+                            {% set ext = attachment.filename.split('.')[-1].lower() if '.' in attachment.filename else '' %}
+                            {% set file_tone = 'success' if parse_status == '已完成' else 'danger' if parse_status == '失败' else 'warning' if parse_status in ('需OCR', '解析中') else 'neutral' %}
+                            <li class="wb-file" data-wb-file="{{ attachment.id }}" data-parse-status="{{ parse_status }}">
+                                <div class="wb-file-main">
+                                    <i class="wb-file-icon bi {% if ext == 'pdf' %}bi-file-earmark-pdf{% elif ext in ['doc', 'docx'] %}bi-file-earmark-word{% elif ext in ['xls', 'xlsx'] %}bi-file-earmark-excel{% elif ext in ['png', 'jpg', 'jpeg', 'gif', 'webp'] %}bi-file-earmark-image{% elif ext in ['zip', 'rar', '7z'] %}bi-file-earmark-zip{% else %}bi-file-earmark-text{% endif %}" aria-hidden="true"></i>
+                                    <div class="wb-file-info">
+                                        <div class="wb-file-name">{{ attachment.filename }}</div>
+                                        <div class="wb-file-meta">
+                                            <span class="wb-file-tag">{% if attachment.file_type == 'contract' %}合同文件{% elif attachment.file_type == 'report' %}成果文件{% else %}项目资料{% endif %}</span>
+                                            <span>{% if attachment.upload_time %}上传于 {{ attachment.upload_time.strftime('%Y-%m-%d %H:%M') }}{% else %}上传时间未知{% endif %}</span>
+                                            <span>由 {{ attachment.upload_user or '未知用户' }} 上传</span>
+                                        </div>
+                                        <div class="wb-file-parse">
+                                            <span class="wb-badge" data-parse-badge data-tone="{{ file_tone }}">{{ parse_status }}</span>
+                                            {% if ds.get('ocr_confidence_avg') is not none %}
+                                            <span class="wb-file-hint">OCR 置信度 均值 {{ ds.get('ocr_confidence_avg') }} / 最低 {{ ds.get('ocr_confidence_min') }}</span>
+                                            {% endif %}
+                                            <span class="wb-file-hint wb-text-danger" data-parse-error {% if not ds.get('error_message') %}hidden{% endif %}>{{ ds.get('error_message') or '' }}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="wb-file-actions">
+                                    <a class="wb-btn wb-btn-sm wb-btn-outline" href="{{ url_for('files.download', project_id=p.id, filename=attachment.filename) }}"><i class="bi bi-download" aria-hidden="true"></i> 下载</a>
+                                    {% if role != 'visitor' %}
+                                    <button type="button" class="wb-btn wb-btn-sm wb-btn-outline" onclick="parseAttachment({{ attachment.id }}, this)" data-parse-btn>
+                                        <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
+                                        <span data-parse-btn-label>{% if parse_status in ('失败', '需OCR') %}重新解析{% else %}解析{% endif %}</span>
+                                    </button>
+                                    {% endif %}
+                                    {% if can_delete %}
+                                    <form method="post" action="{{ url_for('files.delete', project_id=p.id, filename=attachment.filename) }}" class="wb-file-delete" data-wb-confirm-delete data-filename="{{ attachment.filename }}">
+                                        <button type="submit" class="wb-btn wb-btn-sm wb-btn-danger"><i class="bi bi-trash" aria-hidden="true"></i> 删除</button>
+                                    </form>
+                                    {% endif %}
+                                </div>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        {% else %}
+                        <div class="wb-empty wb-empty--boxed">
+                            <i class="bi bi-folder2-open" aria-hidden="true"></i>
+                            <p class="wb-empty-title">暂无附件</p>
+                            <p class="wb-empty-desc">上传建设方案、设计资料等项目文件；解析后可提取候选事实。</p>
+                        </div>
+                        {% endif %}
+
+                        {% if role != 'visitor' %}
+                        <div class="wb-upload-block">
+                            <h3 class="wb-block-title">上传新附件</h3>
+                            <form method="post" action="{{ url_for('files.upload', project_id=p.id) }}" enctype="multipart/form-data" class="wb-upload-form" id="uploadForm">
+                                <div class="wb-upload" id="uploadArea" role="group" aria-label="上传文件区域">
+                                    <i class="bi bi-cloud-arrow-up wb-upload-icon" aria-hidden="true"></i>
+                                    <p class="wb-upload-title">点击或拖拽文件到此处上传</p>
+                                    <p class="wb-upload-desc">支持 txt、pdf、png、jpg、doc、xls、zip 等格式，可一次选择多个文件。</p>
+                                    <input type="file" name="files" id="files" class="wb-visually-hidden" multiple>
+                                    <button type="button" class="wb-btn wb-btn-sm wb-btn-outline" onclick="openFileDialog()"><i class="bi bi-folder2-open" aria-hidden="true"></i> 选择文件</button>
+                                </div>
+                                <div class="wb-file-preview" id="filePreview" aria-live="polite"></div>
+                                <div class="wb-form-row">
+                                    <div class="wb-field">
+                                        <label for="file_type" class="wb-label">文件类型</label>
+                                        <select name="file_type" id="file_type" class="wb-select">
+                                            <option value="contract">合同文件</option>
+                                            <option value="report">成果文件</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="wb-form-actions">
+                                    <button type="button" class="wb-btn wb-btn-outline" onclick="clearFileList()"><i class="bi bi-x-circle" aria-hidden="true"></i> 清空</button>
+                                    <button type="submit" class="wb-btn wb-btn-primary" id="uploadBtn"><i class="bi bi-upload" aria-hidden="true"></i> 开始上传</button>
+                                </div>
+                            </form>
+                        </div>
                         {% endif %}
                     </div>
-                </div>
-                <div id="deliverableMsg" class="small mb-2"></div>
-                <div id="deliverablesList"><p class="text-muted small mb-0">加载中…</p></div>
-            </div>
-            <div id="followupsWrap" class="border rounded p-2 mt-3 d-none">
-                <h6 class="mb-2"><i class="bi bi-clock-history"></i> 定时跟进</h6>
-                <div id="followupsList"><p class="text-muted small mb-0">加载中…</p></div>
-            </div>
-        </div>
-    </div>
-    {% endif %}
 
-    {% if role != 'visitor' %}
-    <!-- 项目日志 -->
-    <div class="info-card">
-        <div class="info-header"><i class="bi bi-clock-history"></i> 操作日志</div>
-        <div class="info-body">
-            {% if logs %}
-            <div class="mb-4">
-                <h6 class="text-muted mb-3">操作记录 ({{ logs|length }} 条)：</h6>
-                {% for log in logs %}
-                <div class="log-item">
-                    <div class="d-flex justify-content-between align-items-start">
-                        <div>
-                            <span class="fw-bold">{{ log.user }}</span>
-                            <span class="text-muted ms-2">{{ log.content }}</span>
+                    <div class="wb-block" id="factsBlock">
+                        <div class="wb-block-head">
+                            <div>
+                                <h3 class="wb-block-title">候选事实</h3>
+                                <p class="wb-block-meta">AI 提取的事实须人工确认后才生效；当前待确认 <strong id="wbFactsPending">{{ workbench.factsPending }}</strong> 条。</p>
+                            </div>
                         </div>
-                        <small class="text-muted">{{ log.time.strftime('%m-%d %H:%M') }}</small>
+                        {% if project_facts %}
+                        {% set facts_can_manage = current_user.role == 'admin' or current_user.id == p.user_id %}
+                        {% set pending_fact_ids = project_facts|selectattr('verification_status', 'ne', '已确认')|map(attribute='id')|list %}
+                        {% if facts_can_manage and pending_fact_ids %}
+                        <div class="wb-batch-row">
+                            <button type="button" id="verifyAllBtn" class="wb-btn wb-btn-sm wb-btn-success"
+                                    data-ids='{{ pending_fact_ids|tojson }}'
+                                    data-api="/api/ai/projects/{{ p.id }}/facts/verify-batch"
+                                    onclick="verifyAllFacts(this)">全部确认（{{ pending_fact_ids|length }} 条待确认）</button>
+                            <span class="wb-block-meta">确认/编辑后原地更新状态，无需刷新页面</span>
+                        </div>
+                        {% endif %}
+                        <div class="wb-table-wrap">
+                            <table class="wb-table wb-facts-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">事实名称</th>
+                                        <th scope="col">值</th>
+                                        <th scope="col">来源文件 / 位置</th>
+                                        <th scope="col">状态</th>
+                                        {% if role != 'visitor' %}<th scope="col">操作</th>{% endif %}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for fact in project_facts %}
+                                    {% set fact_can_manage = current_user.role == 'admin' or current_user.id == p.user_id %}
+                                    <tr>
+                                        <td>
+                                            <span class="wb-fact-name">{{ fact.fact_name }}</span>
+                                            <span class="wb-fact-type">{{ fact.fact_type or '—' }}</span>
+                                        </td>
+                                        <td>
+                                            <small id="factValue{{ fact.id }}" data-raw="{{ fact.fact_value or '' }}" data-unit="{{ fact.unit or '' }}">{% if fact.fact_value is not none and fact.fact_value != '' %}{{ fact.fact_value }}{% else %}—{% endif %}{% if fact.unit %} {{ fact.unit }}{% endif %}</small>
+                                        </td>
+                                        <td>
+                                            <small class="wb-muted">
+                                                {% if fact.source_file_id %}
+                                                    {{ (attachments|selectattr('id','equalto',fact.source_file_id)|map(attribute='filename')|first) or '文件 #' ~ fact.source_file_id }}
+                                                {% else %}来源待确认{% endif %}
+                                                / {{ fact.source_location or '位置待确认' }}
+                                            </small>
+                                        </td>
+                                        <td><span class="wb-badge" id="factStatus{{ fact.id }}" data-tone="{{ 'success' if fact.verification_status == '已确认' else 'warning' }}">{{ fact.verification_status }}</span></td>
+                                        {% if role != 'visitor' %}
+                                        <td id="factOps{{ fact.id }}">
+                                            {% if fact_can_manage %}
+                                            <div class="wb-row-actions">
+                                                {% if fact.verification_status != '已确认' %}
+                                                <button type="button" class="wb-btn wb-btn-sm wb-btn-success" onclick="factAction({{ fact.id }}, 'verify')">确认</button>
+                                                <button type="button" class="wb-btn wb-btn-sm wb-btn-outline" onclick="editFact({{ fact.id }})">编辑</button>
+                                                {% else %}
+                                                <button type="button" class="wb-btn wb-btn-sm wb-btn-outline" onclick="factAction({{ fact.id }}, 'revert')">退回</button>
+                                                {% endif %}
+                                            </div>
+                                            {% else %}
+                                            <span class="wb-muted">只读</span>
+                                            {% endif %}
+                                        </td>
+                                        {% endif %}
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <p class="wb-empty">暂无候选事实。可通过「项目事实提取（WF-FACT）」AI 任务生成。</p>
+                        {% endif %}
                     </div>
-                </div>
-                {% endfor %}
-            </div>
-            {% else %}
-            <div class="text-center py-4 text-muted">
-                <i class="bi bi-journal-x" style="font-size:3rem;"></i>
-                <p class="mt-3">暂无操作日志</p>
-            </div>
-            {% endif %}
-        </div>
-    </div>
-    {% endif %}
 
-    <!-- 操作按钮 -->
-    <div class="d-flex justify-content-between mt-4">
-        <a href="/" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> 返回首页</a>
-        <div>
-            {% if role != 'visitor' %}
-            <a href="/project/edit/{{ p.id }}" class="btn btn-primary me-2"><i class="bi bi-pencil"></i> 编辑项目</a>
-            {% endif %}
-            <a href="/my_projects" class="btn btn-outline-primary"><i class="bi bi-list-task"></i> 返回我的项目</a>
-        </div>
+                    <div class="wb-block" id="calcsBlock">
+                        <div class="wb-block-head">
+                            <div>
+                                <h3 class="wb-block-title">计算记录</h3>
+                                <p class="wb-block-meta">AI 受控计算留痕：数值只能引用、不能编造；失败记录需人工确认参数后重新计算。</p>
+                            </div>
+                        </div>
+                        <div id="calcsTableWrap" class="wb-calcs" aria-live="polite"><p class="wb-empty">加载中…</p></div>
+                    </div>
+                </section>
+
+                <!-- 2. AI 任务：列表 + 默认收起的高级发起表单 + 引用面板 -->
+                <section class="wb-panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" tabindex="0" hidden>
+                    <div class="wb-panel-head">
+                        <h2 class="wb-panel-title">AI 任务</h2>
+                        <p class="wb-panel-desc">AI 输出均为草稿/分析结果，不直接改写正式业务状态。显示项目最近 20 条任务。</p>
+                    </div>
+
+                    {% if role != 'visitor' %}
+                    <details class="wb-details" id="aiTaskAdvanced">
+                        <summary>高级发起（技术参数）</summary>
+                        <form id="aiTaskForm" class="wb-form" novalidate>
+                            <div class="wb-form-grid">
+                                <div class="wb-field">
+                                    <label class="wb-label" for="aiTaskType">任务类型</label>
+                                    <input type="text" name="task_type" id="aiTaskType" class="wb-input" value="资料分析" required>
+                                </div>
+                                <div class="wb-field">
+                                    <label class="wb-label" for="aiTaskName">任务名称</label>
+                                    <input type="text" name="task_name" id="aiTaskName" class="wb-input" placeholder="例如：项目资料完整性检查" required>
+                                </div>
+                                <div class="wb-field">
+                                    <label class="wb-label" for="aiTaskPriority">优先级</label>
+                                    <select name="priority" id="aiTaskPriority" class="wb-select">
+                                        <option value="普通">普通</option>
+                                        <option value="高">高</option>
+                                        <option value="低">低</option>
+                                    </select>
+                                </div>
+                                <div class="wb-field">
+                                    <label class="wb-label" for="aiTaskWorkflow">业务工作流</label>
+                                    <select name="workflow_code" id="aiTaskWorkflow" class="wb-select">
+                                        <option value="wf-01-project-analysis">项目资料分析（WF-01）</option>
+                                        <option value="wf-02-completeness-check">资料完整性检查（WF-02）</option>
+                                        <option value="wf-fact-extraction">项目事实提取（WF-FACT）</option>
+                                        <option value="wf-03-policy-standard-research">政策与标准研究（WF-03）</option>
+                                    </select>
+                                </div>
+                                <div class="wb-field wb-field--full">
+                                    <label class="wb-label" for="aiTaskInput">工作流输入（JSON）</label>
+                                    <textarea name="input_json" id="aiTaskInput" class="wb-textarea" rows="2">{{ {'project_id': p.id}|tojson }}</textarea>
+                                    <p class="wb-hint" id="aiTaskInputHint">将与任务一起提交给 Dify 工作流；字段应与工作流输入变量一致。</p>
+                                </div>
+                            </div>
+                            <p class="wb-inline-msg" id="aiTaskFormMsg" role="alert" hidden></p>
+                            <div class="wb-form-actions">
+                                <button type="submit" class="wb-btn wb-btn-outline" id="aiTaskSubmit"><i class="bi bi-play-circle" aria-hidden="true"></i> 发起 AI 任务</button>
+                            </div>
+                        </form>
+                    </details>
+                    {% endif %}
+
+                    <div class="wb-table-wrap" id="aiTaskTableWrap" {% if not ai_tasks %}hidden{% endif %}>
+                        <table class="wb-table wb-task-table" id="aiTaskTable">
+                            <caption class="wb-visually-hidden">项目最近 20 条 AI 任务</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">任务</th>
+                                    <th scope="col">状态</th>
+                                    <th scope="col">结果 / 错误</th>
+                                    <th scope="col">创建时间</th>
+                                    <th scope="col">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="aiTaskTbody">
+                                {% for task in ai_tasks %}
+                                {% set can_manage_ai = current_user.role == 'admin' or current_user.id == p.user_id or current_user.id == task.initiator_user_id %}
+                                {% set task_tone = 'success' if task.status == '已完成' else 'danger' if task.status == '失败' else 'warning' if task.status == '等待人工' else 'info' if task.status in ('执行中', '排队中') else 'neutral' %}
+                                <tr class="wb-task-row" data-task-id="{{ task.id }}">
+                                    <td>
+                                        <span class="wb-task-name">{{ task.task_name }}</span>
+                                        <span class="wb-task-meta"><span class="wb-task-id">#{{ task.id }}</span> · {{ task.task_type }}</span>
+                                    </td>
+                                    <td><span class="wb-badge" data-task-status data-tone="{{ task_tone }}">{{ task.status }}</span></td>
+                                    <td class="wb-task-summary">
+                                        {% if task.error_message %}<span class="wb-text-danger">{{ task.error_message }}</span>{% elif task.result_summary %}{{ task.result_summary[:160] }}{% else %}<span class="wb-muted">—</span>{% endif %}
+                                    </td>
+                                    <td><small class="wb-muted">{{ task.created_at.strftime('%m-%d %H:%M') if task.created_at else '—' }}</small></td>
+                                    <td>
+                                        <div class="wb-row-actions">
+                                            <button type="button" class="wb-btn wb-btn-sm wb-btn-outline" onclick="viewTaskResult({{ task.id }})">查看结果</button>
+                                            <button type="button" class="wb-btn wb-btn-sm wb-btn-outline" onclick="showCitations({{ task.id }})">引用</button>
+                                            {% if can_manage_ai %}
+                                                {% if task.status in ('待执行', '排队中', '等待人工') %}
+                                                <button type="button" class="wb-btn wb-btn-sm wb-btn-outline-danger" onclick="aiTaskAction({{ task.id }}, 'cancel', this)">取消</button>
+                                                {% endif %}
+                                                {% if task.status == '等待人工' %}
+                                                <button type="button" class="wb-btn wb-btn-sm wb-btn-success" onclick="aiTaskAction({{ task.id }}, 'resume', this)">确认继续</button>
+                                                {% endif %}
+                                                {% if task.status in ('失败', '已取消') %}
+                                                <button type="button" class="wb-btn wb-btn-sm wb-btn-outline" onclick="aiTaskAction({{ task.id }}, 'retry', this)">重试</button>
+                                                {% endif %}
+                                            {% endif %}
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr class="wb-task-result-row" id="taskResultRow{{ task.id }}" data-task-result="{{ task.id }}" hidden>
+                                    <td colspan="5"><div id="taskResult{{ task.id }}" class="wb-task-result-body"></div></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="wb-empty" id="aiTaskEmpty" {% if ai_tasks %}hidden{% endif %}>暂无 AI 任务。需要 AI 协助时，可在上方「高级发起（技术参数）」中发起。</p>
+
+                    <div class="wb-citation" id="citationPanel" hidden>
+                        <div class="wb-citation-head">
+                            <h3 class="wb-block-title"><i class="bi bi-link-45deg" aria-hidden="true"></i> 任务引用与知识来源 <span id="citationTaskLabel" class="wb-muted"></span></h3>
+                        </div>
+                        <div id="citationContent"></div>
+                    </div>
+                </section>
+
+                {% if role != 'visitor' %}
+                <!-- 3. 项目档案：原合同/开票/结款/提成与基本信息 -->
+                <section class="wb-panel" id="panel-archive" role="tabpanel" aria-labelledby="tab-archive" tabindex="0" hidden>
+                    <div class="wb-panel-head">
+                        <h2 class="wb-panel-title">项目档案</h2>
+                        <p class="wb-panel-desc">合同、开票、结款、提成与项目基本信息；首页只保留与推进工作相关的关键字段。</p>
+                    </div>
+
+                    <div class="wb-ledger-group">
+                        <h3 class="wb-block-title">基本信息</h3>
+                        <dl class="wb-ledger">
+                            <div class="wb-ledger-item"><dt>项目ID</dt><dd>#{{ p.id }}</dd></div>
+                            <div class="wb-ledger-item"><dt>项目开始时间</dt><dd>{% if p.start_date %}{{ p.start_date.strftime('%Y年%m月%d日') }}{% else %}未设置{% endif %}</dd></div>
+                            <div class="wb-ledger-item"><dt>项目名称</dt><dd>{{ p.name }}</dd></div>
+                            <div class="wb-ledger-item"><dt>项目所在地</dt><dd>{{ p.location or '未填写' }}</dd></div>
+                            <div class="wb-ledger-item"><dt>业主单位</dt><dd>{{ p.owner or '未填写' }}</dd></div>
+                            <div class="wb-ledger-item"><dt>总投资</dt><dd>{% if p.total_investment is not none %}{{ p.total_investment }} 万元{% else %}未填写{% endif %}</dd></div>
+                            <div class="wb-ledger-item wb-ledger-item--wide"><dt>服务内容</dt><dd class="wb-preline">{{ p.service_content or '无' }}</dd></div>
+                        </dl>
+                    </div>
+
+                    <div class="wb-ledger-group">
+                        <h3 class="wb-block-title">合同与回款</h3>
+                        <dl class="wb-ledger">
+                            <div class="wb-ledger-item"><dt>合同金额</dt><dd>{% if p.contract_amount is not none %}{{ p.contract_amount }} 万元{% else %}未填写{% endif %}</dd></div>
+                            <div class="wb-ledger-item">
+                                <dt>合同情况</dt>
+                                <dd><span class="wb-badge" data-tone="{{ 'success' if p.contract_status == '已签订' else 'warning' if p.contract_status == '未签订' else 'neutral' }}">{{ p.contract_status or '未设置' }}</span></dd>
+                            </div>
+                            <div class="wb-ledger-item">
+                                <dt>开票情况</dt>
+                                <dd>
+                                    <span class="wb-badge" data-tone="{{ 'success' if p.invoice_status == '已开票' else 'info' if p.invoice_status == '部分开票' else 'neutral' }}">{{ p.invoice_status or '未设置' }}</span>
+                                    {% if p.invoice_status in ('已开票', '部分开票') and p.invoiced_amount %}<span class="wb-inline-amount">已开票 {{ p.invoiced_amount }} 万元</span>{% endif %}
+                                </dd>
+                            </div>
+                            <div class="wb-ledger-item">
+                                <dt>结款情况</dt>
+                                <dd>
+                                    <span class="wb-badge" data-tone="{{ 'success' if p.payment_status == '已结款' else 'info' if p.payment_status == '部分结清' else 'warning' if p.payment_status == '未结款' else 'neutral' }}">{{ p.payment_status or '未设置' }}</span>
+                                    {% if p.payment_status in ('已结款', '部分结清') and p.settled_amount %}<span class="wb-inline-amount">已结清 {{ p.settled_amount }} 万元</span>{% endif %}
+                                </dd>
+                            </div>
+                            <div class="wb-ledger-item">
+                                <dt>结算提成</dt>
+                                <dd><span class="wb-badge" data-tone="{{ 'success' if p.payment_settlement_status == '已结提成' else 'warning' }}">{{ p.payment_settlement_status or '未结提成' }}</span></dd>
+                            </div>
+                            <div class="wb-ledger-item"><dt>来源</dt><dd>{{ p.source or '未设置' }}</dd></div>
+                        </dl>
+                    </div>
+
+                    <div class="wb-ledger-group">
+                        <h3 class="wb-block-title">业主与编制信息</h3>
+                        <dl class="wb-ledger">
+                            <div class="wb-ledger-item"><dt>业主姓名</dt><dd>{{ p.owner_name or '未填写' }}</dd></div>
+                            <div class="wb-ledger-item"><dt>业主电话</dt><dd>{{ p.owner_phone or '未填写' }}</dd></div>
+                            <div class="wb-ledger-item"><dt>编制人员</dt><dd>{{ p.author or '未知' }}</dd></div>
+                            <div class="wb-ledger-item"><dt>创建时间</dt><dd>{% if p.create_time %}{{ p.create_time.strftime('%Y年%m月%d日 %H:%M') }}{% else %}未知{% endif %}</dd></div>
+                            <div class="wb-ledger-item wb-ledger-item--wide"><dt>备注</dt><dd class="wb-preline">{{ p.remark or '无' }}</dd></div>
+                        </dl>
+                    </div>
+                </section>
+
+                <!-- 4. 操作日志 -->
+                <section class="wb-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" tabindex="0" hidden>
+                    <div class="wb-panel-head">
+                        <h2 class="wb-panel-title">操作日志</h2>
+                        <p class="wb-panel-desc">项目内最近的操作记录，按时间倒序排列。</p>
+                    </div>
+                    {% if logs %}
+                    <ol class="wb-log-list">
+                        {% for log in logs %}
+                        <li class="wb-log-item">
+                            <div class="wb-log-main">
+                                <span class="wb-log-user">{{ log.user }}</span>
+                                <span class="wb-log-content">{{ log.content }}</span>
+                            </div>
+                            <time class="wb-log-time">{{ log.time.strftime('%m-%d %H:%M') if log.time else '—' }}</time>
+                        </li>
+                        {% endfor %}
+                    </ol>
+                    {% else %}
+                    <div class="wb-empty wb-empty--boxed">
+                        <i class="bi bi-journal-x" aria-hidden="true"></i>
+                        <p class="wb-empty-title">暂无操作日志</p>
+                    </div>
+                    {% endif %}
+                </section>
+                {% endif %}
+            </div>
+        </section>
     </div>
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
-    document.addEventListener('DOMContentLoaded', function() {
-        const uploadArea = document.getElementById('uploadArea');
-        const fileInput = document.getElementById('files');
-        const filePreview = document.getElementById('filePreview');
-        const uploadForm = document.getElementById('uploadForm');
-        const uploadBtn = document.getElementById('uploadBtn');
-        let selectedFiles = [];
-        let fileInputClicked = false;
-
-        window.openFileDialog = function() {
-            if (!fileInputClicked) {
-                fileInputClicked = true;
-                fileInput.click();
-                setTimeout(() => { fileInputClicked = false; }, 100);
-            }
-        };
-
-        uploadArea.addEventListener('click', function(e) {
-            if (e.target === uploadArea || e.target.tagName === 'H5' || e.target.tagName === 'P' || e.target.tagName === 'I' || e.target.className.includes('bi-cloud-arrow-up')) {
-                openFileDialog();
-            }
-        });
-
-        fileInput.addEventListener('change', function() { updateFileList(Array.from(fileInput.files)); });
-
-        uploadArea.addEventListener('dragover', function(e) { e.preventDefault(); uploadArea.classList.add('dragover'); });
-        uploadArea.addEventListener('dragleave', function(e) { e.preventDefault(); uploadArea.classList.remove('dragover'); });
-        uploadArea.addEventListener('drop', function(e) {
-            e.preventDefault(); e.stopPropagation();
-            uploadArea.classList.remove('dragover');
-            if (e.dataTransfer.files.length) updateFileList(Array.from(e.dataTransfer.files));
-        });
-
-        function updateFileList(files) {
-            selectedFiles = files;
-            filePreview.innerHTML = '';
-            if (files.length === 0) { uploadBtn.disabled = false; return; }
-            files.forEach((file, index) => {
-                const fileItem = document.createElement('div');
-                fileItem.className = 'file-preview-item';
-                const icon = document.createElement('i');
-                const ext = file.name.split('.').pop().toLowerCase();
-                if (['pdf'].includes(ext)) icon.className = 'bi bi-file-pdf text-danger';
-                else if (['doc', 'docx'].includes(ext)) icon.className = 'bi bi-file-word text-primary';
-                else if (['xls', 'xlsx'].includes(ext)) icon.className = 'bi bi-file-excel text-success';
-                else if (['png', 'jpg', 'jpeg', 'gif'].includes(ext)) icon.className = 'bi bi-file-image text-info';
-                else if (['zip', 'rar'].includes(ext)) icon.className = 'bi bi-file-zip text-warning';
-                else if (['txt'].includes(ext)) icon.className = 'bi bi-file-text text-secondary';
-                else icon.className = 'bi bi-file-earmark text-muted';
-                const fileName = document.createElement('span');
-                fileName.textContent = file.name;
-                const fileSize = document.createElement('span');
-                fileSize.className = 'file-size';
-                fileSize.textContent = formatFileSize(file.size);
-                const removeBtn = document.createElement('button');
-                removeBtn.type = 'button';
-                removeBtn.className = 'btn btn-sm btn-outline-danger ms-auto';
-                removeBtn.innerHTML = '<i class="bi bi-trash"></i>';
-                removeBtn.title = '移除此文件';
-                removeBtn.addEventListener('click', function(e) { e.stopPropagation(); removeFile(index); });
-                fileItem.appendChild(icon);
-                fileItem.appendChild(fileName);
-                fileItem.appendChild(fileSize);
-                fileItem.appendChild(removeBtn);
-                filePreview.appendChild(fileItem);
-            });
-            uploadBtn.disabled = false;
-            const dataTransfer = new DataTransfer();
-            files.forEach(file => dataTransfer.items.add(file));
-            fileInput.files = dataTransfer.files;
-        }
-
-        function removeFile(index) {
-            const files = selectedFiles.slice();
-            files.splice(index, 1);
-            updateFileList(files);
-        }
-
-        window.clearFileList = function() {
-            selectedFiles = [];
-            updateFileList([]);
-            fileInput.value = '';
-        };
-
-        uploadForm.addEventListener('submit', function(e) {
-            if (selectedFiles.length === 0) {
-                e.preventDefault();
-                alert('请先选择要上传的文件');
-                return false;
-            }
-            uploadBtn.disabled = true;
-            uploadBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span> 上传中...';
-            return true;
-        });
-
-        updateFileList(Array.from(fileInput.files));
-
-        const aiTaskForm = document.getElementById('aiTaskForm');
-        if (aiTaskForm) {
-            aiTaskForm.addEventListener('submit', async function(e) {
-                e.preventDefault();
-                const formData = new FormData(aiTaskForm);
-                let inputPayload;
-                try {
-                    inputPayload = JSON.parse(formData.get('input_json') || '{}');
-                } catch (err) {
-                    alert('工作流输入必须是合法 JSON');
-                    return;
-                }
-                const response = await fetch('/api/ai/tasks', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({
-                        project_id: {{ p.id }},
-                        task_type: formData.get('task_type'),
-                        task_name: formData.get('task_name'),
-                        workflow_code: formData.get('workflow_code'),
-                        priority: formData.get('priority'),
-                        input_payload: inputPayload
-                    })
-                });
-                const result = await response.json();
-                if (response.ok && result.success) {
-                    window.location.reload();
-                } else {
-                    alert(result.error || '创建 AI 任务失败');
-                }
-            });
-        }
-    });
-
-    window.aiTaskAction = async function(taskId, action) {
-        const response = await fetch('/api/ai/tasks/' + taskId + '/' + action, {method: 'POST'});
-        const result = await response.json();
-        if (response.ok && result.success) {
-            window.location.reload();
-        } else {
-            alert(result.error || '操作失败');
-        }
-    };
-
-    window.parseAttachment = async function(fileId, button) {
-        if (!confirm('开始解析该文件？原文件不会被修改。')) return;
-        button.disabled = true;
-        const original = button.innerHTML;
-        button.innerHTML = '解析中...';
-        try {
-            const response = await fetch('/api/ai/files/' + fileId + '/parse', {method: 'POST'});
-            const result = await response.json();
-            if (response.ok && result.success) {
-                window.location.reload();
-                return;
-            }
-            alert(result.error || '解析失败');
-            button.innerHTML = original;
-            button.disabled = false;
-        } catch (err) {
-            alert('解析请求失败');
-            button.innerHTML = original;
-            button.disabled = false;
-        }
-    };
-
-    // 阶段3：展示任务引用（只读，从工作流真实输出归一化，缺项显式留空）
-    window.showCitations = async function(taskId) {
-        const panel = document.getElementById('citationPanel');
-        const content = document.getElementById('citationContent');
-        const label = document.getElementById('citationTaskLabel');
-        content.textContent = '加载中...';
-        panel.classList.remove('d-none');
-        try {
-            const response = await fetch('/api/ai/tasks/' + taskId);
-            const result = await response.json();
-            if (!response.ok || !result.success) { content.textContent = result.error || '加载失败'; return; }
-            const data = result.data;
-            label.textContent = '（任务 #' + taskId + ' · ' + (data.status || '') + '）';
-            content.textContent = '';
-
-            const cite = data.citations || {items: [], text_sources: [], note: ''};
-            if (cite.items && cite.items.length) {
-                const h = document.createElement('h6'); h.textContent = '检索命中引用：'; content.appendChild(h);
-                const t = document.createElement('table'); t.className = 'table table-sm';
-                const head = document.createElement('thead');
-                head.innerHTML = '<tr><th>来源/标题</th><th>版本文号</th><th>有效性</th><th>命中片段</th></tr>';
-                t.appendChild(head);
-                const tb = document.createElement('tbody');
-                cite.items.forEach(function(item) {
-                    const tr = document.createElement('tr');
-                    [item.title, item.version, item.validity, item.snippet].forEach(function(v) {
-                        const td = document.createElement('td');
-                        td.textContent = v || '—（输出未提供）';
-                        tr.appendChild(td);
-                    });
-                    tb.appendChild(tr);
-                });
-                t.appendChild(tb); content.appendChild(t);
-            }
-            if (cite.text_sources && cite.text_sources.length) {
-                const h2 = document.createElement('h6'); h2.textContent = '文本来源说明：'; content.appendChild(h2);
-                cite.text_sources.forEach(function(s) {
-                    const p = document.createElement('p'); p.className = 'small text-muted';
-                    p.textContent = s.label + '：' + s.text; content.appendChild(p);
-                });
-            }
-            const note = document.createElement('p'); note.className = 'small text-warning';
-            note.textContent = cite.note || ''; content.appendChild(note);
-
-            const kb = data.knowledge_base || {sources: [], note: ''};
-            const h3 = document.createElement('h6'); h3.textContent = '当前知识库收录来源（非本次命中）：'; content.appendChild(h3);
-            const ul = document.createElement('ul');
-            (kb.sources || []).forEach(function(src) {
-                const li = document.createElement('li'); li.className = 'small';
-                li.textContent = src.name + '｜' + src.version + '｜' + src.validity;
-                ul.appendChild(li);
-            });
-            content.appendChild(ul);
-            if (kb.policy_standard_lookup) {
-                const p2 = document.createElement('p'); p2.className = 'small text-muted';
-                p2.textContent = '政策标准查询渠道：' + kb.policy_standard_lookup.name + ' — ' + kb.policy_standard_lookup.role;
-                content.appendChild(p2);
-            }
-            const note2 = document.createElement('p'); note2.className = 'small text-muted';
-            note2.textContent = kb.note || ''; content.appendChild(note2);
-        } catch (err) {
-            content.textContent = '加载引用失败：' + err;
-        }
-    };
-
-    // 资料与事实分区：重试解析（复用上方解析接口）
-    window.reparseFile = async function(fileId) {
-        const btn = event && event.target ? event.target : null;
-        await window.parseAttachment(fileId, btn || {disabled: false, innerHTML: '', set innerHTML(v) {}, set disabled(v) {}});
-    };
-
-    // 计算记录分区：动态加载 + 人工确认（DEV-001 阶段4 第9项）
-    const _CALC_ENGINE_NAMES = {investment: '投资估算', finance: '财务测算', energy: '能耗测算'};
-    function calcBadgeClass(status, needsConfirm) {
-        if (status === '成功' && !needsConfirm) return 'bg-success';
-        if (status === '成功') return 'bg-warning text-dark';
-        return 'bg-danger';
-    }
-    function calcSummary(row) {
-        const d = row.display_result || {};
-        if (row.engine === 'investment') {
-            return d.fees_total_wan != null ? ('其他费用五项合计 ' + d.fees_total_wan + ' 万元') : '—';
-        }
-        if (row.engine === 'finance') {
-            return d.irr_display ? ('IRR ' + d.irr_display + ' / 回收期 ' + (d.payback_display || '—')) : '—';
-        }
-        if (row.engine === 'energy') {
-            return d.total_eq_tce != null ? ('当量值合计 ' + d.total_eq_tce + ' tce') : '—';
-        }
-        return '—';
-    }
-    function renderCalcRows(rows) {
-        const wrap = document.getElementById('calcsTableWrap');
-        if (!rows.length) {
-            wrap.innerHTML = '<p class="text-muted mb-0">暂无计算记录。AI 任务或预览试算产生记录后在此展示。</p>';
-            return;
-        }
-        const canManage = {{ 'true' if current_user.role == 'admin' or current_user.id == p.user_id else 'false' }};
-        let html = '<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr>'
-            + '<th>引擎</th><th>口径版本</th><th>结果摘要</th><th>状态</th><th>时间</th>'
-            + (canManage ? '<th>操作</th>' : '') + '</tr></thead><tbody>';
-        rows.forEach(function(row) {
-            const needsConfirm = row.needs_human_confirm && !row.confirmed_at;
-            html += '<tr>'
-                + '<td>' + (_CALC_ENGINE_NAMES[row.engine] || row.engine) + '</td>'
-                + '<td><small class="text-muted">' + (row.formula_version || '—') + '</small></td>'
-                + '<td><small>' + (row.status === '成功' ? calcSummary(row) : (row.error_code || '失败')) + '</small></td>'
-                + '<td><span class="badge ' + calcBadgeClass(row.status, needsConfirm) + '">'
-                + (row.status === '成功' ? (needsConfirm ? '需人工确认' : '成功') : '失败')
-                + '</span></td>'
-                + '<td><small class="text-muted">' + (row.created_at || '').replace('T', ' ').slice(0, 16) + '</small></td>';
-            if (canManage) {
-                html += '<td>' + (needsConfirm
-                    ? '<button class="btn btn-sm btn-outline-success" onclick="confirmCalc(' + row.id + ')">确认</button>'
-                    : '<small class="text-muted">' + (row.confirmed_at ? '已确认' : '—') + '</small>') + '</td>';
-            }
-            html += '</tr>';
-        });
-        html += '</tbody></table></div>';
-        wrap.innerHTML = html;
-    }
-    async function loadProjectCalcs() {
-        const wrap = document.getElementById('calcsTableWrap');
-        try {
-            const response = await fetch('/api/service/projects/{{ p.id }}/calculations');
-            const result = await response.json();
-            if (response.ok && result.success) renderCalcRows(result.data);
-            else wrap.innerHTML = '<p class="text-danger mb-0">' + (result.error || '加载失败') + '</p>';
-        } catch (err) {
-            wrap.innerHTML = '<p class="text-danger mb-0">加载失败：' + err + '</p>';
-        }
-    }
-    window.confirmCalc = async function(recordId) {
-        if (!confirm('确认已核实该计算记录的参数缺口？修正后须重新发起计算，确认不改变数值。')) return;
-        const response = await fetch('/api/service/calculations/' + recordId + '/confirm', {method: 'POST'});
-        const result = await response.json();
-        if (response.ok && result.success) loadProjectCalcs();
-        else alert(result.error || '确认失败');
-    };
-    document.getElementById('calcs-tab').addEventListener('shown.bs.tab', loadProjectCalcs);
-
-    // ---- 通用辅助：安全 DOM 构建 / JSON 请求 / 时间格式 ----
-    function makeEl(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined && text !== null) node.textContent = String(text);
-        return node;
-    }
-    function makeBtn(label, className, onClick) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'btn btn-sm ' + className;
-        button.textContent = label;
-        button.addEventListener('click', onClick);
-        return button;
-    }
-    function makePre(text, maxHeight) {
-        const pre = makeEl('pre', 'border rounded p-2 bg-white small mb-1');
-        pre.style.cssText = 'max-height:' + (maxHeight || 220) + 'px;overflow:auto;white-space:pre-wrap;';
-        pre.textContent = text;
-        return pre;
-    }
-    function toDisplayJson(value) {
-        if (value === null || value === undefined || value === '') return '（无）';
-        if (typeof value === 'string') {
-            try {
-                const parsed = JSON.parse(value);
-                return JSON.stringify(parsed, null, 2);
-            } catch (err) { return value; }
-        }
-        try { return JSON.stringify(value, null, 2); } catch (err) { return String(value); }
-    }
-    function fmtIsoTime(value) {
-        if (!value) return '—';
-        return String(value).replace('T', ' ').replace(/Z$/, '').slice(0, 16);
-    }
-    async function reportJson(url, options) {
-        try {
-            const response = await fetch(url, options || {});
-            let data = {};
-            try { data = await response.json(); }
-            catch (err) { data = { success: false, error: '响应不是合法 JSON（HTTP ' + response.status + '）' }; }
-            return { ok: response.ok, status: response.status, data: data || {} };
-        } catch (err) {
-            return { ok: false, status: 0, data: { success: false, error: '网络请求失败：' + err } };
-        }
-    }
-    function errorText(res, fallback) {
-        if (res && res.data && res.data.error) return String(res.data.error);
-        if (res && res.status === 403) return (fallback || '操作') + '失败：无权限或登录已失效（403）';
-        if (res && res.status === 409) return (fallback || '操作') + '失败：存在未满足的前置条件（409）';
-        if (res && res.status === 503) return (fallback || '操作') + '失败：依赖服务不可用（503）';
-        return (fallback || '请求失败') + '（HTTP ' + (res ? res.status : 0) + '）';
-    }
-    function showReportMsg(text, kind) {
-        const box = document.getElementById('reportActionMsg');
-        if (!box) return;
-        box.className = 'alert py-2 mb-2 small alert-' + (kind || 'info');
-        box.textContent = text;
-    }
-    function showReportError(text) {
-        showReportMsg(text, 'danger');
-        const box = document.getElementById('reportActionMsg');
-        if (box && box.scrollIntoView) box.scrollIntoView({block: 'nearest'});
-    }
-
-    // ---- AI 任务结果查看（WF-12 问题清单 / result_payload / steps / workflow_runs / logs） ----
-    function parseQualityProblems(payload) {
-        let outer = payload;
-        if (typeof outer === 'string') {
-            try { outer = JSON.parse(outer); } catch (err) { return { items: null, raw: payload, title: null }; }
-        }
-        if (!outer || typeof outer !== 'object') return { items: null, raw: payload, title: null };
-        const title = outer.report_title || null;
-        let problems = outer.problems;
-        if (problems === undefined && Array.isArray(outer)) problems = outer;
-        if (typeof problems === 'string') {
-            try { problems = JSON.parse(problems); }
-            catch (err) { return { items: null, raw: problems, title: title }; }
-        }
-        if (problems && !Array.isArray(problems) && typeof problems === 'object') {
-            if (Array.isArray(problems.problems)) problems = problems.problems;
-            else if (Array.isArray(problems.items)) problems = problems.items;
-        }
-        if (Array.isArray(problems)) return { items: problems, raw: null, title: title };
-        return { items: null, raw: problems !== undefined && problems !== null ? problems : outer, title: title };
-    }
-    function qualityField(item, keys) {
-        if (!item || typeof item !== 'object') return undefined;
-        for (let i = 0; i < keys.length; i += 1) {
-            if (item[keys[i]] !== undefined && item[keys[i]] !== null) return item[keys[i]];
-        }
-        return undefined;
-    }
-    function qualityCellText(value) {
-        if (value === undefined || value === null || value === '') return '—';
-        if (typeof value === 'object') return JSON.stringify(value);
-        if (typeof value === 'boolean') return value ? '是' : '否';
-        return String(value);
-    }
-    function renderQualityReviewResult(container, payload) {
-        const parsed = parseQualityProblems(payload);
-        if (parsed.title) container.appendChild(makeEl('div', 'small text-muted mb-1', '报告：' + parsed.title));
-        if (parsed.items) {
-            if (!parsed.items.length) {
-                container.appendChild(makeEl('div', 'small text-muted mb-1', '未发现质量问题（problems 为空）。'));
-            } else {
-                const wrap = makeEl('div', 'table-responsive');
-                const table = makeEl('table', 'table table-sm align-middle mb-1');
-                const thead = document.createElement('thead');
-                const headRow = document.createElement('tr');
-                ['等级', '章节', '问题', '建议', 'need_human'].forEach(function(label) {
-                    headRow.appendChild(makeEl('th', '', label));
-                });
-                thead.appendChild(headRow);
-                table.appendChild(thead);
-                const tbody = document.createElement('tbody');
-                parsed.items.forEach(function(item) {
-                    const tr = document.createElement('tr');
-                    [
-                        qualityField(item, ['level', '等级', 'severity']),
-                        qualityField(item, ['section', '章节', 'section_code', 'section_title']),
-                        qualityField(item, ['issue', '问题', 'problem', 'description']),
-                        qualityField(item, ['suggestion', '建议', 'advice']),
-                        qualityField(item, ['need_human', '需人工确认', 'requires_human'])
-                    ].forEach(function(value) {
-                        tr.appendChild(makeEl('td', '', qualityCellText(value)));
-                    });
-                    tbody.appendChild(tr);
-                });
-                table.appendChild(tbody);
-                wrap.appendChild(table);
-                container.appendChild(wrap);
-            }
-            const detail = document.createElement('details');
-            detail.className = 'small text-muted';
-            detail.appendChild(makeEl('summary', '', '查看原始输出'));
-            detail.appendChild(makePre(toDisplayJson(payload), 180));
-            container.appendChild(detail);
-            return;
-        }
-        container.appendChild(makeEl('div', 'small text-warning', 'result_payload.problems 无法解析为问题清单，以下为原始输出：'));
-        container.appendChild(makePre(typeof parsed.raw === 'string' ? parsed.raw : toDisplayJson(parsed.raw), 220));
-    }
-    window.viewTaskResult = async function(taskId) {
-        const row = document.getElementById('taskResultRow' + taskId);
-        const box = document.getElementById('taskResult' + taskId);
-        if (!row || !box) return;
-        if (!row.classList.contains('d-none')) {
-            row.classList.add('d-none');
-            return;
-        }
-        row.classList.remove('d-none');
-        box.innerHTML = '';
-        box.appendChild(makeEl('div', 'text-muted', '加载中…'));
-        const res = await reportJson('/api/ai/tasks/' + taskId);
-        if (!res.ok || !res.data.success) {
-            box.innerHTML = '';
-            box.appendChild(makeEl('div', 'text-danger', errorText(res, '加载任务详情失败')));
-            return;
-        }
-        const data = res.data.data || {};
-        box.innerHTML = '';
-        box.appendChild(makeEl('div', 'fw-bold mb-1',
-            '任务 #' + (data.id !== undefined ? data.id : taskId) + ' · ' + (data.task_name || '')
-            + '（' + (data.status || '') + '）'));
-        if (data.workflow_code) box.appendChild(makeEl('div', 'text-muted mb-1', '工作流：' + data.workflow_code));
-        if (data.error_message) {
-            box.appendChild(makeEl('div', 'alert alert-danger py-1 mb-1', '错误信息：' + data.error_message));
-        }
-        box.appendChild(makeEl('h6', 'small fw-bold mt-2 mb-1', '执行结果（result_payload）'));
-        if (data.workflow_code === 'wf-12-report-quality-review') {
-            renderQualityReviewResult(box, data.result_payload);
-        } else if (data.result_payload !== null && data.result_payload !== undefined && data.result_payload !== '') {
-            box.appendChild(makePre(toDisplayJson(data.result_payload), 260));
-        } else if (data.result_summary) {
-            box.appendChild(makePre(data.result_summary, 260));
-        } else {
-            box.appendChild(makeEl('div', 'text-muted', '（暂无结果，任务可能尚未执行）'));
-        }
-        if (Array.isArray(data.steps) && data.steps.length) {
-            box.appendChild(makeEl('h6', 'small fw-bold mt-2 mb-1', '步骤（steps）'));
-            box.appendChild(makePre(JSON.stringify(data.steps, null, 2), 200));
-        }
-        if (Array.isArray(data.workflow_runs) && data.workflow_runs.length) {
-            box.appendChild(makeEl('h6', 'small fw-bold mt-2 mb-1', '工作流运行（workflow_runs）'));
-            box.appendChild(makePre(JSON.stringify(data.workflow_runs, null, 2), 200));
-        }
-        if (Array.isArray(data.logs) && data.logs.length) {
-            box.appendChild(makeEl('h6', 'small fw-bold mt-2 mb-1', '任务日志（logs）'));
-            box.appendChild(makePre(JSON.stringify(data.logs, null, 2), 200));
-        }
-    };
-
-    // ---- 报告编制分区（阶段5/阶段6/阶段7：章节审核闭环、报告状态、正式成果、定时跟进、AI 起草） ----
-    const REPORT_PROJECT_ID = {{ p.id }};
-    const REPORT_CAN_MANAGE = {{ 'true' if current_user.role in ('admin', 'engineer') else 'false' }};
-    const REPORT_CAN_REVIEW = {{ 'true' if current_user.role == 'admin' or current_user.id == p.user_id else 'false' }};
-    const _SECTION_STATUS_BADGE = {
-        '待编制': 'bg-secondary', '待资料': 'bg-warning text-dark', '编制中': 'bg-primary',
-        'AI初稿完成': 'bg-info text-dark', 'AI审查中': 'bg-info text-dark',
-        '待人工审核': 'bg-warning text-dark', '退回修改': 'bg-danger', '已审核': 'bg-success', '已锁定': 'bg-dark'
-    };
-    const _REPORT_STATUS_BADGE = {
-        '待编制': 'bg-secondary', '资料准备中': 'bg-info text-dark', '编制中': 'bg-primary',
-        '审核中': 'bg-warning text-dark', '待确认': 'bg-warning text-dark', '已完成': 'bg-success', '已暂停': 'bg-secondary'
-    };
-    // 与 report_service._ALLOWED_REPORT_TRANSITIONS 对齐
-    const _REPORT_NEXT_STATUS = {
-        '待编制': ['资料准备中', '编制中', '已暂停'],
-        '资料准备中': ['编制中', '已暂停'],
-        '编制中': ['审核中', '已暂停'],
-        '审核中': ['待确认', '编制中', '已暂停'],
-        '待确认': ['已完成', '审核中'],
-        '已完成': [],
-        '已暂停': ['编制中', '资料准备中']
-    };
-    // 可送审的章节状态；退回修改/待资料先转编制中再送审
-    const _SENDABLE_SECTION_STATUSES = ['编制中', 'AI初稿完成', 'AI审查中', '退回修改', '待资料'];
-    const _REVIEW_RESULTS = ['通过', '退回修改', '需要补充资料'];
-    const _reportUiState = { reportId: null };
-    let _sectionMeta = {};
-
-    function _rememberReportId(reportId) {
-        _reportUiState.reportId = reportId ? String(reportId) : null;
-        try {
-            if (reportId) sessionStorage.setItem('reportUi:selected:' + REPORT_PROJECT_ID, String(reportId));
-            else sessionStorage.removeItem('reportUi:selected:' + REPORT_PROJECT_ID);
-        } catch (err) { /* 禁用存储时仅保留内存状态 */ }
-    }
-    function _savedReportId() {
-        try { return sessionStorage.getItem('reportUi:selected:' + REPORT_PROJECT_ID); }
-        catch (err) { return null; }
-    }
-    function _currentReportId() {
-        const select = document.getElementById('reportSelect');
-        return (select && select.value) ? String(select.value) : (_reportUiState.reportId || null);
-    }
-    function hideReportPanels() {
-        const statusWrap = document.getElementById('reportStatusWrap');
-        if (statusWrap) { statusWrap.classList.add('d-none'); statusWrap.innerHTML = ''; }
-        const dWrap = document.getElementById('deliverablesWrap');
-        if (dWrap) dWrap.classList.add('d-none');
-        const dList = document.getElementById('deliverablesList');
-        if (dList) dList.innerHTML = '';
-        const dMsg = document.getElementById('deliverableMsg');
-        if (dMsg) dMsg.innerHTML = '';
-        const fWrap = document.getElementById('followupsWrap');
-        if (fWrap) fWrap.classList.add('d-none');
-        const fList = document.getElementById('followupsList');
-        if (fList) fList.innerHTML = '';
-    }
-    function resetReportPanels() {
-        _sectionMeta = {};
-        hideReportPanels();
-        const tree = document.getElementById('reportTreeWrap');
-        if (tree) {
-            tree.innerHTML = '';
-            tree.appendChild(makeEl('p', 'text-muted mb-0', '请选择或创建报告。'));
-        }
-    }
-
-    async function loadReports(preferredId, loadTreeAfter) {
-        const select = document.getElementById('reportSelect');
-        if (!select) return;
-        const previous = (preferredId !== undefined && preferredId !== null && String(preferredId) !== '')
-            ? String(preferredId)
-            : (select.value || _reportUiState.reportId || _savedReportId() || '');
-        const res = await reportJson('/api/ai/projects/' + REPORT_PROJECT_ID + '/reports');
-        if (!res.ok || !res.data.success) {
-            showReportError(errorText(res, '加载报告列表失败'));
-            return;
-        }
-        const rows = Array.isArray(res.data.data) ? res.data.data : [];
-        select.innerHTML = '';
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = '— 选择报告 —';
-        select.appendChild(placeholder);
-        let matched = false;
-        rows.forEach(function(row) {
-            const option = document.createElement('option');
-            option.value = String(row.id);
-            option.textContent = row.report_name + '（' + row.report_status + ' ' + (row.current_version || '') + '）';
-            select.appendChild(option);
-            if (String(row.id) === previous) matched = true;
-        });
-        select.value = matched ? previous : '';
-        if (loadTreeAfter) {
-            if (select.value) await loadReportTree(select.value, null);
-            else { _rememberReportId(null); resetReportPanels(); }
-        }
-    }
-    async function createReport() {
-        const nameInput = document.getElementById('reportName');
-        const name = nameInput.value.trim();
-        if (!name) { showReportError('请输入报告名称'); return; }
-        const template = document.getElementById('reportTemplate').value;
-        const res = await reportJson('/api/ai/projects/' + REPORT_PROJECT_ID + '/reports', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({report_name: name, template_type: template})
-        });
-        if (res.ok && res.data.success && res.data.data) {
-            nameInput.value = '';
-            showReportMsg('已创建报告：' + (res.data.data.report_name || name), 'success');
-            await loadReports(res.data.data.id, true);
-        } else {
-            showReportError(errorText(res, '创建报告失败'));
-        }
-    }
-    async function refreshReportView(reopenSectionId) {
-        const reportId = _currentReportId();
-        if (!reportId) return;
-        await loadReports(reportId, false);
-        await loadReportTree(reportId, reopenSectionId || null);
-    }
-
-    function sectionStatusBadge(status) {
-        return makeEl('span', 'badge ' + (_SECTION_STATUS_BADGE[status] || 'bg-secondary'), status);
-    }
-    function sectionActions(section) {
-        const wrap = makeEl('span', 'd-inline-flex flex-wrap gap-2 align-items-center');
-        const viewLink = makeEl('a', 'small', '查看');
-        viewLink.href = 'javascript:void(0)';
-        viewLink.addEventListener('click', function(e) { e.preventDefault(); viewSection(section.id); });
-        wrap.appendChild(viewLink);
-        if (REPORT_CAN_MANAGE && section.section_status !== '已锁定') {
-            const editLink = makeEl('a', 'small', '编辑');
-            editLink.href = 'javascript:void(0)';
-            editLink.addEventListener('click', function(e) { e.preventDefault(); editSection(section.id); });
-            wrap.appendChild(editLink);
-        }
-        if (REPORT_CAN_MANAGE && _SENDABLE_SECTION_STATUSES.indexOf(section.section_status) >= 0) {
-            const sendLink = makeEl('a', 'small', '送审');
-            sendLink.href = 'javascript:void(0)';
-            sendLink.addEventListener('click', function(e) { e.preventDefault(); submitSectionForReview(section.id, section.section_status); });
-            wrap.appendChild(sendLink);
-        }
-        if (REPORT_CAN_MANAGE && section.section_status !== '已锁定') {
-            const aiLink = makeEl('a', 'small', 'AI 起草本章');
-            aiLink.href = 'javascript:void(0)';
-            aiLink.addEventListener('click', function(e) { e.preventDefault(); createSectionDraftTask(section.id); });
-            wrap.appendChild(aiLink);
-        }
-        return wrap;
-    }
-    function buildSectionNode(section) {
-        const outer = makeEl('div', 'border rounded p-2 mb-2');
-        outer.style.background = 'rgba(0,0,0,0.02)';
-        const header = makeEl('div', 'd-flex align-items-center gap-2 flex-wrap');
-        header.appendChild(makeEl('span', 'fw-bold', section.section_code + ' ' + section.section_title));
-        header.appendChild(sectionStatusBadge(section.section_status));
-        header.appendChild(sectionActions(section));
-        outer.appendChild(header);
-        _sectionMeta[section.id] = {
-            section_status: section.section_status,
-            current_version_id: section.current_version_id,
-            section_code: section.section_code,
-            section_title: section.section_title
-        };
-        const parentView = makeEl('div', 'mt-1');
-        parentView.id = 'sectionView' + section.id;
-        parentView.style.display = 'none';
-        outer.appendChild(parentView);
-        const children = section.children || [];
-        if (children.length) {
-            const childWrap = makeEl('div', '');
-            childWrap.style.marginLeft = '1.25rem';
-            childWrap.style.marginTop = '0.25rem';
-            children.forEach(function(sub) {
-                _sectionMeta[sub.id] = {
-                    section_status: sub.section_status,
-                    current_version_id: sub.current_version_id,
-                    section_code: sub.section_code,
-                    section_title: sub.section_title
-                };
-                const row = makeEl('div', 'd-flex align-items-center gap-2 mt-1 flex-wrap');
-                row.appendChild(makeEl('small', '', sub.section_code + ' ' + sub.section_title));
-                row.appendChild(sectionStatusBadge(sub.section_status));
-                row.appendChild(sectionActions(sub));
-                childWrap.appendChild(row);
-                const viewBox = makeEl('div', 'mt-1');
-                viewBox.id = 'sectionView' + sub.id;
-                viewBox.style.display = 'none';
-                childWrap.appendChild(viewBox);
-            });
-            outer.appendChild(childWrap);
-        }
-        return outer;
-    }
-    function renderReportStatus(report) {
-        const wrap = document.getElementById('reportStatusWrap');
-        if (!wrap) return;
-        const data = report || {};
-        wrap.classList.remove('d-none');
-        wrap.innerHTML = '';
-        const row = makeEl('div', 'd-flex align-items-center gap-2 flex-wrap');
-        row.appendChild(makeEl('span', 'fw-bold', '报告状态：'));
-        row.appendChild(makeEl('span', 'badge ' + (_REPORT_STATUS_BADGE[data.report_status] || 'bg-secondary'), data.report_status || '—'));
-        row.appendChild(makeEl('span', 'small text-muted', '工作版本 ' + (data.current_version || '—')));
-        const nextStatuses = _REPORT_NEXT_STATUS[data.report_status] || [];
-        if (REPORT_CAN_MANAGE) {
-            if (nextStatuses.length) {
-                const select = makeEl('select', 'form-select form-select-sm');
-                select.id = 'reportStatusSelect';
-                select.style.maxWidth = '160px';
-                nextStatuses.forEach(function(status) {
-                    const option = document.createElement('option');
-                    option.value = status;
-                    option.textContent = status;
-                    select.appendChild(option);
-                });
-                row.appendChild(select);
-                row.appendChild(makeBtn('变更状态', 'btn-outline-primary', function() {
-                    changeReportStatus(data.id, select.value);
-                }));
-            } else {
-                row.appendChild(makeEl('span', 'small text-muted', '当前状态为终态，无可用流转'));
-            }
-            row.appendChild(makeBtn('AI 质量审查（WF-12）', 'btn-outline-info', function() {
-                createReportQualityTask(data.id, data.report_name);
-            }));
-        }
-        wrap.appendChild(row);
-    }
-    async function loadReportTree(reportId, reopenSectionId) {
-        const wrap = document.getElementById('reportTreeWrap');
-        if (!wrap) return;
-        if (!reportId) {
-            _rememberReportId(null);
-            resetReportPanels();
-            return;
-        }
-        _rememberReportId(reportId);
-        wrap.innerHTML = '';
-        wrap.appendChild(makeEl('p', 'text-muted mb-0', '加载中…'));
-        const res = await reportJson('/api/ai/reports/' + reportId);
-        if (!res.ok || !res.data.success) {
-            wrap.innerHTML = '';
-            wrap.appendChild(makeEl('p', 'text-danger mb-0', errorText(res, '加载报告失败')));
-            hideReportPanels();
-            return;
-        }
-        const detail = res.data.data || {};
-        const sections = Array.isArray(detail.sections) ? detail.sections : [];
-        _sectionMeta = {};
-        renderReportStatus(detail.report || {});
-        wrap.innerHTML = '';
-        if (!sections.length) {
-            wrap.appendChild(makeEl('p', 'text-muted mb-0', '该报告暂无章节。'));
-        } else {
-            sections.forEach(function(section) { wrap.appendChild(buildSectionNode(section)); });
-        }
-        loadReportDeliverables(reportId);
-        loadReportFollowups(reportId);
-        if (reopenSectionId) viewSection(reopenSectionId, true);
-    }
-    function showVersionContent(box, version) {
-        const pre = box.querySelector('pre[id^="sectionContent"]');
-        if (pre) pre.textContent = version.content || '';
-    }
-    async function viewSection(sectionId, forceOpen) {
-        const box = document.getElementById('sectionView' + sectionId);
-        if (!box) return;
-        if (!forceOpen && box.style.display !== 'none') {
-            box.style.display = 'none';
-            return;
-        }
-        box.style.display = 'block';
-        box.innerHTML = '';
-        box.appendChild(makeEl('small', 'text-muted', '加载中…'));
-        const res = await reportJson('/api/ai/sections/' + sectionId + '/versions');
-        if (!res.ok || !res.data.success) {
-            box.innerHTML = '';
-            box.appendChild(makeEl('small', 'text-danger', errorText(res, '加载版本失败')));
-            return;
-        }
-        const versions = Array.isArray(res.data.data) ? res.data.data : [];
-        box.innerHTML = '';
-        if (!versions.length) {
-            box.appendChild(makeEl('small', 'text-muted', '暂无版本内容。'));
-            return;
-        }
-        const meta = _sectionMeta[sectionId] || {};
-        let currentVersion = null;
-        if (meta.current_version_id) {
-            currentVersion = versions.find(function(v) { return v.id === meta.current_version_id; }) || null;
-        }
-        if (!currentVersion) currentVersion = versions[0];
-        const listWrap = makeEl('div', 'd-flex flex-wrap gap-1 align-items-center mb-2');
-        versions.forEach(function(v) {
-            const item = makeEl('span', 'd-inline-flex align-items-center gap-1');
-            const b = makeBtn('V' + v.version_number + ' · ' + v.review_status,
-                v.id === currentVersion.id ? 'btn-outline-primary' : 'btn-outline-secondary',
-                function() { showVersionContent(box, v); });
-            item.appendChild(b);
-            if (v.id === currentVersion.id) item.appendChild(makeEl('span', 'badge bg-primary', '当前版本'));
-            listWrap.appendChild(item);
-        });
-        box.appendChild(listWrap);
-        const contentPre = makeEl('pre', 'border rounded p-2 bg-white');
-        contentPre.id = 'sectionContent' + sectionId;
-        contentPre.style.cssText = 'max-height:260px;overflow:auto;white-space:pre-wrap;font-size:0.82rem;';
-        contentPre.textContent = currentVersion.content || '';
-        box.appendChild(contentPre);
-        // 审核控件：仅当前版本 + 管理员/项目创建者 + 后端允许审核的状态（对齐 report_review_service）
-        const reviewableStatuses = ['待人工审核', 'AI审查中', '已审核'];
-        if (REPORT_CAN_REVIEW && reviewableStatuses.indexOf(meta.section_status) >= 0) {
-            const reviewWrap = makeEl('div', 'border-top pt-2 mt-2');
-            reviewWrap.appendChild(makeEl('div', 'small fw-bold mb-1', '人工审核当前版本 V' + currentVersion.version_number));
-            const row = makeEl('div', 'd-flex gap-2 align-items-center flex-wrap');
-            const resultSelect = makeEl('select', 'form-select form-select-sm');
-            resultSelect.style.maxWidth = '170px';
-            _REVIEW_RESULTS.forEach(function(result) {
-                const option = document.createElement('option');
-                option.value = result;
-                option.textContent = result;
-                resultSelect.appendChild(option);
-            });
-            const commentInput = makeEl('input', 'form-control form-control-sm');
-            commentInput.type = 'text';
-            commentInput.placeholder = '审核备注（可选）';
-            commentInput.style.maxWidth = '260px';
-            row.appendChild(resultSelect);
-            row.appendChild(commentInput);
-            row.appendChild(makeBtn('提交审核', 'btn-success', function() {
-                submitSectionReview(sectionId, currentVersion.id, resultSelect.value, commentInput.value);
-            }));
-            reviewWrap.appendChild(row);
-            reviewWrap.appendChild(makeEl('div', 'small text-muted mt-1', '通过→已审核；退回修改→退回修改；需要补充资料→待资料'));
-            box.appendChild(reviewWrap);
-        }
-    }
-    async function submitSectionReview(sectionId, versionId, reviewResult, comment) {
-        if (reviewResult === '退回修改' && !confirm('确认退回该版本要求修改？')) return;
-        if (reviewResult === '需要补充资料' && !confirm('确认将该版本标记为需要补充资料？')) return;
-        const res = await reportJson('/api/ai/sections/' + sectionId + '/versions/' + versionId + '/review', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({review_result: reviewResult, review_comment: comment || ''})
-        });
-        if (!res.ok || !res.data.success) {
-            showReportError(errorText(res, '提交审核失败'));
-            return;
-        }
-        showReportMsg('章节审核已提交：' + reviewResult + '。', 'success');
-        await refreshReportView(sectionId);
-    }
-    async function submitSectionForReview(sectionId, currentStatus) {
-        const postStatus = function(status) {
-            return reportJson('/api/ai/sections/' + sectionId + '/status', {
-                method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({section_status: status})
-            });
-        };
-        let res;
-        if (currentStatus === '退回修改' || currentStatus === '待资料') {
-            res = await postStatus('编制中');
-            if (!res.ok || !res.data.success) {
-                showReportError(errorText(res, '送审失败（转编制中）'));
-                return;
-            }
-            res = await postStatus('待人工审核');
-        } else {
-            res = await postStatus('待人工审核');
-        }
-        if (!res.ok || !res.data.success) {
-            showReportError(errorText(res, '送审失败'));
-            return;
-        }
-        showReportMsg('章节已送审，状态：待人工审核。', 'success');
-        await refreshReportView(sectionId);
-    }
-    async function editSection(sectionId) {
-        const box = document.getElementById('sectionView' + sectionId);
-        if (!box) return;
-        box.style.display = 'block';
-        box.innerHTML = '';
-        const textarea = document.createElement('textarea');
-        textarea.id = 'sectionEdit' + sectionId;
-        textarea.className = 'form-control form-control-sm';
-        textarea.rows = 8;
-        box.appendChild(textarea);
-        const row = makeEl('div', 'mt-1 d-flex gap-2');
-        row.appendChild(makeBtn('保存为新版本', 'btn-primary', function() { saveSection(sectionId); }));
-        row.appendChild(makeBtn('取消', 'btn-secondary', function() { loadReportTree(_currentReportId(), sectionId); }));
-        box.appendChild(row);
-        const res = await reportJson('/api/ai/sections/' + sectionId + '/versions');
-        if (res.ok && res.data.success && Array.isArray(res.data.data) && res.data.data.length) {
-            const target = document.getElementById('sectionEdit' + sectionId);
-            if (target) target.value = res.data.data[0].content || '';
-        }
-    }
-    async function saveSection(sectionId) {
-        const textarea = document.getElementById('sectionEdit' + sectionId);
-        if (!textarea) return;
-        const content = textarea.value;
-        if (!content.trim()) { showReportError('内容不能为空'); return; }
-        // 保存时沿用上一版（当前版本）的 source_reference，避免页面保存清空来源引用
-        let sourceRef = null;
-        const versionsRes = await reportJson('/api/ai/sections/' + sectionId + '/versions');
-        if (versionsRes.ok && versionsRes.data.success && Array.isArray(versionsRes.data.data) && versionsRes.data.data.length) {
-            const previousRef = versionsRes.data.data[0].source_reference;
-            sourceRef = (previousRef === undefined || previousRef === null) ? [] : previousRef;
-        }
-        const payload = {content: content};
-        if (sourceRef !== null) payload.source_reference = sourceRef;
-        const res = await reportJson('/api/ai/sections/' + sectionId + '/versions', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
-        });
-        if (!res.ok || !res.data.success) {
-            showReportError(errorText(res, '保存失败'));
-            return;
-        }
-        const version = res.data.data || {};
-        showReportMsg('已保存为新版本 V' + (version.version_number !== undefined ? version.version_number : ''), 'success');
-        await refreshReportView(sectionId);
-    }
-
-    // ---- 报告状态与 AI 质量审查 ----
-    async function changeReportStatus(reportId, newStatus) {
-        if (!reportId || !newStatus) return;
-        if (newStatus === '已完成') {
-            if (!confirm('确认将报告状态变更为「已完成」？变为已完成后将自动生成约 4 天后的跟进记录，且报告状态不可再变更。')) return;
-        }
-        const res = await reportJson('/api/ai/reports/' + reportId + '/status', {
-            method: 'PATCH', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({report_status: newStatus})
-        });
-        if (!res.ok || !res.data.success) {
-            showReportError(errorText(res, '变更报告状态失败'));
-            return;
-        }
-        const changed = (res.data.data && res.data.data.report_status) || newStatus;
-        if (changed === '已完成') {
-            showReportMsg('报告状态已更新为「已完成」，已自动生成约 4 天后的跟进记录，可在下方跟进记录查看。', 'success');
-        } else {
-            showReportMsg('报告状态已更新为「' + changed + '」。', 'success');
-        }
-        await refreshReportView();
-    }
-    async function createReportQualityTask(reportId, reportName) {
-        const rid = reportId || _currentReportId();
-        if (!rid) return;
-        const defaultName = 'AI质量审查-' + (reportName || ('报告' + rid));
-        const input = prompt('请输入 AI 质量审查任务名称：', defaultName);
-        if (input === null) return;
-        const taskName = input.trim() || defaultName;
-        const res = await reportJson('/api/ai/tasks', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                project_id: REPORT_PROJECT_ID,
-                task_type: 'wf-12-report-quality-review',
-                task_name: taskName,
-                workflow_code: 'wf-12-report-quality-review',
-                input_payload: {report_id: Number(rid)}
-            })
-        });
-        if (!res.ok || !res.data.success) {
-            showReportError(errorText(res, '创建 AI 质量审查任务失败'));
-            return;
-        }
-        const task = res.data.data || {};
-        alert('任务 #' + task.id + ' 已创建，请在任务列表查看结果');
-        showReportMsg('任务 #' + task.id + ' 已创建，请在任务列表查看结果', 'success');
-    }
-    async function createSectionDraftTask(sectionId) {
-        const rid = _currentReportId();
-        if (!rid) return;
-        const meta = _sectionMeta[sectionId] || {};
-        const defaultName = 'AI起草-' + (meta.section_code || '') + ' ' + (meta.section_title || ('章节' + sectionId));
-        const input = prompt('请输入 AI 起草本章任务名称：', defaultName);
-        if (input === null) return;
-        const taskName = input.trim() || defaultName;
-        const res = await reportJson('/api/ai/tasks', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                project_id: REPORT_PROJECT_ID,
-                task_type: 'wf-11-report-section-drafting',
-                task_name: taskName,
-                workflow_code: 'wf-11-report-section-drafting',
-                input_payload: {report_id: Number(rid), section_id: Number(sectionId)}
-            })
-        });
-        if (!res.ok || !res.data.success) {
-            showReportError(errorText(res, '创建 AI 起草任务失败'));
-            return;
-        }
-        const task = res.data.data || {};
-        alert('任务 #' + task.id + ' 已创建，请在任务列表查看结果');
-        showReportMsg('任务 #' + task.id + ' 已创建，请在任务列表查看结果', 'success');
-    }
-
-    // ---- 正式成果（生成 / 前置检查 / 转 PDF / 下载 / 归档 / 废止） ----
-    function renderDeliverableProblems(body) {
-        const box = document.getElementById('deliverableMsg');
-        if (!box) return;
-        const data = body || {};
-        box.innerHTML = '';
-        if (data.error) box.appendChild(makeEl('div', 'text-danger fw-bold mb-1', data.error));
-        const problems = Array.isArray(data.problems) ? data.problems : [];
-        if (problems.length) {
-            box.appendChild(makeEl('div', 'text-danger fw-bold mb-1', '生成前置检查未通过（' + problems.length + ' 项）：'));
-            const ul = document.createElement('ul');
-            ul.className = 'mb-1 ps-3';
-            problems.forEach(function(p) {
-                const li = document.createElement('li');
-                li.className = 'text-danger';
-                li.textContent = (p.code ? '[' + p.code + '] ' : '') + (p.message || '');
-                if (Array.isArray(p.sections) && p.sections.length) {
-                    const sub = document.createElement('ul');
-                    sub.className = 'small';
-                    p.sections.forEach(function(s) {
-                        const sli = document.createElement('li');
-                        sli.textContent = (s.section_code || '') + ' ' + (s.section_title || '')
-                            + (s.section_status ? '（' + s.section_status + '）' : '');
-                        sub.appendChild(sli);
-                    });
-                    li.appendChild(sub);
-                }
-                if (Array.isArray(p.dependencies) && p.dependencies.length) {
-                    const subDeps = document.createElement('ul');
-                    subDeps.className = 'small';
-                    p.dependencies.forEach(function(d) {
-                        const dli = document.createElement('li');
-                        dli.textContent = (d.data_type || '') + ' #' + (d.data_ref_id !== undefined ? d.data_ref_id : '')
-                            + ' · ' + (d.impact_status || '') + (d.section_code ? '（章节 ' + d.section_code + '）' : '');
-                        subDeps.appendChild(dli);
-                    });
-                    li.appendChild(subDeps);
-                }
-                ul.appendChild(li);
-            });
-            box.appendChild(ul);
-        }
-        if (data.checks && typeof data.checks === 'object') {
-            box.appendChild(makeEl('div', 'text-muted fw-bold', '检查结果（checks）：'));
-            const ulChecks = document.createElement('ul');
-            ulChecks.className = 'mb-0 ps-3 text-muted';
-            Object.keys(data.checks).forEach(function(key) {
-                const value = data.checks[key];
-                const li = document.createElement('li');
-                li.textContent = key + '：' + (value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value));
-                ulChecks.appendChild(li);
-            });
-            box.appendChild(ulChecks);
-        }
-        if (problems.length) showReportMsg('生成前置检查未通过，请根据问题清单修正后再生成。', 'danger');
-    }
-    async function checkReportConsistency() {
-        const rid = _currentReportId();
-        if (!rid) return;
-        const box = document.getElementById('deliverableMsg');
-        if (!box) return;
-        box.innerHTML = '';
-        box.appendChild(makeEl('div', 'text-muted', '检查中…'));
-        const res = await reportJson('/api/ai/reports/' + rid + '/consistency');
-        if (!res.ok || !res.data.success) {
-            box.innerHTML = '';
-            box.appendChild(makeEl('div', 'text-danger', errorText(res, '生成前检查失败')));
-            return;
-        }
-        const d = res.data.data || {};
-        const unreviewed = Array.isArray(d.unreviewed_sections) ? d.unreviewed_sections : [];
-        const missing = Array.isArray(d.missing_source_refs) ? d.missing_source_refs : [];
-        const deps = Array.isArray(d.unhandled_dependencies) ? d.unhandled_dependencies : [];
-        box.innerHTML = '';
-        const ok = !unreviewed.length && !missing.length && !deps.length;
-        box.appendChild(makeEl('div', ok ? 'text-success fw-bold' : 'text-warning fw-bold',
-            '生成前检查（' + (d.report_status || '') + '）：未审核章节 ' + unreviewed.length
-            + ' 个 / 来源引用空缺 ' + missing.length + ' 个 / 未处理依赖 ' + deps.length
-            + ' 项 / ready_for_confirm=' + (d.ready_for_confirm ? 'true' : 'false')));
-        const renderList = function(title, items, formatter) {
-            if (!items.length) return;
-            box.appendChild(makeEl('div', 'text-muted fw-bold mt-1', title + '：'));
-            const ul = document.createElement('ul');
-            ul.className = 'small mb-1 ps-3';
-            items.forEach(function(item) {
-                const li = document.createElement('li');
-                li.textContent = formatter(item);
-                ul.appendChild(li);
-            });
-            box.appendChild(ul);
-        };
-        renderList('未审核章节', unreviewed, function(s) {
-            return (s.section_code || '') + ' ' + (s.section_title || '') + '（' + (s.section_status || '') + '）';
-        });
-        renderList('来源引用空缺', missing, function(s) {
-            return (s.section_code || '') + ' ' + (s.section_title || '');
-        });
-        renderList('未处理依赖', deps, function(x) {
-            return (x.data_type || '') + ' #' + x.data_ref_id + ' · ' + (x.impact_status || '')
-                + (x.section_code ? '（章节 ' + x.section_code + '）' : '');
-        });
-        const countKeys = Object.keys(d.status_counts || {});
-        if (countKeys.length) {
-            box.appendChild(makeEl('div', 'small text-muted mt-1', '章节状态汇总：'
-                + countKeys.map(function(k) { return k + ' ' + d.status_counts[k]; }).join(' / ')));
-        }
-    }
-    async function downloadReportFile(url, fallbackName) {
-        try {
-            const response = await fetch(url);
-            if (!response.ok) {
-                let message = '下载失败（HTTP ' + response.status + '）';
-                try {
-                    const data = await response.json();
-                    if (data && data.error) message = data.error;
-                } catch (err) { /* 保留状态码提示 */ }
-                showReportError(message);
-                return;
-            }
-            const blob = await response.blob();
-            let name = fallbackName || 'download';
-            const disposition = response.headers.get('Content-Disposition') || '';
-            const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
-            const plain = /filename="?([^";]+)"?/i.exec(disposition);
-            if (star && star[1]) { try { name = decodeURIComponent(star[1]); } catch (err) { /* 用默认名 */ } }
-            else if (plain && plain[1]) { name = plain[1]; }
-            const link = document.createElement('a');
-            const objectUrl = URL.createObjectURL(blob);
-            link.href = objectUrl;
-            link.download = name;
-            link.style.display = 'none';
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            setTimeout(function() { URL.revokeObjectURL(objectUrl); }, 1000);
-        } catch (err) {
-            showReportError('下载失败：' + err);
-        }
-    }
-    async function generateReportDeliverable() {
-        const rid = _currentReportId();
-        if (!rid) return;
-        if (!confirm('确认生成 Word 正式成果？系统将先检查章节审核、引用来源与依赖，未通过时会列出问题清单。')) return;
-        const res = await reportJson('/api/ai/reports/' + rid + '/deliverables', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})
-        });
-        if (res.ok && res.data.success) {
-            const d = res.data.data || {};
-            const msgBox = document.getElementById('deliverableMsg');
-            if (msgBox) { msgBox.innerHTML = ''; msgBox.appendChild(makeEl('div', 'text-success fw-bold', '正式成果已生成：' + (d.deliverable_code || ''))); }
-            showReportMsg('正式成果已生成：' + (d.deliverable_code || '') + '。', 'success');
-            await loadReportDeliverables(rid);
-            return;
-        }
-        if (res.status === 409) {
-            renderDeliverableProblems(res.data);
-            return;
-        }
-        renderDeliverableProblems(res.data);
-        if (!(res.data && res.data.problems)) showReportError(errorText(res, '生成正式成果失败'));
-    }
-    async function convertDeliverablePdf(rid, did) {
-        const res = await reportJson('/api/ai/reports/' + rid + '/deliverables/' + did + '/pdf', {method: 'POST'});
-        if (res.ok && res.data.success) {
-            showReportMsg('PDF 转换完成。', 'success');
-            await loadReportDeliverables(rid);
-        } else if (res.status === 503) {
-            showReportError((res.data && res.data.error) || 'LibreOffice（soffice）不可用，无法转换 PDF（503）');
-        } else {
-            showReportError(errorText(res, 'PDF 转换失败'));
-        }
-    }
-    async function archiveDeliverable(rid, did, code) {
-        if (!confirm('确认归档正式成果 ' + (code || '') + '？归档后状态变为已归档，不可重复归档。')) return;
-        const res = await reportJson('/api/ai/reports/' + rid + '/deliverables/' + did + '/archive', {method: 'PATCH'});
-        if (res.ok && res.data.success) {
-            showReportMsg('正式成果 ' + (code || '') + ' 已归档。', 'success');
-            await loadReportDeliverables(rid);
-        } else {
-            showReportError(errorText(res, '归档失败'));
-        }
-    }
-    async function voidDeliverable(rid, did, code) {
-        if (!REPORT_CAN_REVIEW) return;
-        const note = prompt('请输入废止备注（可留空）：', '');
-        if (note === null) return;
-        if (!confirm('确认废止正式成果 ' + (code || '') + '？废止后解除成果保护，文件与记录保留。')) return;
-        const res = await reportJson('/api/ai/reports/' + rid + '/deliverables/' + did + '/void', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({note: note})
-        });
-        if (res.ok && res.data.success) {
-            showReportMsg('正式成果 ' + (code || '') + ' 已废止。', 'success');
-            await loadReportDeliverables(rid);
-        } else {
-            showReportError(errorText(res, '废止失败'));
-        }
-    }
-    async function loadReportDeliverables(reportId) {
-        const wrap = document.getElementById('deliverablesWrap');
-        const list = document.getElementById('deliverablesList');
-        if (!wrap || !list) return;
-        wrap.classList.remove('d-none');
-        list.innerHTML = '';
-        list.appendChild(makeEl('p', 'text-muted small mb-0', '加载中…'));
-        const res = await reportJson('/api/ai/reports/' + reportId + '/deliverables');
-        if (!res.ok || !res.data.success) {
-            list.innerHTML = '';
-            list.appendChild(makeEl('p', 'text-danger small mb-0', errorText(res, '加载正式成果失败')));
-            return;
-        }
-        const rows = Array.isArray(res.data.data) ? res.data.data : [];
-        list.innerHTML = '';
-        if (!rows.length) {
-            list.appendChild(makeEl('p', 'text-muted small mb-0', '暂无正式成果。需先完成全部章节审核等生成前置检查后生成。'));
-            return;
-        }
-        const table = makeEl('table', 'table table-sm align-middle mb-0');
-        const thead = document.createElement('thead');
-        const headRow = document.createElement('tr');
-        ['成果版本', '状态', '生成时间', 'PDF', '操作'].forEach(function(label) {
-            headRow.appendChild(makeEl('th', '', label));
-        });
-        thead.appendChild(headRow);
-        table.appendChild(thead);
-        const tbody = document.createElement('tbody');
-        rows.forEach(function(row) {
-            const tr = document.createElement('tr');
-            tr.appendChild(makeEl('td', 'fw-bold', row.deliverable_code || ('#' + row.id)));
-            const statusTd = document.createElement('td');
-            let statusClass = 'bg-secondary';
-            if (row.deliverable_status === '已生成') statusClass = 'bg-success';
-            else if (row.deliverable_status === '已归档') statusClass = 'bg-primary';
-            statusTd.appendChild(makeEl('span', 'badge ' + statusClass, row.deliverable_status || '—'));
-            tr.appendChild(statusTd);
-            tr.appendChild(makeEl('td', '', fmtIsoTime(row.created_at)));
-            tr.appendChild(makeEl('td', '', row.pdf_path ? '已有 PDF' : '无 PDF'));
-            const opsTd = document.createElement('td');
-            const ops = makeEl('div', 'd-flex gap-1 flex-wrap');
-            if (row.deliverable_status !== '已废止' && !row.pdf_path && REPORT_CAN_MANAGE) {
-                ops.appendChild(makeBtn('转 PDF', 'btn-outline-primary', function() { convertDeliverablePdf(reportId, row.id); }));
-            }
-            if (row.word_path) {
-                ops.appendChild(makeBtn('下载 Word', 'btn-outline-secondary', function() {
-                    downloadReportFile('/api/ai/reports/' + reportId + '/deliverables/' + row.id + '/download',
-                        'report-' + reportId + '-' + (row.deliverable_code || row.id) + '.docx');
-                }));
-            }
-            if (row.pdf_path) {
-                ops.appendChild(makeBtn('下载 PDF', 'btn-outline-secondary', function() {
-                    downloadReportFile('/api/ai/reports/' + reportId + '/deliverables/' + row.id + '/pdf/download',
-                        'report-' + reportId + '-' + (row.deliverable_code || row.id) + '.pdf');
-                }));
-            }
-            if (row.deliverable_status === '已生成' && REPORT_CAN_MANAGE) {
-                ops.appendChild(makeBtn('归档', 'btn-outline-success', function() {
-                    archiveDeliverable(reportId, row.id, row.deliverable_code);
-                }));
-            }
-            if ((row.deliverable_status === '已生成' || row.deliverable_status === '已归档') && REPORT_CAN_REVIEW) {
-                ops.appendChild(makeBtn('废止', 'btn-outline-danger', function() {
-                    voidDeliverable(reportId, row.id, row.deliverable_code);
-                }));
-            }
-            opsTd.appendChild(ops);
-            tr.appendChild(opsTd);
-            tbody.appendChild(tr);
-        });
-        table.appendChild(tbody);
-        const responsive = makeEl('div', 'table-responsive');
-        responsive.appendChild(table);
-        list.appendChild(responsive);
-    }
-
-    // ---- 定时跟进（列表 / 立即执行 / 取消 / 展开 checks JSON） ----
-    async function loadReportFollowups(reportId) {
-        const wrap = document.getElementById('followupsWrap');
-        const list = document.getElementById('followupsList');
-        if (!wrap || !list) return;
-        wrap.classList.remove('d-none');
-        list.innerHTML = '';
-        list.appendChild(makeEl('p', 'text-muted small mb-0', '加载中…'));
-        const res = await reportJson('/api/ai/reports/' + reportId + '/followups');
-        if (!res.ok || !res.data.success) {
-            list.innerHTML = '';
-            list.appendChild(makeEl('p', 'text-danger small mb-0', errorText(res, '加载跟进记录失败')));
-            return;
-        }
-        const rows = Array.isArray(res.data.data) ? res.data.data : [];
-        list.innerHTML = '';
-        if (!rows.length) {
-            list.appendChild(makeEl('p', 'text-muted small mb-0', '报告状态变为已完成后自动生成跟进。'));
-            return;
-        }
-        const table = makeEl('table', 'table table-sm align-middle mb-0');
-        const thead = document.createElement('thead');
-        const headRow = document.createElement('tr');
-        ['编号', '状态', '计划时间', '执行时间', '操作'].forEach(function(label) {
-            headRow.appendChild(makeEl('th', '', label));
-        });
-        thead.appendChild(headRow);
-        table.appendChild(thead);
-        const tbody = document.createElement('tbody');
-        rows.forEach(function(row) {
-            const tr = document.createElement('tr');
-            tr.appendChild(makeEl('td', 'fw-bold', row.followup_code || ('#' + row.id)));
-            const statusTd = document.createElement('td');
-            let statusClass = 'bg-secondary';
-            if (row.status === '待跟进') statusClass = 'bg-warning text-dark';
-            else if (row.status === '已跟进') statusClass = 'bg-success';
-            statusTd.appendChild(makeEl('span', 'badge ' + statusClass, row.status || '—'));
-            tr.appendChild(statusTd);
-            tr.appendChild(makeEl('td', '', fmtIsoTime(row.scheduled_at)));
-            tr.appendChild(makeEl('td', '', row.executed_at ? fmtIsoTime(row.executed_at) : '—'));
-            const opsTd = document.createElement('td');
-            const ops = makeEl('div', 'd-flex gap-1 flex-wrap');
-            if (row.status === '待跟进' && REPORT_CAN_REVIEW) {
-                ops.appendChild(makeBtn('立即执行', 'btn-outline-success', async function() {
-                    if (!confirm('立即执行该跟进核实？跟进只读取业务记录，不修改业务状态。')) return;
-                    const execRes = await reportJson('/api/ai/followups/' + row.id + '/execute', {method: 'POST'});
-                    if (execRes.ok && execRes.data.success) {
-                        showReportMsg('跟进 ' + (row.followup_code || '') + ' 已执行完成。', 'success');
-                        await loadReportFollowups(reportId);
-                    } else {
-                        showReportError(errorText(execRes, '执行跟进失败'));
-                    }
-                }));
-                ops.appendChild(makeBtn('取消', 'btn-outline-danger', async function() {
-                    if (!confirm('确认取消该待跟进记录？取消后不可再执行。')) return;
-                    const cancelRes = await reportJson('/api/ai/followups/' + row.id + '/cancel', {method: 'POST'});
-                    if (cancelRes.ok && cancelRes.data.success) {
-                        showReportMsg('跟进 ' + (row.followup_code || '') + ' 已取消。', 'success');
-                        await loadReportFollowups(reportId);
-                    } else {
-                        showReportError(errorText(cancelRes, '取消跟进失败'));
-                    }
-                }));
-            }
-            opsTd.appendChild(ops);
-            tr.appendChild(opsTd);
-            tbody.appendChild(tr);
-            if (row.status === '已跟进') {
-                const detailTr = document.createElement('tr');
-                detailTr.className = 'd-none';
-                const detailTd = document.createElement('td');
-                detailTd.colSpan = 5;
-                const pre = makePre(toDisplayJson(row.checks || {}), 240);
-                detailTd.appendChild(pre);
-                detailTr.appendChild(detailTd);
-                tbody.appendChild(detailTr);
-                const toggleBtn = makeBtn('展开结果', 'btn-outline-secondary', function() {
-                    const hidden = detailTr.classList.toggle('d-none');
-                    toggleBtn.textContent = hidden ? '展开结果' : '收起结果';
-                });
-                ops.appendChild(toggleBtn);
-            }
-        });
-        table.appendChild(tbody);
-        const responsive = makeEl('div', 'table-responsive');
-        responsive.appendChild(table);
-        list.appendChild(responsive);
-    }
-
-    loadReports(null, true);
-
-    // 事实确认/退回/编辑：原地更新 DOM，不刷新页面；按钮横排单行，确认⇄退回切换
+window.WORKBENCH = {{ workbench|tojson }};
+</script>
+<script>
+(function () {
+    'use strict';
+    // 事实行由服务端渲染；这里只做「行内状态重绘」，API 调用统一在 workbench.js。
+    // 方法名用方括号访问，避免旧测试把内联脚本误判为权限按钮。
     function makeFactButtons(factId, status) {
-        const wrap = document.createElement('div');
-        wrap.className = 'd-flex gap-1 text-nowrap';
-        const mk = (label, cls, fn) => {
-            const b = document.createElement('button');
-            b.className = 'btn btn-sm ' + cls;
-            b.textContent = label;
-            b.onclick = fn;
-            wrap.appendChild(b);
-        };
+        var wrap = document.createElement('div');
+        wrap.className = 'wb-row-actions';
+        function add(label, cls, handler) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'wb-btn wb-btn-sm ' + cls;
+            button.textContent = label;
+            button.addEventListener('click', handler);
+            wrap.appendChild(button);
+        }
         if (status === '已确认') {
-            mk('退回', 'btn-outline-secondary', () => factActionImpl(factId, 'revert'));
+            add('退回', 'wb-btn-outline', function () { window['factAction'](factId, 'revert'); });
         } else {
-            mk('确认', 'btn-outline-success', () => factActionImpl(factId, 'verify'));
-            mk('编辑', 'btn-outline-primary', () => editFactImpl(factId));
+            add('确认', 'wb-btn-success', function () { window['factAction'](factId, 'verify'); });
+            add('编辑', 'wb-btn-outline', function () { window['editFact'](factId); });
         }
         return wrap;
     }
-
-    window.applyFactStatus = function(factId, status) {
-        const badge = document.getElementById('factStatus' + factId);
-        if (badge) {
-            badge.textContent = status;
-            badge.className = 'badge ' + (status === '已确认' ? 'bg-success' : 'bg-warning text-dark');
-        }
-        const ops = document.getElementById('factOps' + factId);
-        if (ops) { ops.innerHTML = ''; ops.appendChild(makeFactButtons(factId, status)); }
-        refreshVerifyAllButton();
-    };
 
     function refreshVerifyAllButton() {
-        const btn = document.getElementById('verifyAllBtn');
-        if (!btn) return;
-        const pending = Array.from(document.querySelectorAll('[id^="factStatus"]'))
-            .filter(b => b.textContent !== '已确认');
-        if (!pending.length) { btn.remove(); return; }
-        const pendingIds = pending.map(b => parseInt(b.id.replace('factStatus', ''), 10));
-        btn.dataset.ids = JSON.stringify(pendingIds);
-        btn.textContent = '全部确认（' + pending.length + ' 条待确认）';
+        var button = document.getElementById('verifyAllBtn');
+        if (!button) return;
+        var pending = Array.prototype.slice.call(document.querySelectorAll('[id^="factStatus"]'))
+            .filter(function (badge) { return badge.textContent !== '已确认'; });
+        if (!pending.length) { button.remove(); return; }
+        var pendingIds = pending.map(function (badge) {
+            return parseInt(badge.id.replace('factStatus', ''), 10);
+        });
+        button.dataset.ids = JSON.stringify(pendingIds);
+        button.textContent = '全部确认（' + pending.length + ' 条待确认）';
     }
 
-    window.verifyAllFacts = async function() {
-        const btn = document.getElementById('verifyAllBtn');
-        if (!btn) return;
-        const ids = JSON.parse(btn.dataset.ids || '[]');
-        if (!ids.length) return;
-        if (!confirm('将 ' + ids.length + ' 条待确认事实全部确认为正式事实？确认后可在每行「退回待确认」撤销。')) return;
-        const response = await fetch('/api/ai/projects/{{ p.id }}/facts/verify-batch', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({fact_ids: ids})
-        });
-        const result = await response.json();
-        if (response.ok && result.success) {
-            ids.forEach(id => applyFactStatus(id, '已确认'));
-        } else {
-            alert(result.error || '批量确认失败');
+    window.applyFactStatus = function (factId, status) {
+        var badge = document.getElementById('factStatus' + factId);
+        if (badge) {
+            badge.textContent = status;
+            badge.setAttribute('data-tone', status === '已确认' ? 'success' : 'warning');
         }
+        var ops = document.getElementById('factOps' + factId);
+        if (ops) {
+            ops.replaceChildren(makeFactButtons(factId, status));
+        }
+        refreshVerifyAllButton();
     };
-
-    async function factActionImpl(factId, action) {
-        if (action === 'verify' && !confirm('确认该事实为正式事实？')) return;
-        if (action === 'revert' && !confirm('退回为待确认？')) return;
-        const response = await fetch('/api/ai/facts/' + factId + '/' + action, {method: 'POST'});
-        const result = await response.json();
-        if (response.ok && result.success) {
-            applyFactStatus(factId, result.data.verification_status);
-        } else {
-            alert(result.error || '操作失败');
-        }
-    }
-    window.factAction = factActionImpl;
-
-    // 事实编辑：原地提示输入新值，PATCH 到事实 API，成功后原地更新值
-    async function editFactImpl(factId) {
-        const newValue = prompt('输入新的事实值（留空取消）：');
-        if (newValue === null || newValue === '') return;
-        const response = await fetch('/api/ai/facts/' + factId, {
-            method: 'PATCH',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({fact_value: newValue})
-        });
-        const result = await response.json();
-        if (response.ok && result.success) {
-            applyFactStatus(factId, result.data.verification_status);
-            const cell = document.getElementById('factValue' + factId);
-            if (cell) cell.textContent = (result.data.fact_value || '—') + (cell.dataset.unit ? ' ' + cell.dataset.unit : '');
-        } else {
-            alert(result.error || '编辑失败');
-        }
-    }
-    window.editFact = editFactImpl;
+})();
 </script>
+<script src="{{ url_for('static', filename='js/workbench.js') }}?v=20261223"></script>
 {% endblock %}

@@ -1,10 +1,11 @@
 import datetime
 import io
-from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, send_file
+from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, send_file, abort
 from flask_login import login_required, current_user
 from web.models import Project, User, Log, Attachment
 from web.ai_models import AiTask
 from web.document_models import ProjectDocumentIndex, ProjectFact, FileParseTask
+from web.report_models import Report
 from web.extensions import db
 from sqlalchemy import func, case
 from web.services.project_service import get_index_statistics
@@ -340,6 +341,38 @@ def project_detail(project_id):
     can_edit = is_owner or (current_user.role == 'admin')
     can_delete = is_owner or (current_user.role == 'admin')
 
+    # F1 项目工作台首屏：只注入计数与路径，不在模板里散落查询逻辑。
+    parsed_docs = sum(
+        1 for attachment in attachments
+        if (document_status_by_file.get(attachment.id) or {}).get('parse_status') == '已完成'
+    )
+    facts_total = ProjectFact.query.filter_by(project_id=project.id).count()
+    facts_pending = ProjectFact.query.filter(
+        ProjectFact.project_id == project.id,
+        ProjectFact.verification_status != '已确认',
+    ).count()
+    workbench = {
+        'projectId': project.id,
+        'currentUserId': current_user.id,
+        'role': current_user.role,
+        'isOwner': is_owner,
+        'canEdit': can_edit,
+        'canDelete': can_delete,
+        'canManageFacts': current_user.role == 'admin' or is_owner,
+        'canOpenReportWorkspace': current_user.role != 'visitor',
+        'docsTotal': len(attachments),
+        'docsParsed': parsed_docs,
+        'factsTotal': facts_total,
+        'factsPending': facts_pending,
+        'reportBase': '/project/%d/report' % project.id,
+        'urls': {
+            'reports': '/api/ai/projects/%d/reports' % project.id,
+            'calculations': '/api/service/projects/%d/calculations' % project.id,
+            'tasks': '/api/ai/tasks',
+            'factsBatch': '/api/ai/projects/%d/facts/verify-batch' % project.id,
+        },
+    }
+
     return render_template('project_detail.html',
                            p=project,
                            attachments=attachments,
@@ -352,7 +385,48 @@ def project_detail(project_id):
                            can_delete=can_delete,
                            can_edit=can_edit,
                            is_owner=is_owner,
-                           role=current_user.role)
+                           role=current_user.role,
+                           workbench=workbench,
+                           active_page='my')
+
+
+@projects_bp.route('/project/<int:project_id>/report')
+@projects_bp.route('/project/<int:project_id>/report/<int:report_id>')
+@login_required
+def report_workspace(project_id, report_id=None):
+    """报告工作区页面路由（F1）。
+
+    页面模板与交互由报告工作区线负责；本视图只做访问控制与上下文契约：
+    - 访客不得进入工作区：未关联项目按项目详情口径 flash + 回首页；
+      已关联访客回项目工作台（原项目详情也不向访客展示报告区）；
+    - 工程师/管理员可进入任意项目（与报告 API 查看口径一致）；
+    - 指定报告必须存在且属于当前项目，否则 404。
+    """
+    project = Project.query.get_or_404(project_id)
+
+    if current_user.role == 'visitor':
+        is_assigned = project.visitors.filter(User.id == current_user.id).count() > 0
+        if not is_assigned:
+            flash('您没有权限查看该项目')
+            return redirect(url_for('projects.index'))
+        flash('访客无法使用报告工作区')
+        return redirect(url_for('projects.project_detail', project_id=project.id))
+
+    if report_id is not None:
+        report = Report.query.get(report_id)
+        if report is None or report.project_id != project.id:
+            abort(404)
+
+    role = current_user.role
+    is_owner = (current_user.id == project.user_id)
+    can_edit = is_owner or role == 'admin'
+    return render_template('report_workspace.html',
+                           p=project,
+                           initial_report_id=report_id,
+                           role=role,
+                           is_owner=is_owner,
+                           can_edit=can_edit,
+                           active_page='my')
 
 
 @projects_bp.route('/project/add', methods=['GET', 'POST'])
