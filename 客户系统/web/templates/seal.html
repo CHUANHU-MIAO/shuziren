@@ -1,493 +1,201 @@
 {% extends "base.html" %}
 
-{% block title %}项目管理系统 - 签章{% endblock %}
+{% block title %}签章 · 项目管理系统{% endblock %}
 
 {% block extra_head %}
-<style>
-    .seal-step {
-        width: 26px;
-        height: 26px;
-        border-radius: 50%;
-        background: var(--accent-primary-dim);
-        color: var(--accent-primary);
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: 700;
-        font-size: .82rem;
-        font-family: var(--font-display);
-        flex: 0 0 auto;
-    }
-
-    .seal-option {
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
-        padding: 14px 16px;
-        background: rgba(0, 0, 0, .02);
-        cursor: pointer;
-        height: 100%;
-        transition: all var(--transition-normal);
-    }
-
-    .seal-option:hover {
-        border-color: var(--accent-primary);
-        background: var(--accent-primary-dim);
-    }
-
-    .seal-option .seal-check {
-        opacity: 0;
-        color: var(--accent-primary);
-        transition: opacity var(--transition-fast);
-    }
-
-    .seal-option.active {
-        border-color: var(--accent-primary);
-        background: var(--accent-primary-dim);
-        box-shadow: 0 0 0 3px var(--accent-primary-dim);
-    }
-
-    .seal-option.active .seal-check {
-        opacity: 1;
-    }
-
-    .seal-option small {
-        display: block;
-        margin-top: 4px;
-        font-size: .72rem;
-        color: var(--text-secondary);
-    }
-
-    .seal-result {
-        background: var(--accent-primary-dim);
-        border: 1px solid var(--accent-primary);
-        border-radius: var(--radius-lg);
-    }
-
-    .seal-action {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 12px;
-        flex-wrap: wrap;
-    }
-
-    .seal-progress {
-        position: relative;
-        width: 320px;
-        max-width: 100%;
-        height: 48px;
-        border-radius: var(--radius-md);
-        background: var(--accent-primary-dim);
-        border: 1px solid var(--border-color);
-        overflow: hidden;
-    }
-
-    .seal-progress-bar {
-        height: 100%;
-        width: 0;
-        background: var(--accent-primary);
-        transition: width .25s linear;
-    }
-
-    .seal-progress-text {
-        position: absolute;
-        inset: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: 600;
-        font-size: .95rem;
-        color: #fff;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
-    }
-
-    .seal-error {
-        background: var(--bs-danger-bg-subtle, #f8d7da);
-        border: 1px solid var(--bs-danger-border-subtle, #f5c2c7);
-        color: var(--bs-danger-text-emphasis, #842029);
-        border-radius: var(--radius-md);
-        padding: 12px 16px;
-        margin-bottom: 16px;
-    }
-
-    .seal-tips {
-        position: sticky;
-        top: 90px;
-    }
-
-    @media (max-width: 991.98px) {
-        .seal-tips {
-            position: static;
-        }
-    }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/seal.css') }}?v=20261223">
 {% endblock %}
 
 {% block content %}
-<div class="container mt-5">
-    <div class="row mb-4">
-        <div class="col-md-8">
-            <h2 class="mb-3"><i class="bi bi-patch-check text-primary"></i> 签章</h2>
-            <p class="text-muted">上传报告 → 识别封面 → 选择资质与印章 → 一键生成盖章成稿</p>
-        </div>
-        <div class="col-md-4 text-end">
-            <span class="badge bg-primary">原报告格式零改动</span>
-        </div>
-    </div>
+<div class="sealp-page" id="sealPage"
+     data-api-parse="{{ url_for('seal.parse_cover') }}"
+     data-api-generate="{{ url_for('seal.generate') }}">
 
-    <div id="errBox" class="seal-error d-none" role="alert"></div>
+    {# ===== 页面头部 ===== #}
+    <header class="sealp-head">
+        <div class="sealp-head__main">
+            <p class="sealp-eyebrow">报告工具</p>
+            <h1 class="sealp-title">签章</h1>
+            <p class="sealp-lead">上传报告封面，核对信息并选择资质印章，生成签章成稿</p>
+        </div>
+        <p class="sealp-note">
+            <i class="bi bi-shield-check" aria-hidden="true"></i>
+            原报告格式零改动
+        </p>
+    </header>
 
-    <div class="row g-4">
-        <div class="col-lg-8">
-            <div class="card mb-4">
-                <div class="card-header d-flex align-items-center gap-2">
-                    <span class="seal-step">1</span>
-                    <h6 class="mb-0">选择要盖章的报告</h6>
-                </div>
-                <div class="card-body">
-                    <div class="upload-area" id="drop">
-                        <i class="bi bi-cloud-arrow-up display-5 text-muted"></i>
-                        <h5 class="mt-2 mb-1">点击选择或拖入文件</h5>
-                        <p class="text-muted small mb-0">支持 .pdf / .docx，单个文件不超过 200MB</p>
+    {# 错误提示：所有错误文本只经 textContent 写入 #}
+    <div id="errBox" class="sealp-alert" role="alert" tabindex="-1" hidden></div>
+
+    <div class="sealp-layout">
+        <div class="sealp-main">
+            <div class="sealp-panel">
+
+                {# ===== 第 1 步：选择报告文件 ===== #}
+                <section class="sealp-step" id="uploadStep" aria-labelledby="uploadTitle" aria-busy="false">
+                    <header class="sealp-step__head">
+                        <span class="sealp-step__num" aria-hidden="true">1</span>
+                        <div class="sealp-step__heading">
+                            <h2 class="sealp-step__title" id="uploadTitle">选择报告文件</h2>
+                            <p class="sealp-step__desc" id="uploadDesc">点击选择或拖入文件，仅支持 .pdf / .docx，单个文件不超过 200MB。</p>
+                        </div>
+                    </header>
+
+                    <button type="button" class="sealp-drop" id="drop" aria-describedby="uploadDesc fileInfo" aria-busy="false">
+                        <span class="sealp-drop__icon" aria-hidden="true"><i class="bi bi-cloud-arrow-up"></i></span>
+                        <span class="sealp-drop__title">点击选择报告文件</span>
+                        <span class="sealp-drop__sub">或将 PDF / Word 文件拖到此处</span>
+                    </button>
+                    <input type="file" id="file" name="file" accept=".pdf,.docx" hidden>
+
+                    <div class="sealp-file-row">
+                        <span class="sealp-inline-spinner" id="parseSpinner" aria-hidden="true" hidden></span>
+                        <p class="sealp-fileinfo" id="fileInfo" role="status" aria-live="polite" aria-atomic="true">尚未选择文件</p>
                     </div>
-                    <input type="file" id="file" accept=".pdf,.docx" hidden>
-                    <div id="fileInfo" class="mt-3 small text-muted">尚未选择文件</div>
-                </div>
-            </div>
+                </section>
 
-            <div class="card mb-4">
-                <div class="card-header d-flex align-items-center gap-2">
-                    <span class="seal-step">2</span>
-                    <h6 class="mb-0">核对封面信息</h6>
-                </div>
-                <div class="card-body">
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <label class="form-label" for="projectName">项目名称</label>
-                            <input type="text" class="form-control" id="projectName" placeholder="系统自动识别，可手动修改">
+                {# ===== 第 2 步：核对封面信息 ===== #}
+                <section class="sealp-step" id="infoStep" aria-labelledby="infoTitle">
+                    <header class="sealp-step__head">
+                        <span class="sealp-step__num" aria-hidden="true">2</span>
+                        <div class="sealp-step__heading">
+                            <h2 class="sealp-step__title" id="infoTitle">核对封面信息</h2>
+                            <p class="sealp-step__desc">选择文件后自动识别项目名称与报告类型，可直接修改；带“必填”标记的项不能为空。</p>
                         </div>
-                        <div class="col-md-6">
-                            <label class="form-label" for="reportType">报告类型</label>
-                            <input type="text" class="form-control" id="reportType" placeholder="如：可行性研究报告">
+                    </header>
+
+                    <div class="sealp-fields">
+                        <div class="sealp-field">
+                            <label class="sealp-label" for="projectName">项目名称 <span class="sealp-req">必填</span></label>
+                            <input type="text" class="sealp-input" id="projectName" name="project_name"
+                                   placeholder="系统自动识别，可手动修改" autocomplete="off"
+                                   aria-required="true" aria-describedby="projectNameHelp">
+                            <p class="sealp-help" id="projectNameHelp">与报告封面一致的项目全称。</p>
                         </div>
-                        <div class="col-12">
-                            <label class="form-label" for="reviewer">校对人员</label>
-                            <select class="form-select" id="reviewer">
+                        <div class="sealp-field">
+                            <label class="sealp-label" for="reportType">报告类型 <span class="sealp-req">必填</span></label>
+                            <input type="text" class="sealp-input" id="reportType" name="report_type"
+                                   placeholder="如：可行性研究报告" autocomplete="off"
+                                   aria-required="true">
+                        </div>
+                        <div class="sealp-field sealp-field--full">
+                            <label class="sealp-label" for="reviewer">校对人员</label>
+                            <select class="sealp-select" id="reviewer" name="reviewer">
                                 {% for name in reviewer_options %}
-                                <option value="{{ name }}" {% if name == '马立亚' %}selected{% endif %}>{{ name }}</option>
+                                <option value="{{ name }}"{% if name == '马立亚' %} selected{% endif %}>{{ name }}</option>
                                 {% endfor %}
                             </select>
-                            <div class="form-text">署名页自动插入该工程师的手写签名</div>
+                            <p class="sealp-help">署名页自动插入该工程师的手写签名。</p>
                         </div>
                     </div>
-                </div>
-            </div>
+                </section>
 
-            <div class="card mb-4">
-                <div class="card-header d-flex align-items-center gap-2">
-                    <span class="seal-step">3</span>
-                    <h6 class="mb-0">选择资质与印章</h6>
-                </div>
-                <div class="card-body">
-                    <label class="form-label">资质等级</label>
-                    <div class="row g-3 mb-3">
-                        <div class="col-md-6">
-                            <div class="seal-option" data-level="甲级" onclick="pickLevel('甲级')">
-                                <div class="d-flex justify-content-between align-items-center">
-                                    <strong>甲级</strong>
-                                    <i class="bi bi-check-circle-fill seal-check"></i>
-                                </div>
-                                <small>证书编号：甲032024011415</small>
-                            </div>
+                {# ===== 第 3 步：选择资质与印章 ===== #}
+                <section class="sealp-step" id="choiceStep" aria-labelledby="choiceTitle">
+                    <header class="sealp-step__head">
+                        <span class="sealp-step__num" aria-hidden="true">3</span>
+                        <div class="sealp-step__heading">
+                            <h2 class="sealp-step__title" id="choiceTitle">选择资质与印章</h2>
+                            <p class="sealp-step__desc">选择本次成稿使用的资质等级和印章类型，确认后生成盖章成稿。</p>
                         </div>
-                        <div class="col-md-6">
-                            <div class="seal-option active" data-level="乙级" onclick="pickLevel('乙级')">
-                                <div class="d-flex justify-content-between align-items-center">
-                                    <strong>乙级</strong>
-                                    <i class="bi bi-check-circle-fill seal-check"></i>
-                                </div>
-                                <small>证书编号：乙032025010063</small>
-                            </div>
+                    </header>
+
+                    <div class="sealp-choice">
+                        <h3 class="sealp-group-title">资质等级</h3>
+                        <div class="sealp-options" role="radiogroup" aria-label="资质等级">
+                            <button type="button" class="sealp-option" role="radio" aria-checked="false" data-level="甲级">
+                                <span class="sealp-option__top">
+                                    <span class="sealp-option__name">甲级</span>
+                                    <i class="bi bi-check-circle-fill sealp-option__check" aria-hidden="true"></i>
+                                </span>
+                                <span class="sealp-option__desc">证书编号：甲032024011415</span>
+                            </button>
+                            <button type="button" class="sealp-option active" role="radio" aria-checked="true" data-level="乙级">
+                                <span class="sealp-option__top">
+                                    <span class="sealp-option__name">乙级</span>
+                                    <i class="bi bi-check-circle-fill sealp-option__check" aria-hidden="true"></i>
+                                </span>
+                                <span class="sealp-option__desc">证书编号：乙032025010063</span>
+                            </button>
+                        </div>
+
+                        <h3 class="sealp-group-title sealp-group-title--seal">印章类型</h3>
+                        <div class="sealp-options" role="radiogroup" aria-label="印章类型">
+                            <button type="button" class="sealp-option active" role="radio" aria-checked="true" data-seal="公章">
+                                <span class="sealp-option__top">
+                                    <span class="sealp-option__name">单位公章</span>
+                                    <i class="bi bi-check-circle-fill sealp-option__check" aria-hidden="true"></i>
+                                </span>
+                                <span class="sealp-option__desc">封面、署名页、资质页统一加盖</span>
+                            </button>
+                            <button type="button" class="sealp-option" role="radio" aria-checked="false" data-seal="技术成果章">
+                                <span class="sealp-option__top">
+                                    <span class="sealp-option__name">技术成果章</span>
+                                    <i class="bi bi-check-circle-fill sealp-option__check" aria-hidden="true"></i>
+                                </span>
+                                <span class="sealp-option__desc">技术成果类报告使用</span>
+                            </button>
                         </div>
                     </div>
+                </section>
 
-                    <label class="form-label">印章类型</label>
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <div class="seal-option active" data-seal="公章" onclick="pickSeal('公章')">
-                                <div class="d-flex justify-content-between align-items-center">
-                                    <strong>单位公章</strong>
-                                    <i class="bi bi-check-circle-fill seal-check"></i>
-                                </div>
-                                <small>封面、署名页、资质页统一加盖</small>
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="seal-option" data-seal="技术成果章" onclick="pickSeal('技术成果章')">
-                                <div class="d-flex justify-content-between align-items-center">
-                                    <strong>技术成果章</strong>
-                                    <i class="bi bi-check-circle-fill seal-check"></i>
-                                </div>
-                                <small>技术成果类报告使用</small>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="text-center my-4">
-                <div class="seal-action">
-                    <button type="button" class="btn btn-primary btn-lg px-5" id="goBtn" onclick="generate()">
-                        <i class="bi bi-patch-check"></i> 生成盖章成稿
+                {# ===== 生成操作与进度 ===== #}
+                <div class="sealp-action">
+                    <button type="button" class="sealp-btn sealp-btn--primary sealp-btn--generate" id="goBtn" data-mode="idle">
+                        <i class="bi bi-patch-check" id="goIcon" aria-hidden="true"></i>
+                        <span id="goLabel">生成盖章成稿</span>
                     </button>
-                    <div class="seal-progress d-none" id="progressWrap">
-                        <div class="seal-progress-bar" id="progressBar"></div>
-                        <span class="seal-progress-text" id="progressText">0%</span>
+                    <div class="sealp-progress" id="progressWrap" role="progressbar"
+                         aria-label="生成进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+                        <div class="sealp-progress__track">
+                            <div class="sealp-progress__bar" id="progressBar"></div>
+                        </div>
+                        <span class="sealp-progress__text" id="progressText">0%</span>
                     </div>
-                    <a id="pdfLink" class="btn btn-primary btn-lg px-4 d-none" href="#">
-                        <i class="bi bi-download"></i> 下载成稿
+                </div>
+                <p class="sealp-progress-hint" id="progressHint" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+            </div>
+
+            {# ===== 生成结果 ===== #}
+            <section class="sealp-result" id="result" aria-labelledby="okLine" hidden>
+                <div class="sealp-result__head">
+                    <span class="sealp-result__icon" aria-hidden="true"><i class="bi bi-check-circle-fill"></i></span>
+                    <div class="sealp-result__text">
+                        <h2 class="sealp-result__title" id="okLine">生成成功</h2>
+                        <p class="sealp-result__name" id="savedName"></p>
+                    </div>
+                </div>
+                <div class="sealp-result__actions">
+                    <a id="pdfLink" class="sealp-btn sealp-btn--primary" href="#" hidden>
+                        <i class="bi bi-download" aria-hidden="true"></i> 下载成稿
+                    </a>
+                    <a id="threeLink" class="sealp-btn sealp-btn--outline" href="#" hidden>
+                        <i class="bi bi-file-earmark-text" aria-hidden="true"></i> 下载三页文档（核对用）
                     </a>
                 </div>
-                <p class="text-muted small mt-2 mb-0 d-none" id="progressHint"></p>
-            </div>
-
-            <div class="card border-0 mb-4 d-none" id="result">
-                <div class="card-body seal-result">
-                    <div class="d-flex align-items-center gap-2">
-                        <i class="bi bi-check-circle-fill text-success fs-4"></i>
-                        <div>
-                            <h6 class="mb-0" id="okLine">生成成功</h6>
-                            <p class="text-muted small mb-0 mt-1" id="savedName"></p>
-                        </div>
-                    </div>
-                    <div class="d-flex flex-wrap gap-2 mt-3">
-                        <a id="threeLink" class="btn btn-outline-secondary" href="#"><i class="bi bi-file-earmark-text"></i> 下载三页文档（核对用）</a>
-                    </div>
-                </div>
-            </div>
+                <p class="sealp-result__tip">临时文件在下载后自动清理，请及时保存到本地。</p>
+            </section>
         </div>
 
-        <div class="col-lg-4">
-            <div class="card seal-tips">
-                <div class="card-header">
-                    <h6 class="mb-0"><i class="bi bi-info-circle"></i> 使用说明</h6>
-                </div>
-                <div class="card-body">
-                    <ol class="small text-muted ps-3 mb-0">
-                        <li class="mb-2">推荐上传 <strong>PDF</strong>：原报告正文按页原样拼接，格式零改动。</li>
-                        <li class="mb-2">Word 文件会先转 PDF 再拼接，请确认服务器已安装 LibreOffice。</li>
-                        <li class="mb-2">系统自动生成封面、署名页、资质页，并删除原报告封面。</li>
-                        <li class="mb-2">项目名称与报告类型识别有偏差时，可直接修改后再生成。</li>
-                        <li>生成的临时文件在下载后自动清理，请及时保存到本地。</li>
-                    </ol>
-                </div>
-            </div>
-        </div>
+        {# ===== 使用说明 ===== #}
+        <aside class="sealp-aside" aria-labelledby="tipsTitle">
+            <section class="sealp-tips">
+                <h2 class="sealp-tips__title" id="tipsTitle">
+                    <i class="bi bi-info-circle" aria-hidden="true"></i> 使用说明
+                </h2>
+                <ol class="sealp-tips__list">
+                    <li><strong>推荐上传 PDF：</strong>原报告正文按页原样拼接，格式零改动。</li>
+                    <li><strong>Word 文件</strong>会先转 PDF 再拼接，请确认服务器已安装 LibreOffice。</li>
+                    <li>系统自动生成封面、署名页、资质页，并删除原报告封面。</li>
+                    <li>项目名称与报告类型识别有偏差时，可直接修改后再生成。</li>
+                    <li>生成的临时文件在下载后自动清理，请及时保存到本地。</li>
+                </ol>
+            </section>
+        </aside>
     </div>
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-    const API_PARSE = "{{ url_for('seal.parse_cover') }}";
-    const API_GENERATE = "{{ url_for('seal.generate') }}";
-    let level = '乙级';
-    let sealType = '公章';
-
-    function el(id) { return document.getElementById(id); }
-
-    function showErr(message) {
-        const box = el('errBox');
-        if (!box) { window.alert(message); return; }
-        box.textContent = message;
-        box.classList.remove('d-none');
-        box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-
-    function hideErr() {
-        const box = el('errBox');
-        if (box) { box.classList.add('d-none'); }
-    }
-
-    let progressTimer = null;
-    let progressValue = 0;
-
-    function setProgress(value) {
-        progressValue = value;
-        const pct = Math.min(100, Math.round(value));
-        el('progressBar').style.width = pct + '%';
-        el('progressText').textContent = pct + '%';
-        if (pct >= 100) {
-            el('progressHint').textContent = '生成完成';
-        } else if (pct < 20) {
-            el('progressHint').textContent = '正在识别封面与报告类型…';
-        } else if (pct < 50) {
-            el('progressHint').textContent = '正在生成封面页、署名页与资质页…';
-        } else if (pct < 85) {
-            el('progressHint').textContent = '正在盖章并合并 PDF…';
-        } else {
-            el('progressHint').textContent = '即将完成，正在整理文件…';
-        }
-    }
-
-    function startProgress() {
-        el('goBtn').classList.add('d-none');
-        el('pdfLink').classList.add('d-none');
-        el('result').classList.add('d-none');
-        el('progressWrap').classList.remove('d-none');
-        el('progressHint').classList.remove('d-none');
-        setProgress(0);
-        if (progressTimer) { clearInterval(progressTimer); }
-        progressTimer = setInterval(function () {
-            const cap = progressValue < 95 ? 95 : 99;
-            const remaining = cap - progressValue;
-            const step = Math.max(0.3, remaining * 0.04);
-            setProgress(Math.min(cap, progressValue + step));
-        }, 250);
-    }
-
-    function stopProgress() {
-        if (progressTimer) {
-            clearInterval(progressTimer);
-            progressTimer = null;
-        }
-    }
-
-    function finishProgress() {
-        stopProgress();
-        setProgress(100);
-        setTimeout(function () {
-            el('progressWrap').classList.add('d-none');
-            el('progressHint').classList.add('d-none');
-            el('goBtn').classList.remove('d-none');
-            el('goBtn').innerHTML = '<i class="bi bi-arrow-repeat"></i> 重新生成';
-            el('pdfLink').classList.remove('d-none');
-        }, 500);
-    }
-
-    function abortProgress() {
-        stopProgress();
-        el('progressWrap').classList.add('d-none');
-        el('progressHint').classList.add('d-none');
-        el('goBtn').classList.remove('d-none');
-        setProgress(0);
-    }
-
-    function pickLevel(value) {
-        level = value;
-        document.querySelectorAll('[data-level]').forEach(function (node) {
-            node.classList.toggle('active', node.dataset.level === value);
-        });
-    }
-
-    function pickSeal(value) {
-        sealType = value;
-        document.querySelectorAll('[data-seal]').forEach(function (node) {
-            node.classList.toggle('active', node.dataset.seal === value);
-        });
-    }
-
-    const drop = el('drop');
-    drop.addEventListener('click', function () { el('file').click(); });
-    drop.addEventListener('dragover', function (e) {
-        e.preventDefault();
-        drop.classList.add('dragover');
-    });
-    drop.addEventListener('dragleave', function () { drop.classList.remove('dragover'); });
-    drop.addEventListener('drop', function (e) {
-        e.preventDefault();
-        drop.classList.remove('dragover');
-        if (e.dataTransfer.files.length) {
-            el('file').files = e.dataTransfer.files;
-            onFileChange();
-        }
-    });
-    el('file').addEventListener('change', onFileChange);
-
-    function onFileChange() {
-        const file = el('file').files[0];
-        if (!file) { return; }
-        const info = el('fileInfo');
-        info.className = 'mt-3 small text-warning';
-        info.textContent = '已选择：' + file.name + '（' + (file.size / 1048576).toFixed(1) + 'MB），正在识别封面…';
-        el('projectName').value = '';
-        el('reportType').value = '';
-
-        const form = new FormData();
-        form.append('file', file);
-        fetch(API_PARSE, { method: 'POST', body: form })
-            .then(function (res) { return res.json(); })
-            .then(function (data) {
-                if (!data.ok) {
-                    info.className = 'mt-3 small text-danger';
-                    info.textContent = '识别失败：' + (data.error || '未知错误') + '，请手动填写';
-                    return;
-                }
-                if (data.project_name) { el('projectName').value = data.project_name; }
-                if (data.report_type) { el('reportType').value = data.report_type; }
-                const missing = [];
-                if (!data.project_name) { missing.push('项目名称'); }
-                if (!data.report_type) { missing.push('报告类型'); }
-                if (missing.length) {
-                    info.className = 'mt-3 small text-danger';
-                    info.textContent = '未能识别' + missing.join('、') + '，请手动填写';
-                } else {
-                    info.className = 'mt-3 small text-primary';
-                    info.textContent = '识别完成：已填入项目名称与报告类型，如有偏差请手动修改';
-                }
-            })
-            .catch(function (err) {
-                info.className = 'mt-3 small text-danger';
-                info.textContent = '识别请求失败：' + err.message + '，请手动填写';
-            });
-    }
-
-    async function generate() {
-        if (!el('progressWrap') || !el('goBtn')) {
-            window.alert('页面加载不完整，请按 Ctrl+Shift+R 强制刷新后重试');
-            return;
-        }
-        hideErr();
-        const file = el('file').files[0];
-        if (!file) { showErr('请先选择要盖章的报告文件（PDF 或 Word）'); return; }
-        const projectName = el('projectName').value.trim();
-        const reportType = el('reportType').value.trim();
-        if (!projectName || !reportType) {
-            showErr('请填写（或确认自动识别的）项目名称和报告类型');
-            return;
-        }
-
-        const form = new FormData();
-        form.append('file', file);
-        form.append('original_name', file.name);
-        form.append('project_name', projectName);
-        form.append('report_type', reportType);
-        form.append('reviewer', el('reviewer').value);
-        form.append('level', level);
-        form.append('seal_type', sealType);
-
-        startProgress();
-
-        try {
-            const res = await fetch(API_GENERATE, { method: 'POST', body: form });
-            const data = await res.json();
-            if (!data.ok) {
-                abortProgress();
-                showErr(data.error || '生成失败');
-                return;
-            }
-            el('okLine').textContent = '生成成功：' + data.project_name + ' ' + data.report_type +
-                '（' + data.seal_type + '，' + data.cert_no + '）';
-            el('savedName').textContent = '文件名：' + (data.download_name || '盖章成稿.pdf');
-            el('pdfLink').href = data.pdf_url;
-            el('pdfLink').title = '将保存为 ' + (data.download_name || '盖章成稿.pdf');
-            el('threeLink').href = data.three_url;
-            el('result').classList.remove('d-none');
-            finishProgress();
-        } catch (err) {
-            abortProgress();
-            showErr('生成失败：' + err.message);
-        }
-    }
-</script>
+<script src="{{ url_for('static', filename='js/seal.js') }}?v=20261223"></script>
 {% endblock %}
