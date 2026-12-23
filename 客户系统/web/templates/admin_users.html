@@ -1,198 +1,307 @@
 {% extends "base.html" %}
 
-{% block title %}用户管理 - 项目管理系统{% endblock %}
+{% block title %}人员管理 - 项目管理系统{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_users.css') }}?v=20261223">
+{% endblock %}
 
 {% block content %}
-<div class="container mt-4">
-    <div class="card">
-        <div class="card-header">
-            <h5 class="mb-0"><i class="bi bi-people text-primary"></i> 添加新用户</h5>
-        </div>
-        <div class="card-body">
-            {% with messages = get_flashed_messages() %}
-                {% if messages %}
-                    {% for message in messages %}
-                    <div class="alert {% if '成功' in message %}alert-success{% elif '密码' in message %}alert-info{% else %}alert-warning{% endif %}">
-                        {{ message }}
-                    </div>
-                    {% endfor %}
-                {% endif %}
-            {% endwith %}
+<div class="au-page" id="adminUsersPage">
+    <div class="au-shell">
+        <p id="adminUsersNotice" class="au-notice" role="status" aria-live="polite" tabindex="-1" hidden></p>
 
-            <form method="post" action="/admin/users">
-                <div class="row g-3">
-                    <div class="col-md-4">
-                        <label for="name" class="form-label">用户名</label>
-                        <input type="text" name="name" id="name" class="form-control" placeholder="请输入用户名（支持中文）" required>
-                    </div>
-                    <div class="col-md-3">
-                        <label for="role" class="form-label">身份</label>
-                        <select name="role" id="role" class="form-select">
-                            <option value="engineer">工程师</option>
-                            <option value="admin">管理员</option>
-                            <option value="visitor">访客</option>
-                        </select>
-                    </div>
-                    <div class="col-md-3">
-                        <label for="password" class="form-label">密码</label>
-                        <input type="password" name="password" id="password" class="form-control" placeholder="请输入初始密码（至少6位）" minlength="6" required>
-                        <small class="text-muted">密码至少6位；新用户首次登录需修改密码</small>
-                    </div>
-                    <div class="col-md-2 d-flex align-items-center">
-                        <button type="submit" class="btn btn-primary w-100"><i class="bi bi-person-plus"></i> 添加用户</button>
-                    </div>
+        <header class="au-head">
+            <div class="au-head__main">
+                <nav class="au-breadcrumb" aria-label="面包屑">
+                    <a href="/home">运营管理</a>
+                    <span class="au-breadcrumb__sep" aria-hidden="true">/</span>
+                    <span aria-current="page">人员管理</span>
+                </nav>
+                <div class="au-head__title-row">
+                    <h1 class="au-title">人员管理</h1>
+                    <span class="au-count" id="userCountBadge">共 {{ users|length }} 个账号</span>
                 </div>
-                <div id="visitorProjectSection" class="row mt-3" style="display:none;">
-                    <div class="col-12">
-                        <label class="form-label fw-bold">匹配项目（访客可查看以下项目）</label>
-                        <div class="mb-2">
-                            <input type="text" id="projectSearch" class="form-control" placeholder="搜索项目名称..." style="font-size:0.9rem;">
+                <p class="au-subtitle">维护登录账号与角色，为访客匹配可查看的项目。</p>
+            </div>
+        </header>
+
+        <section class="au-card au-card--create" aria-labelledby="createUserTitle">
+            <div class="au-card__head">
+                <div>
+                    <p class="au-eyebrow">新增账号</p>
+                    <h2 class="au-card__title" id="createUserTitle">
+                        <i class="bi bi-person-plus" aria-hidden="true"></i>
+                        添加新用户
+                    </h2>
+                </div>
+                <p class="au-card__hint">新用户首次登录需修改密码</p>
+            </div>
+            <div class="au-card__body">
+                <form method="post" action="/admin/users" id="createUserForm" class="au-form">
+                    <div class="au-form__grid">
+                        <div class="au-field">
+                            <label for="name" class="au-label">用户名</label>
+                            <input type="text" name="name" id="name" class="au-input"
+                                   placeholder="请输入用户名（支持中文）" autocomplete="username"
+                                   required aria-describedby="nameHelp nameError">
+                            <p class="au-help" id="nameHelp">支持中文、英文、数字，不能与已有账号重复。</p>
+                            <p class="au-field-error" id="nameError" role="alert" hidden></p>
                         </div>
-                        <div class="row" id="projectCheckboxList" style="max-height:200px;overflow-y:auto;border:1px solid var(--border-color);border-radius:6px;padding:10px;">
-                            {% for p in projects %}
-                            <div class="col-md-4 col-sm-6 mb-1 project-item" data-name="{{ p.name }}" data-owner="{{ p.owner|default('') }}" data-location="{{ p.location|default('') }}">
-                                <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" name="visitor_projects" value="{{ p.id }}" id="vp_{{ p.id }}">
-                                    <label class="form-check-label" for="vp_{{ p.id }}" style="font-size:0.9rem;">
-                                        {{ p.name }}
+                        <div class="au-field">
+                            <label for="role" class="au-label">角色</label>
+                            <select name="role" id="role" class="au-select" aria-describedby="roleHelp">
+                                <option value="engineer">工程师</option>
+                                <option value="admin">管理员</option>
+                                <option value="visitor">访客</option>
+                            </select>
+                            <p class="au-help" id="roleHelp">访客需关联项目后才能查看项目。</p>
+                        </div>
+                        <div class="au-field">
+                            <label for="password" class="au-label">初始密码 <span class="au-required" aria-hidden="true">*</span></label>
+                            <input type="password" name="password" id="password" class="au-input"
+                                   placeholder="请输入初始密码（至少6位）" minlength="6"
+                                   autocomplete="new-password" required
+                                   aria-describedby="passwordHelp passwordError">
+                            <p class="au-help" id="passwordHelp">至少 6 位；新用户首次登录需修改密码。</p>
+                            <p class="au-field-error" id="passwordError" role="alert" hidden></p>
+                        </div>
+                        <div class="au-field au-field--submit">
+                            <button type="submit" class="au-btn au-btn--primary au-btn--create" id="createUserSubmit">
+                                <i class="bi bi-person-plus" aria-hidden="true"></i>
+                                添加用户
+                            </button>
+                        </div>
+                    </div>
+
+                    <section class="au-visitor" id="visitorProjectSection" aria-labelledby="visitorSectionTitle" hidden>
+                        <fieldset class="au-visitor__fieldset">
+                            <legend class="au-visitor__legend" id="visitorSectionTitle">
+                                <i class="bi bi-diagram-3" aria-hidden="true"></i>
+                                关联访客项目
+                            </legend>
+                            <p class="au-visitor__intro" id="visitorHint">勾选后，访客登录仅可查看以下项目；可多选，未勾选时无法查看项目。</p>
+                            <div class="au-search">
+                                <div class="au-search__head">
+                                    <label for="projectSearch" class="au-label">搜索项目</label>
+                                    <span class="au-search__status" id="projectSearchStatus" role="status" aria-live="polite">共 {{ projects|length }} 个可选项目</span>
+                                </div>
+                                <div class="au-search__wrap">
+                                    <i class="bi bi-search au-search__icon" aria-hidden="true"></i>
+                                    <input type="search" id="projectSearch" class="au-input au-search__input"
+                                           placeholder="按项目名称、业主或地点筛选" autocomplete="off"
+                                           aria-controls="projectCheckboxList" aria-describedby="projectSearchHelp">
+                                </div>
+                                <p class="au-sr-only" id="projectSearchHelp">输入关键词即时筛选下方项目，不会取消已勾选的项目。</p>
+                            </div>
+                            <div class="au-project-list" id="projectCheckboxList" aria-label="可关联的项目">
+                                {% for p in projects %}
+                                <div class="au-project-item project-item" data-name="{{ p.name }}"
+                                     data-owner="{{ p.owner|default('') }}" data-location="{{ p.location|default('') }}">
+                                    <input class="au-checkbox" type="checkbox" name="visitor_projects"
+                                           value="{{ p.id }}" id="vp_{{ p.id }}">
+                                    <label class="au-project-label" for="vp_{{ p.id }}">
+                                        <span class="au-project-name">{{ p.name }}</span>
+                                        {% if p.owner or p.location %}
+                                        <span class="au-project-meta">
+                                            {% if p.owner %}<span><i class="bi bi-building" aria-hidden="true"></i> {{ p.owner }}</span>{% endif %}
+                                            {% if p.location %}<span><i class="bi bi-geo-alt" aria-hidden="true"></i> {{ p.location }}</span>{% endif %}
+                                        </span>
+                                        {% endif %}
                                     </label>
                                 </div>
+                                {% else %}
+                                <p class="au-project-empty">暂无可关联的有效项目，可先创建项目后再设置访客权限。</p>
+                                {% endfor %}
                             </div>
-                            {% endfor %}
-                        </div>
-                    </div>
-                </div>
-            </form>
+                            <p class="au-project-noresult" id="projectSearchEmpty" role="status" hidden>未找到匹配的项目，请调整关键词。</p>
+                        </fieldset>
+                    </section>
+                </form>
+            </div>
+        </section>
 
-            <div class="table-responsive mt-4">
-                <table class="table table-hover">
+        <section class="au-card" aria-labelledby="userListTitle">
+            <div class="au-card__head">
+                <div>
+                    <p class="au-eyebrow">账号清单</p>
+                    <h2 class="au-card__title" id="userListTitle">
+                        <i class="bi bi-people" aria-hidden="true"></i>
+                        用户列表
+                    </h2>
+                </div>
+                <p class="au-card__hint">管理员账号可编辑；系统管理员（admin）不可删除。</p>
+            </div>
+            <div class="au-table-wrap" role="region" aria-labelledby="userListTitle" tabindex="0">
+                <table class="au-table">
+                    <caption class="au-sr-only">用户列表，包含账号、角色、关联项目、创建与最后活跃时间及编辑、删除操作</caption>
                     <thead>
-                        <tr><th>ID</th><th>用户名</th><th>角色</th><th>密码</th><th width="160">操作</th></tr>
+                        <tr>
+                            <th scope="col">用户名</th>
+                            <th scope="col">角色</th>
+                            <th scope="col">关联项目</th>
+                            <th scope="col">密码</th>
+                            <th scope="col">创建时间</th>
+                            <th scope="col">最后活跃</th>
+                            <th scope="col">操作</th>
+                        </tr>
                     </thead>
                     <tbody>
                         {% for u in users %}
-                        <tr>
-                            <td>{{ u.id }}</td>
-                            <td>{{ u.username }}</td>
-                            <td><span class="badge {% if u.role == 'admin' %}bg-primary{% elif u.role == 'visitor' %}bg-info{% else %}bg-secondary{% endif %}">{{ {'admin':'管理员','engineer':'工程师','visitor':'访客'}.get(u.role, u.role) }}</span></td>
-                            <td><code style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.82rem;">******</code></td>
+                        {% set role_label = {'admin': '管理员', 'engineer': '工程师', 'visitor': '访客'}.get(u.role, u.role) %}
+                        <tr data-user-row="{{ u.id }}">
                             <td>
-                                {% if u.username != 'admin' %}
-                                <button type="button" class="btn btn-outline-primary btn-sm me-1" onclick="openEditModal({{ u.id }}, '{{ u.username|e }}')">
-                                    <i class="bi bi-pencil-square"></i> 编辑
-                                </button>
-                                <form method="post" action="/admin/user/delete/{{ u.id }}" style="display:inline;" onsubmit="return confirm('确定删除用户【{{ u.username }}】吗？删除后该账号将无法登录！');">
-                                    <button type="submit" class="delete-btn"><i class="bi bi-trash"></i> 删除</button>
-                                </form>
+                                <span class="au-user-name">{{ u.username }}</span>
+                                <span class="au-user-id">ID #{{ u.id }}</span>
+                            </td>
+                            <td>
+                                <span class="au-role-badge au-role-badge--{{ u.role if u.role in ['admin', 'engineer', 'visitor'] else 'other' }}">
+                                    <i class="bi {{ 'bi-shield-lock' if u.role == 'admin' else 'bi-person-workspace' if u.role == 'engineer' else 'bi-binoculars' if u.role == 'visitor' else 'bi-person' }}" aria-hidden="true"></i>
+                                    {{ role_label }}
+                                </span>
+                            </td>
+                            <td>
+                                {% if u.role == 'visitor' %}
+                                    {% set related_projects = u.visitor_projects_rel|sort(attribute='name') %}
+                                    {% if related_projects %}
+                                    <span class="au-related-count">{{ related_projects|length }} 个关联项目</span>
+                                    <ul class="au-project-chips" aria-label="{{ u.username }} 关联的项目">
+                                        {% for rp in related_projects %}
+                                        <li class="au-project-chip" title="{{ rp.name }}">{{ rp.name }}</li>
+                                        {% endfor %}
+                                    </ul>
+                                    {% else %}
+                                    <span class="au-muted">未关联项目</span>
+                                    {% endif %}
                                 {% else %}
-                                <button type="button" class="btn btn-outline-primary btn-sm" onclick="openEditModal({{ u.id }}, '{{ u.username|e }}')">
-                                    <i class="bi bi-pencil-square"></i> 编辑
-                                </button>
+                                <span class="au-muted">不适用</span>
                                 {% endif %}
                             </td>
+                            <td>
+                                <span class="au-masked" aria-hidden="true">******</span>
+                                <span class="au-sr-only">已加密，不可查看</span>
+                            </td>
+                            <td>
+                                {% if u.created_at %}
+                                <time class="au-time" datetime="{{ u.created_at.strftime('%Y-%m-%dT%H:%M') }}">{{ u.created_at.strftime('%Y-%m-%d %H:%M') }}</time>
+                                {% else %}
+                                <span class="au-muted">—</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if u.last_active_time %}
+                                <time class="au-time" datetime="{{ u.last_active_time.strftime('%Y-%m-%dT%H:%M') }}">{{ u.last_active_time.strftime('%Y-%m-%d %H:%M') }}</time>
+                                {% else %}
+                                <span class="au-time au-time--muted">尚未活跃</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <div class="au-actions">
+                                    <button type="button" class="au-btn au-btn--outline au-btn--sm js-edit-user"
+                                            data-user-id="{{ u.id }}" data-username="{{ u.username }}"
+                                            data-edit-url="/admin/user/edit/{{ u.id }}"
+                                            aria-label="编辑用户 {{ u.username }}">
+                                        <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                                        编辑
+                                    </button>
+                                    {% if u.username != 'admin' %}
+                                    <form method="post" action="/admin/user/delete/{{ u.id }}"
+                                          class="au-inline-form js-confirm-form"
+                                          data-confirm="true"
+                                          data-confirm-title="删除用户"
+                                          data-confirm-text="确定删除用户【{{ u.username }}】吗？删除后该账号将无法登录，且无法恢复。"
+                                          data-confirm-label="删除用户"
+                                          data-confirm-cancel="取消"
+                                          data-confirm-danger="true">
+                                        <button type="submit" class="au-btn au-btn--danger-ghost au-btn--sm"
+                                                aria-label="删除用户 {{ u.username }}">
+                                            <i class="bi bi-trash" aria-hidden="true"></i>
+                                            删除
+                                        </button>
+                                    </form>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr class="au-empty-row">
+                            <td colspan="7">暂无用户账号，请使用上方表单添加第一个用户。</td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-        </div>
+        </section>
+
+        <section class="au-card au-help" aria-labelledby="userHelpTitle">
+            <div class="au-help__head">
+                <span class="au-help__icon" aria-hidden="true"><i class="bi bi-question-circle"></i></span>
+                <div>
+                    <p class="au-eyebrow">操作提示</p>
+                    <h2 class="au-card__title" id="userHelpTitle">使用说明</h2>
+                </div>
+            </div>
+            <ul class="au-help__list">
+                <li>用户名支持中文、英文、数字，不能重复。</li>
+                <li>密码必须填写，且至少 6 位；新用户首次登录需修改密码。</li>
+                <li>新添加的用户可以选择身份为“工程师”“管理员”或“访客”。</li>
+                <li>访客用户需要匹配项目，登录后只能查看被匹配的项目。</li>
+                <li>无法删除系统管理员（admin）账户。</li>
+                <li>无法删除当前登录的用户账户。</li>
+                <li>如果用户有项目，则无法删除该用户。</li>
+            </ul>
+        </section>
     </div>
 
-    <div class="modal fade" id="editUserModal" tabindex="-1">
-        <div class="modal-dialog">
+    <div class="modal fade au-modal" id="editUserModal" tabindex="-1" role="dialog" aria-modal="true"
+         aria-labelledby="editUserModalTitle" aria-describedby="editUserModalHelp" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title"><i class="bi bi-pencil-square text-primary"></i> 修改用户信息</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <div class="modal-header au-modal__header">
+                    <div>
+                        <p class="au-eyebrow">账号设置</p>
+                        <h2 class="modal-title au-modal__title" id="editUserModalTitle">
+                            <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                            修改用户信息
+                        </h2>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭修改用户对话框"></button>
                 </div>
-                <form id="editUserForm" method="post">
-                    <div class="modal-body">
-                        <div class="mb-3">
-                            <label class="form-label">用户名</label>
-                            <input type="text" class="form-control" id="editUsername" name="username" required>
+                <form id="editUserForm" method="post" action="">
+                    <div class="modal-body au-modal__body">
+                        <p class="au-modal__context" id="editUserModalHelp">
+                            正在编辑账号：<strong id="editUserTarget">—</strong>
+                        </p>
+                        <p class="au-field-error" id="editFormError" role="alert" tabindex="-1" hidden></p>
+                        <div class="au-field">
+                            <label for="editUsername" class="au-label">用户名 <span class="au-required" aria-hidden="true">*</span></label>
+                            <input type="text" class="au-input" id="editUsername" name="username"
+                                   autocomplete="username" required aria-describedby="editUsernameHelp editUsernameError">
+                            <p class="au-help" id="editUsernameHelp">修改后将用于登录，不能与其他账号重复。</p>
+                            <p class="au-field-error" id="editUsernameError" role="alert" hidden></p>
                         </div>
-                        <div class="mb-3">
-                            <label class="form-label">新密码</label>
-                            <input type="password" class="form-control" id="editPassword" name="password" placeholder="留空则不修改密码">
-                            <small class="text-muted">密码不设限制，留空保持原密码不变</small>
+                        <div class="au-field">
+                            <label for="editPassword" class="au-label">新密码（选填）</label>
+                            <input type="password" class="au-input" id="editPassword" name="password"
+                                   placeholder="留空则不修改密码" autocomplete="new-password"
+                                   aria-describedby="editPasswordHelp">
+                            <p class="au-help" id="editPasswordHelp">留空保持原密码不变；填写后将更新该账号的登录密码。</p>
                         </div>
                     </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                        <button type="submit" class="btn btn-primary">保存修改</button>
+                    <div class="modal-footer au-modal__footer">
+                        <button type="button" class="au-btn au-btn--secondary" data-bs-dismiss="modal">取消</button>
+                        <button type="submit" class="au-btn au-btn--primary" id="editUserSubmit">
+                            <i class="bi bi-check2" aria-hidden="true"></i>
+                            保存修改
+                        </button>
                     </div>
                 </form>
             </div>
         </div>
     </div>
-
-    <div style="margin-top:20px;padding:16px 20px;background:rgba(0,0,0,0.02);border:1px solid var(--border-color);border-radius:8px;">
-        <h6 style="margin-bottom:10px;color:var(--text-secondary);"><i class="bi bi-question-circle"></i> 使用说明：</h6>
-        <ul style="color:var(--text-muted);line-height:1.8;margin:0;padding-left:20px;">
-            <li>用户名支持中文、英文、数字，不能重复</li>
-            <li>密码必须填写，且至少6位；新用户首次登录需修改密码</li>
-            <li>新添加的用户可以选择身份为"工程师"、"管理员"或"访客"</li>
-            <li>访客用户需要匹配项目，登录后只能查看被匹配的项目</li>
-            <li>无法删除系统管理员（admin）账户</li>
-            <li>无法删除当前登录的用户账户</li>
-            <li>如果用户有项目，则无法删除该用户</li>
-        </ul>
-    </div>
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-    document.querySelector('form').addEventListener('submit', function(e) {
-        const nameInput = document.getElementById('name');
-        const passwordInput = document.getElementById('password');
-        if (!nameInput.value.trim()) {
-            e.preventDefault();
-            alert('用户名不能为空');
-            nameInput.focus();
-            return false;
-        }
-        if (passwordInput.value.length < 6) {
-            e.preventDefault();
-            alert('密码至少需要6位');
-            passwordInput.focus();
-            return false;
-        }
-        return true;
-    });
-
-    document.getElementById('role').addEventListener('change', function() {
-        const section = document.getElementById('visitorProjectSection');
-        section.style.display = this.value === 'visitor' ? '' : 'none';
-    });
-
-    document.getElementById('projectSearch').addEventListener('input', function() {
-        const keyword = this.value.trim().toLowerCase();
-        const items = document.querySelectorAll('.project-item');
-        items.forEach(function(item) {
-            const name = (item.dataset.name || '').toLowerCase();
-            const owner = (item.dataset.owner || '').toLowerCase();
-            const location = (item.dataset.location || '').toLowerCase();
-            const match = !keyword || name.includes(keyword) || owner.includes(keyword) || location.includes(keyword);
-            item.style.display = match ? '' : 'none';
-        });
-    });
-
-    function openEditModal(userId, username) {
-        document.getElementById('editUserForm').action = '/admin/user/edit/' + userId;
-        document.getElementById('editUsername').value = username;
-        document.getElementById('editPassword').value = '';
-        var modal = new bootstrap.Modal(document.getElementById('editUserModal'));
-        modal.show();
-    }
-
-    document.getElementById('editUserForm').addEventListener('submit', function(e) {
-        var username = document.getElementById('editUsername').value.trim();
-        if (!username) {
-            e.preventDefault();
-            alert('用户名不能为空');
-            return false;
-        }
-    });
-</script>
+<script src="{{ url_for('static', filename='js/admin_users.js') }}?v=20261223"></script>
 {% endblock %}
