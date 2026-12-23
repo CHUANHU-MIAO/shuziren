@@ -23,6 +23,9 @@ PROVINCES = [
     '香港特别行政区', '澳门特别行政区', '台湾省'
 ]
 
+# 项目工作台「操作日志」页签单次读取/渲染上限（仅取最近 N 条，不删除任何历史数据）
+PROJECT_LOG_LIMIT = 100
+
 
 @projects_bp.route('/home')
 @login_required
@@ -309,7 +312,13 @@ def project_detail(project_id):
             return redirect(url_for('projects.index'))
 
     attachments = Attachment.query.filter_by(project_id=project.id).order_by(Attachment.upload_time.desc()).all()
-    logs = Log.query.filter_by(project_id=project.id).order_by(Log.time.desc()).all()
+    logs_total = Log.query.filter_by(project_id=project.id).count()
+    logs = (
+        Log.query.filter_by(project_id=project.id)
+        .order_by(Log.time.desc(), Log.id.desc())
+        .limit(PROJECT_LOG_LIMIT)
+        .all()
+    )
     ai_tasks = AiTask.query.filter_by(project_id=project.id).order_by(AiTask.created_at.desc()).limit(20).all()
     document_indexes = ProjectDocumentIndex.query.filter_by(project_id=project.id).order_by(ProjectDocumentIndex.id.asc()).all()
     doc_index_by_file = {row.file_id: row for row in document_indexes}
@@ -377,6 +386,7 @@ def project_detail(project_id):
                            p=project,
                            attachments=attachments,
                            logs=logs,
+                           logs_total=logs_total,
                            ai_tasks=ai_tasks,
                            doc_index_by_file=doc_index_by_file,
                            project_facts=project_facts,
