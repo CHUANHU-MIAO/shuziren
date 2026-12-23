@@ -7,7 +7,8 @@
    （JSON 字符串或已解析字典）的 section_id，仅同项目章节有效；跨项目/不存在/无
    section_id/非法 JSON 时保持不注入；
 3. 人工审核仅允许章节当前版本：旧版本审核被拒（409）且不改变章节/版本/审核记录状态；
-4. 影响标记与跟进通知的 link_ref 改为 /project/detail/<project_id>#reportCard。
+4. 影响标记通知的 link_ref 直达报告工作区章节 #sec-<section_id>；
+   跟进通知的 link_ref 直达报告工作区成果面板 #deliverables。
 
 凭据全部运行时 secrets 随机生成；临时目录与合成数据，不触碰生产库、不访问外网。
 """
@@ -147,7 +148,6 @@ class Stage7ReportBackendFixesTest(unittest.TestCase):
 
     def setUp(self):
         self.client.get('/auth/logout')
-        self.expected_link = '/project/detail/%d#reportCard' % self.project_id
 
     # ---- 通用助手 ----
 
@@ -388,9 +388,12 @@ class Stage7ReportBackendFixesTest(unittest.TestCase):
                 Notification.id > before_id,
                 Notification.project_id == self.project_id).all()
             self.assertTrue(rows, '影响标记应生成站内通知')
+            expected_link = '/project/%d/report/%d#sec-%d' % (
+                self.project_id, info['report_id'], info['leaf_id'])
             for row in rows:
-                self.assertEqual(row.link_ref, self.expected_link)
+                self.assertEqual(row.link_ref, expected_link)
                 self.assertNotIn('/projects/', row.link_ref or '')
+                self.assertNotIn('/project/detail/', row.link_ref or '')
 
     def test_followup_notifications_link_ref(self):
         from web.extensions import db
@@ -401,6 +404,7 @@ class Stage7ReportBackendFixesTest(unittest.TestCase):
                                 json={'report_name': name})
         self.assertEqual(resp.status_code, 201, resp.get_data(as_text=True))
         report_id = resp.get_json()['data']['id']
+        expected_link = '/project/%d/report/%d#deliverables' % (self.project_id, report_id)
         with self.app.app_context():
             before_id = db.session.query(db.func.max(Notification.id)).scalar() or 0
         for status in ('编制中', '审核中', '待确认', '已完成'):
@@ -417,8 +421,9 @@ class Stage7ReportBackendFixesTest(unittest.TestCase):
             scheduled = [row for row in rows if '跟进' in row.title]
             self.assertTrue(scheduled, '报告完成应生成跟进调度通知')
             for row in rows:
-                self.assertEqual(row.link_ref, self.expected_link)
+                self.assertEqual(row.link_ref, expected_link)
                 self.assertNotIn('/projects/', row.link_ref or '')
+                self.assertNotIn('/project/detail/', row.link_ref or '')
             before_exec_id = db.session.query(db.func.max(Notification.id)).scalar() or 0
 
         # 执行跟进 → 完成通知同样使用新链接
@@ -431,8 +436,9 @@ class Stage7ReportBackendFixesTest(unittest.TestCase):
             done = [row for row in rows if '跟进完成' in row.title]
             self.assertTrue(done, '跟进执行应生成完成通知')
             for row in rows:
-                self.assertEqual(row.link_ref, self.expected_link)
+                self.assertEqual(row.link_ref, expected_link)
                 self.assertNotIn('/projects/', row.link_ref or '')
+                self.assertNotIn('/project/detail/', row.link_ref or '')
 
 
 if __name__ == '__main__':

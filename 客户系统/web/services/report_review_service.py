@@ -118,6 +118,15 @@ def list_dependencies(section_id):
     return [dependency_to_dict(d) for d in rows]
 
 
+def _impact_notification_link(section):
+    """章节影响通知深链；历史数据缺少 report_id 时回退旧工作台摘要。"""
+    report_id = getattr(section, 'report_id', None)
+    if report_id is not None:
+        return '/project/%d/report/%d#sec-%d' % (
+            section.project_id, report_id, section.id)
+    return '/project/detail/%d#reportCard' % section.project_id
+
+
 def _notify_impact(impacted_sections, note):
     """影响标记站内通知（REPORT-001 §6.3 第6步"通知项目负责人"）。
 
@@ -147,7 +156,7 @@ def _notify_impact(impacted_sections, note):
                     category='依赖影响',
                     title='章节「%s %s」标记为可能受影响' % (section.section_code, section.section_title),
                     content=note or '引用的数据对象发生变化，请核实章节内容是否需要更新',
-                    link_ref='/project/detail/%d#reportCard' % section.project_id,
+                    link_ref=_impact_notification_link(section),
                 )
         except Exception:
             db.session.rollback()  # 单章节通知失败不影响其他章节
