@@ -3,87 +3,127 @@
 {% block title %}回收站 - 项目管理系统{% endblock %}
 
 {% block extra_head %}
-<style>
-    .trash-table th { white-space: nowrap; }
-    .trash-table td { vertical-align: middle; }
-    .deleted-info {
-        font-size: 0.8rem;
-        color: #dc3545;
-    }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_trash.css') }}?v=20261223">
 {% endblock %}
 
 {% block content %}
-<div class="container mt-5 py-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <div>
-            <h4><i class="bi bi-recycle text-warning"></i> 回收站</h4>
-            <p class="text-muted mb-0" style="font-size:0.85rem;">查看被删除的项目，可恢复或彻底清除</p>
-        </div>
-        <a href="/admin/projects" class="btn btn-outline-secondary btn-sm">
-            <i class="bi bi-arrow-left"></i> 返回项目管理
-        </a>
-    </div>
+<div class="at-page" id="adminTrashPage">
+    <div class="at-shell">
+        <p id="adminTrashNotice" class="at-notice" role="status" aria-live="polite" tabindex="-1" hidden></p>
 
-    {% if projects %}
-    <div class="card">
-        <div class="card-header d-flex align-items-center">
-            <h5 class="mb-0"><i class="bi bi-trash3 text-warning"></i> 已删除项目</h5>
-            <span class="stats-badge bg-warning text-dark">共 {{ projects|length }} 个已删除项目</span>
-        </div>
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover mb-0 trash-table">
+        <header class="at-head">
+            <div class="at-head__main">
+                <nav class="at-breadcrumb" aria-label="面包屑">
+                    <a href="/home">运营管理</a>
+                    <span class="at-breadcrumb__sep" aria-hidden="true">/</span>
+                    <a href="/admin/projects">项目管理</a>
+                    <span class="at-breadcrumb__sep" aria-hidden="true">/</span>
+                    <span aria-current="page">回收站</span>
+                </nav>
+                <div class="at-head__title-row">
+                    <h1 class="at-title">回收站</h1>
+                    <span class="at-count" id="trashCountBadge">共 {{ projects|length }} 个已删除项目</span>
+                </div>
+                <p class="at-subtitle">查看被删除的项目，可恢复或彻底清除。</p>
+            </div>
+            <div class="at-head__actions">
+                <a href="/admin/projects" class="at-btn at-btn--outline">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                    返回项目管理
+                </a>
+            </div>
+        </header>
+
+        {% if projects %}
+        <section class="at-card" aria-labelledby="trashListTitle">
+            <div class="at-card__head">
+                <div>
+                    <p class="at-eyebrow">已删除项目</p>
+                    <h2 class="at-card__title" id="trashListTitle">
+                        <i class="bi bi-trash3" aria-hidden="true"></i>
+                        回收站清单
+                    </h2>
+                </div>
+                <p class="at-card__hint">恢复后项目回到“项目管理”；彻底删除后不可恢复。</p>
+            </div>
+            <div class="at-table-wrap" role="region" aria-labelledby="trashListTitle" tabindex="0">
+                <table class="at-table">
+                    <caption class="at-sr-only">已删除项目列表，包含项目名称、编制人员、业主单位、合同金额、删除信息，以及查看、恢复、彻底删除操作</caption>
                     <thead>
                         <tr>
-                            <th width="5%">ID</th>
-                            <th width="20%">项目名称</th>
-                            <th width="10%">编制人员</th>
-                            <th width="15%">业主单位</th>
-                            <th width="10%">合同金额(万元)</th>
-                            <th width="12%">删除人</th>
-                            <th width="15%">删除时间</th>
-                            <th width="13%">操作</th>
+                            <th scope="col">ID</th>
+                            <th scope="col">项目名称</th>
+                            <th scope="col">编制人员</th>
+                            <th scope="col">业主单位</th>
+                            <th scope="col">合同金额(万元)</th>
+                            <th scope="col">删除人</th>
+                            <th scope="col">删除时间</th>
+                            <th scope="col">操作</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for p in projects %}
-                        <tr>
-                            <td><span class="badge bg-secondary">{{ p.id }}</span></td>
-                            <td>{{ p.name|truncate(25) }}</td>
-                            <td>{{ p.author|default('-') }}</td>
-                            <td>{{ p.owner|default('-')|truncate(15) }}</td>
-                            <td>{{ p.contract_amount if p.contract_amount else '-' }}</td>
+                        <tr data-trash-row="{{ p.id }}">
+                            <td><span class="at-id">#{{ p.id }}</span></td>
+                            <td><span class="at-name" title="{{ p.name }}">{{ p.name }}</span></td>
+                            <td>{{ p.author|default('—', true) }}</td>
+                            <td>{{ p.owner|default('—', true) }}</td>
+                            <td class="at-amount">{{ p.contract_amount if p.contract_amount else '—' }}</td>
                             <td>
                                 {% if p.deleted_by %}
-                                <span class="badge bg-danger">{{ p.deleted_by }}</span>
+                                <span class="at-deleter">
+                                    <i class="bi bi-person" aria-hidden="true"></i>
+                                    {{ p.deleted_by }}
+                                </span>
                                 {% else %}
-                                <span class="text-muted">未知</span>
+                                <span class="at-muted">未知</span>
                                 {% endif %}
                             </td>
                             <td>
                                 {% if p.deleted_at %}
-                                <span class="deleted-info">
-                                    <i class="bi bi-clock"></i>
+                                <time class="at-time" datetime="{{ p.deleted_at.strftime('%Y-%m-%dT%H:%M') }}">
+                                    <i class="bi bi-clock" aria-hidden="true"></i>
                                     {{ p.deleted_at.strftime('%Y-%m-%d %H:%M') }}
-                                </span>
+                                </time>
                                 {% else %}
-                                <span class="text-muted">-</span>
+                                <span class="at-muted">—</span>
                                 {% endif %}
                             </td>
                             <td>
-                                <div class="btn-group btn-group-sm">
-                                    <a href="/project/detail/{{ p.id }}" class="btn btn-outline-info" title="查看详情">
-                                        <i class="bi bi-eye"></i>
+                                <div class="at-actions">
+                                    <a href="/project/detail/{{ p.id }}" class="at-btn at-btn--outline at-btn--sm"
+                                       aria-label="查看项目 {{ p.name }} 详情">
+                                        <i class="bi bi-eye" aria-hidden="true"></i>
+                                        查看
                                     </a>
-                                    <a href="/admin/projects/restore/{{ p.id }}" class="btn btn-outline-success" title="恢复项目"
-                                       onclick="return confirm('确定恢复项目【{{ p.name }}】吗？');">
-                                        <i class="bi bi-arrow-counterclockwise"></i> 恢复
-                                    </a>
-                                    <a href="/admin/project/delete/{{ p.id }}" class="btn btn-outline-danger" title="彻底删除（不可恢复）"
-                                       onclick="return confirm('⚠️ 确定彻底删除项目【{{ p.name }}】吗？\n\n此操作不可恢复，所有项目数据将被永久清除！');">
-                                        <i class="bi bi-x-octagon"></i>
-                                    </a>
+                                    <form method="get" action="/admin/projects/restore/{{ p.id }}"
+                                          class="at-inline-form js-confirm-form"
+                                          data-confirm="true"
+                                          data-confirm-title="恢复项目"
+                                          data-confirm-text="确定恢复项目【{{ p.name }}】吗？恢复后项目将回到项目管理列表。"
+                                          data-confirm-label="恢复项目"
+                                          data-confirm-cancel="取消"
+                                          data-confirm-danger="false">
+                                        <button type="submit" class="at-btn at-btn--success-ghost at-btn--sm"
+                                                aria-label="恢复项目 {{ p.name }}">
+                                            <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                            恢复
+                                        </button>
+                                    </form>
+                                    <form method="post" action="/admin/project/delete/{{ p.id }}"
+                                          class="at-inline-form js-confirm-form"
+                                          data-confirm="true"
+                                          data-confirm-title="彻底删除项目"
+                                          data-confirm-text="确定彻底删除项目【{{ p.name }}】吗？此操作不可恢复，所有项目数据将被永久清除！"
+                                          data-confirm-label="彻底删除"
+                                          data-confirm-cancel="取消"
+                                          data-confirm-danger="true">
+                                        <button type="submit" class="at-btn at-btn--danger-ghost at-btn--sm"
+                                                aria-label="彻底删除项目 {{ p.name }}，不可恢复">
+                                            <i class="bi bi-x-octagon" aria-hidden="true"></i>
+                                            彻底删除
+                                        </button>
+                                    </form>
                                 </div>
                             </td>
                         </tr>
@@ -91,25 +131,34 @@
                     </tbody>
                 </table>
             </div>
-        </div>
-    </div>
+        </section>
 
-    <div class="alert alert-warning mt-3" style="font-size:0.85rem;">
-        <i class="bi bi-info-circle"></i>
-        <strong>说明：</strong>
-        工程师删除项目时会移入回收站，管理员可随时恢复。点击"彻底删除"将永久清除项目及其所有关联数据（日志、资金记录、附件等），不可恢复。
+        <aside class="at-note" aria-labelledby="trashNoteTitle">
+            <div class="at-note__head">
+                <span class="at-note__icon" aria-hidden="true"><i class="bi bi-info-circle"></i></span>
+                <h2 class="at-note__title" id="trashNoteTitle">说明</h2>
+            </div>
+            <p class="at-note__text">
+                工程师删除项目时会移入回收站，管理员可随时恢复。点击“彻底删除”将永久清除项目及其所有关联数据（日志、资金记录、附件等），不可恢复。
+            </p>
+        </aside>
+        {% else %}
+        <section class="at-card at-empty" aria-labelledby="trashEmptyTitle">
+            <div class="at-empty__inner">
+                <span class="at-empty__icon" aria-hidden="true"><i class="bi bi-trash3"></i></span>
+                <h2 class="at-empty__title" id="trashEmptyTitle">回收站为空</h2>
+                <p class="at-empty__text">当前没有被删除的项目。工程师删除项目后会先移入这里，可在此恢复或彻底清除。</p>
+                <a href="/admin/projects" class="at-btn at-btn--primary">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                    返回项目管理
+                </a>
+            </div>
+        </section>
+        {% endif %}
     </div>
-    {% else %}
-    <div class="card">
-        <div class="card-body text-center py-5">
-            <i class="bi bi-trash3" style="font-size:3rem;color:var(--text-muted);"></i>
-            <h4 class="mt-3 text-muted">回收站为空</h4>
-            <p class="text-muted">当前没有被删除的项目</p>
-            <a href="/admin/projects" class="btn btn-outline-primary mt-2">
-                <i class="bi bi-arrow-left"></i> 返回项目管理
-            </a>
-        </div>
-    </div>
-    {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/admin_trash.js') }}?v=20261223"></script>
 {% endblock %}
