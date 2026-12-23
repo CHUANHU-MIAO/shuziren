@@ -6,11 +6,12 @@
     <title>{% block title %}项目管理系统{% endblock %}</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/ui.css') }}?v=20261223">
     {% block extra_head %}{% endblock %}
 </head>
 <body>
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
     <!-- 顶部导航栏 -->
     <nav class="navbar navbar-expand-lg navbar-dark sticky-top">
         <div class="container">
@@ -18,7 +19,7 @@
                 <i class="bi bi-building"></i> 项目管理系统
                 {% if system_version %}<small class="ms-1" style="font-size:0.6em;opacity:0.7;">{{ system_version }}</small>{% endif %}
             </a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-label="切换导航" aria-controls="navbarNav" aria-expanded="false">
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
@@ -80,8 +81,8 @@
                     {% if current_user.is_authenticated and role != 'visitor' %}
                     <!-- 站内通知（阶段5：REPORT-001 §6.3 影响标记通知入口） -->
                     <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" id="notifBell" onclick="loadNotifications()">
-                            <i class="bi bi-bell"></i><span class="badge bg-danger ms-1 d-none" id="notifBadge"></span>
+                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" id="notifBell" aria-label="通知" aria-haspopup="true" aria-expanded="false" onclick="loadNotifications()">
+                            <i class="bi bi-bell" aria-hidden="true"></i><span class="badge bg-danger ms-1 d-none" id="notifBadge"></span>
                         </a>
                         <ul class="dropdown-menu dropdown-menu-end shadow" style="min-width:320px; max-height:420px; overflow-y:auto;">
                             <li><h6 class="dropdown-header">通知</h6></li>
@@ -107,7 +108,7 @@
     </nav>
 
     <!-- 主内容区域 -->
-    <div class="page-content">
+    <main id="main-content" class="page-content" tabindex="-1">
         {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
         <div class="container mt-3">
@@ -121,16 +122,31 @@
         {% endif %}
         {% endwith %}
         {% block content %}{% endblock %}
-    </div>
+    </main>
 
     <!-- 脚本 -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ url_for('static', filename='js/ui.js') }}?v=20261223"></script>
     <script src="/static/app.js"></script>
     <script>
     // 站内通知（阶段5）：仅登录非访客时 fetch；失败静默不影响页面
     (function () {
         const bell = document.getElementById('notifBell');
         if (!bell) return;
+
+        // 仅允许站内单斜杠路径或页内锚点；优先使用 UI.safeHref，UI 未就绪时本地兜底
+        function safeNotificationHref(value) {
+            if (window.UI && typeof window.UI.safeHref === 'function') {
+                return window.UI.safeHref(value);
+            }
+            if (typeof value !== 'string') return '#';
+            if (/[\u0000-\u001F\u007F]/.test(value)) return '#';
+            if (value.indexOf('\\') !== -1) return '#';
+            if (value.charAt(0) === '/' && value.charAt(1) !== '/') return value;
+            if (value.charAt(0) === '#') return value;
+            return '#';
+        }
+
         window.loadNotifications = async function () {
             try {
                 const resp = await fetch('/api/ai/notifications');
@@ -146,19 +162,31 @@
                 }
                 const list = document.getElementById('notifList');
                 const empty = document.getElementById('notifEmpty');
-                list.innerHTML = '';
+                while (list.firstChild) list.removeChild(list.firstChild);
                 const rows = data.notifications || [];
                 empty.style.display = rows.length ? 'none' : 'block';
                 for (const n of rows.slice(0, 30)) {
                     const li = document.createElement('li');
                     const item = document.createElement('a');
                     item.className = 'dropdown-item small ' + (n.is_read ? 'text-muted' : 'fw-semibold');
-                    item.href = n.link_ref || '#';
-                    item.innerHTML = '<span class="badge bg-secondary me-1">' + n.category + '</span>' + n.title
-                        + '<div class="text-muted" style="font-size:.75rem">' + (n.created_at || '').replace('T', ' ').slice(0, 16) + '</div>';
+                    item.href = safeNotificationHref(n.link_ref);
+
+                    // 分类、标题、时间全部走 DOM API + textContent，不拼接 HTML
+                    const categoryEl = document.createElement('span');
+                    categoryEl.className = 'badge bg-secondary me-1';
+                    categoryEl.textContent = n.category == null ? '' : String(n.category);
+                    item.appendChild(categoryEl);
+                    item.appendChild(document.createTextNode(n.title == null ? '' : String(n.title)));
+
+                    const timeEl = document.createElement('div');
+                    timeEl.className = 'text-muted';
+                    timeEl.style.fontSize = '.75rem';
+                    timeEl.textContent = String(n.created_at || '').replace('T', ' ').slice(0, 16);
+                    item.appendChild(timeEl);
+
                     if (!n.is_read) {
                         item.addEventListener('click', function () {
-                            fetch('/api/ai/notifications/' + n.id + '/read', {method: 'POST'}).catch(function () {});
+                            fetch('/api/ai/notifications/' + encodeURIComponent(String(n.id)) + '/read', {method: 'POST'}).catch(function () {});
                         });
                     }
                     li.appendChild(item);

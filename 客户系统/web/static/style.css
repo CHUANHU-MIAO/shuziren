@@ -40,9 +40,9 @@
     --radius-lg: 14px;
     --radius-xl: 20px;
 
-    --font-display: 'Sora', sans-serif;
-    --font-body: 'DM Sans', sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-display: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-body: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
 
     --transition-fast: 0.15s ease;
     --transition-normal: 0.3s ease;
@@ -429,7 +429,7 @@ table input[type="text"].modified {
 
 /* 计算单元格（不可编辑） */
 .calc-cell {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: var(--font-mono);
     font-weight: 600;
 }
 
@@ -3019,5 +3019,64 @@ a.project-link:hover {
     .estimate-table input {
         font-size: 0.72rem !important;
         padding: 2px 4px !important;
+    }
+}
+
+/* ========================================
+   UI 基础：跳转链接、键盘焦点、阅读辅助与减弱动效（UI-001）
+   ======================================== */
+.skip-link {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 1100;
+    transform: translateY(-200%);
+    padding: 10px 16px;
+    border-radius: 6px;
+    background: #1E3A5F;
+    color: #FFFFFF;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: transform 0.15s ease;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+    transform: translateY(0);
+    color: #FFFFFF;
+    text-decoration: underline;
+    outline: 2px solid #2563EB;
+    outline-offset: 2px;
+}
+
+/* 键盘焦点可见；只加 outline，不覆盖各组件已有的 box-shadow 逻辑 */
+:focus-visible {
+    outline: 2px solid #2563EB;
+    outline-offset: 2px;
+}
+
+/* 仅供读屏软件读取的辅助文本 */
+.ui-sr-only {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+}
+
+/* 用户要求减弱动效时，关闭动画与平滑滚动，仅保留必要的即时状态变化 */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }

@@ -1,0 +1,412 @@
+/* ========================================
+   共享 UI 基础样式（UI-001）
+   令牌独立于旧主题变量，供 F1 工作台 / 报告工作区 / 全站新组件复用
+   ======================================== */
+:root {
+    --ui-color-primary: #1E3A5F;
+    --ui-color-primary-hover: #16304F;
+    --ui-color-focus: #2563EB;
+    --ui-color-danger: #DC2626;
+    --ui-color-danger-text: #B91C1C;
+    --ui-color-warning: #B45309;
+    --ui-color-success: #047857;
+    --ui-color-success-accent: #059669;
+    --ui-color-bg: #F8FAFC;
+    --ui-color-surface: #FFFFFF;
+    --ui-color-text: #0F172A;
+    --ui-color-muted: #475569;
+    --ui-color-border: #E4E7EB;
+    --ui-color-hover: #F1F5F9;
+
+    --ui-font-sans: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --ui-font-mono: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+
+    --ui-radius-sm: 6px;
+    --ui-radius-md: 8px;
+    --ui-radius-lg: 10px;
+
+    --ui-shadow-toast: 0 8px 24px rgba(15, 23, 42, 0.12);
+    --ui-shadow-dialog: 0 20px 48px rgba(15, 23, 42, 0.22);
+
+    --ui-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ui-duration-fast: 140ms;
+    --ui-duration-base: 180ms;
+
+    /* 高于 Bootstrap 导航（1030）、下拉（1000）、模态（1055）等 */
+    --ui-z-toast: 1090;
+    --ui-z-skip-link: 1100;
+}
+
+.ui-toast-region,
+.ui-toast-region *,
+.ui-dialog,
+.ui-dialog *,
+.ui-btn,
+.ui-spinner {
+    box-sizing: border-box;
+}
+
+/* ========================================
+   轻提示 Toast
+   ======================================== */
+.ui-toast-region {
+    position: fixed;
+    top: 76px; /* 导航栏高度以下 */
+    right: 16px;
+    z-index: var(--ui-z-toast);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    width: min(380px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+    pointer-events: none;
+}
+
+.ui-toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 12px 10px 12px 14px;
+    background: var(--ui-color-surface);
+    color: var(--ui-color-text);
+    border: 1px solid var(--ui-color-border);
+    border-left: 4px solid var(--ui-color-primary);
+    border-radius: var(--ui-radius-md);
+    box-shadow: var(--ui-shadow-toast);
+    font-family: var(--ui-font-sans);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.55;
+    text-align: left;
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity var(--ui-duration-base) var(--ui-ease-out),
+                transform var(--ui-duration-base) var(--ui-ease-out);
+}
+
+@starting-style {
+    .ui-toast {
+        opacity: 0;
+        transform: translateY(-6px);
+    }
+}
+
+.ui-toast--leaving {
+    opacity: 0;
+    transform: translateY(-6px);
+    transition-duration: var(--ui-duration-fast);
+}
+
+.ui-toast__icon {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    font-size: 17px;
+    line-height: 1.3;
+}
+
+.ui-toast__message {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.ui-toast__close {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    margin: -4px -2px -4px 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius-sm);
+    background: transparent;
+    color: var(--ui-color-muted);
+    font: 400 20px/1 var(--ui-font-sans);
+    cursor: pointer;
+    transition: background-color var(--ui-duration-fast) ease,
+                color var(--ui-duration-fast) ease;
+}
+
+.ui-toast__close:hover {
+    background: var(--ui-color-hover);
+    color: var(--ui-color-text);
+}
+
+.ui-toast__close:focus-visible {
+    outline: 2px solid var(--ui-color-focus);
+    outline-offset: 2px;
+}
+
+.ui-toast--success {
+    border-left-color: var(--ui-color-success-accent);
+}
+.ui-toast--success .ui-toast__icon {
+    color: var(--ui-color-success);
+}
+
+.ui-toast--info {
+    border-left-color: var(--ui-color-focus);
+}
+.ui-toast--info .ui-toast__icon {
+    color: var(--ui-color-focus);
+}
+
+.ui-toast--warning {
+    border-left-color: var(--ui-color-warning);
+}
+.ui-toast--warning .ui-toast__icon {
+    color: var(--ui-color-warning);
+}
+
+.ui-toast--error {
+    border-left-color: var(--ui-color-danger);
+}
+.ui-toast--error .ui-toast__icon {
+    color: var(--ui-color-danger-text);
+}
+
+@media (max-width: 480px) {
+    .ui-toast-region {
+        top: 68px;
+        left: 12px;
+        right: 12px;
+        width: auto;
+        max-width: none;
+    }
+}
+
+/* ========================================
+   确认对话框（原生 <dialog>，顶层显示）
+   ======================================== */
+.ui-dialog {
+    width: min(440px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 48px);
+    margin: auto;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius-lg);
+    background: transparent;
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    overflow: visible;
+}
+
+.ui-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.48);
+}
+
+.ui-dialog__panel {
+    max-height: calc(100vh - 48px);
+    overflow: auto;
+    padding: 22px 22px 18px;
+    background: var(--ui-color-surface);
+    color: var(--ui-color-text);
+    border: 1px solid var(--ui-color-border);
+    border-radius: var(--ui-radius-lg);
+    box-shadow: var(--ui-shadow-dialog);
+    text-align: left;
+    animation: ui-dialog-in var(--ui-duration-base) var(--ui-ease-out);
+}
+
+@keyframes ui-dialog-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px) scale(0.98);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.ui-dialog__title {
+    margin: 0 0 8px;
+    padding: 0;
+    color: var(--ui-color-text);
+    font-family: var(--ui-font-sans);
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+}
+
+.ui-dialog__title:last-child {
+    margin-bottom: 0;
+}
+
+.ui-dialog__message {
+    margin: 0;
+    padding: 0;
+    color: var(--ui-color-muted);
+    font-family: var(--ui-font-sans);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.ui-dialog__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 20px;
+}
+
+.ui-dialog__actions .ui-btn {
+    flex: 0 0 auto;
+}
+
+@media (max-width: 480px) {
+    .ui-dialog__panel {
+        padding: 20px 18px 16px;
+    }
+
+    .ui-dialog__actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .ui-dialog__actions .ui-btn {
+        flex: 1 1 auto;
+        width: 100%;
+        min-height: 44px;
+    }
+}
+
+/* ========================================
+   按钮与忙碌态（UI.busy 可作用于任意按钮，不要求 .ui-btn）
+   ======================================== */
+.ui-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 8px 16px;
+    border: 1px solid transparent;
+    border-radius: var(--ui-radius-sm);
+    font-family: var(--ui-font-sans);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.4;
+    text-decoration: none;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color var(--ui-duration-fast) ease,
+                border-color var(--ui-duration-fast) ease,
+                color var(--ui-duration-fast) ease,
+                transform var(--ui-duration-fast) var(--ui-ease-out);
+}
+
+.ui-btn:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+.ui-btn:focus-visible {
+    outline: 2px solid var(--ui-color-focus);
+    outline-offset: 2px;
+}
+
+.ui-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.ui-btn--primary {
+    background: var(--ui-color-primary);
+    border-color: var(--ui-color-primary);
+    color: #FFFFFF;
+}
+
+.ui-btn--primary:hover:not(:disabled) {
+    background: var(--ui-color-primary-hover);
+    border-color: var(--ui-color-primary-hover);
+}
+
+.ui-btn--secondary {
+    background: var(--ui-color-surface);
+    border-color: var(--ui-color-border);
+    color: var(--ui-color-text);
+}
+
+.ui-btn--secondary:hover:not(:disabled) {
+    background: var(--ui-color-bg);
+    border-color: #CBD5E1;
+}
+
+.ui-btn--danger {
+    background: var(--ui-color-danger);
+    border-color: var(--ui-color-danger);
+    color: #FFFFFF;
+}
+
+.ui-btn--danger:hover:not(:disabled) {
+    background: var(--ui-color-danger-text);
+    border-color: var(--ui-color-danger-text);
+}
+
+/* UI.busy 注入的旋转指示器：旁边始终有“处理中…”文字，不依赖动画传达状态 */
+.ui-spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 0.45em;
+    vertical-align: -0.15em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: ui-spin 0.7s linear infinite;
+    flex: 0 0 auto;
+}
+
+.ui-btn .ui-spinner {
+    margin-right: 0;
+}
+
+.ui-busy__label {
+    vertical-align: middle;
+}
+
+@keyframes ui-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* ========================================
+   减弱动效：去掉位移/旋转/过渡，功能与文字提示不受影响
+   ======================================== */
+@media (prefers-reduced-motion: reduce) {
+    .ui-toast,
+    .ui-toast__close,
+    .ui-dialog__panel,
+    .ui-btn {
+        animation: none !important;
+        transition: none !important;
+    }
+
+    .ui-toast--leaving {
+        display: none;
+    }
+
+    .ui-spinner {
+        animation: none !important;
+    }
+
+    .ui-btn:active:not(:disabled) {
+        transform: none;
+    }
+}
