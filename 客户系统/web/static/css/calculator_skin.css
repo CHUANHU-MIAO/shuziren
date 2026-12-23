@@ -1,0 +1,1731 @@
+/* ============================================================
+   专业计算 / 财务选择页面皮肤（UI-001）
+   - 作用域：仅 .calc-page 及其后代，不影响其它页面。
+   - 仅做视觉覆盖：不改变任何计算脚本、表单字段或业务结构。
+   - 色板：主色 #1E3A5F、辅助 #2563EB、成功 #047857、
+     提醒 #B45309、危险 #B91C1C、底 #F8FAFC、文字 #0F172A / #475569、
+     边框 #E4E7EB；字体继承系统中文字体栈。
+   ============================================================ */
+
+/* ---------- 1. 令牌与基础 ---------- */
+.calc-page {
+    --calc-primary: #1E3A5F;
+    --calc-primary-dark: #16304F;
+    --calc-secondary: #2563EB;
+    --calc-focus: #2563EB;
+    --calc-success: #047857;
+    --calc-success-strong: #065F46;
+    --calc-success-bg: #ECFDF5;
+    --calc-success-border: #A7F3D0;
+    --calc-warning: #B45309;
+    --calc-warning-strong: #78350F;
+    --calc-warning-bg: #FEF3C7;
+    --calc-danger: #B91C1C;
+    --calc-danger-strong: #991B1B;
+    --calc-danger-bg: #FEF2F2;
+    --calc-bg: #F8FAFC;
+    --calc-surface: #FFFFFF;
+    --calc-text: #0F172A;
+    --calc-text-secondary: #334155;
+    --calc-muted: #475569;
+    --calc-border: #E4E7EB;
+    --calc-border-strong: #CBD5E1;
+    --calc-thead-bg: #EEF2F6;
+    --calc-info-bg: #EFF6FF;
+    --calc-info-border: #BFDBFE;
+    --calc-font-sans: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --calc-font-mono: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+
+    /* 覆盖旧自定义变量：只作用于 .calc-page 后代，
+       让仍引用旧变量的内联样式与少量脚本输出统一到 UI-001 色板 */
+    --accent-primary: #1E3A5F;
+    --accent-primary-dim: rgba(30, 58, 95, 0.08);
+    --accent-blue: #2563EB;
+    --accent-blue-dim: rgba(37, 99, 235, 0.08);
+    --accent-amber: #B45309;
+    --accent-amber-dim: #FEF3C7;
+    --accent-coral: #B91C1C;
+    --accent-coral-dim: rgba(185, 28, 28, 0.08);
+    --accent-lavender: #475569;
+    --accent-lavender-dim: rgba(71, 85, 105, 0.08);
+    --bg-primary: #F8FAFC;
+    --bg-secondary: #FFFFFF;
+    --bg-card: #FFFFFF;
+    --bg-card-hover: #FFFFFF;
+    --bg-input: #FFFFFF;
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #475569;
+    --border-color: #E4E7EB;
+    --border-light: #EEF2F6;
+    --border-accent: #BFDBFE;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 8px;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --shadow-md: 0 2px 8px rgba(15, 23, 42, 0.06);
+    --shadow-glow: none;
+    --font-body: var(--calc-font-sans);
+    --font-display: var(--calc-font-sans);
+    --font-mono: var(--calc-font-mono);
+    --transition-fast: 120ms ease;
+    --transition-normal: 160ms ease;
+
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 15px;
+    line-height: 1.55;
+    background-color: transparent;
+    -webkit-font-smoothing: antialiased;
+}
+
+.calc-page.container {
+    width: 100%;
+    max-width: 1440px;
+    padding-left: 24px;
+    padding-right: 24px;
+}
+
+.calc-page h5,
+.calc-page h6 {
+    color: var(--calc-primary);
+    font-family: var(--calc-font-sans);
+    font-weight: 700;
+}
+
+.calc-page h6 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+}
+
+.calc-page .text-muted {
+    color: var(--calc-muted) !important;
+}
+
+.calc-page .text-primary {
+    color: var(--calc-primary) !important;
+}
+
+.calc-page .alert {
+    padding: 10px 44px 10px 14px;
+    margin-bottom: 14px;
+    border: 1px solid var(--calc-info-border);
+    border-radius: 8px;
+    background-color: var(--calc-info-bg);
+    color: var(--calc-primary);
+    font-size: 0.875rem;
+    line-height: 1.55;
+}
+
+.calc-page .alert-info {
+    background-color: var(--calc-info-bg);
+    border-color: var(--calc-info-border);
+    color: var(--calc-primary);
+}
+
+.calc-page .alert-success {
+    background-color: var(--calc-success-bg);
+    border-color: var(--calc-success-border);
+    color: var(--calc-success-strong);
+}
+
+.calc-page .alert-warning {
+    background-color: #FFFBEB;
+    border-color: #FDE68A;
+    color: var(--calc-warning-strong);
+}
+
+.calc-page .alert-danger {
+    background-color: var(--calc-danger-bg);
+    border-color: #FECACA;
+    color: var(--calc-danger-strong);
+}
+
+/* ---------- 2. 页头与信息卡 ---------- */
+.calc-page .info-card {
+    margin-bottom: 20px;
+    overflow: hidden;
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.03);
+    transition: none;
+}
+
+.calc-page .info-card:hover {
+    background-color: var(--calc-surface);
+    border-color: var(--calc-border);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.03);
+}
+
+.calc-page .info-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 14px 20px;
+    background-color: var(--calc-bg);
+    border-bottom: 1px solid var(--calc-border);
+    color: var(--calc-primary);
+    font-family: var(--calc-font-sans);
+    font-size: 1.0625rem;
+    font-weight: 700;
+    line-height: 1.45;
+    letter-spacing: 0.01em;
+}
+
+.calc-page .info-header > i {
+    color: var(--calc-primary);
+    font-size: 1.15em;
+    line-height: 1;
+}
+
+.calc-page .info-header > small {
+    min-width: 0;
+    margin-left: 0 !important;
+    color: var(--calc-muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.calc-page .info-header > .float-end {
+    float: none !important;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    max-width: 100%;
+    margin-left: auto;
+}
+
+.calc-page .info-body {
+    padding: 18px 20px 20px;
+}
+
+/* ---------- 3. 按钮与工具栏 ---------- */
+.calc-page .btn {
+    --bs-btn-focus-box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 7px 14px;
+    border-radius: 6px;
+    background-image: none;
+    box-shadow: none;
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: center;
+    text-decoration: none;
+    white-space: nowrap;
+    transform: none;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.calc-page .btn::after {
+    display: none !important;
+    content: none !important;
+}
+
+.calc-page .btn > .bi {
+    font-size: 1em;
+    line-height: 1;
+}
+
+.calc-page .btn-sm {
+    gap: 4px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 0.8125rem;
+}
+
+.calc-page .btn-sm > .bi {
+    font-size: 0.95em;
+}
+
+.calc-page .btn-lg {
+    min-height: 48px;
+    padding: 12px 22px;
+    border-radius: 8px;
+    font-size: 1rem;
+}
+
+.calc-page .btn-primary {
+    color: #FFFFFF;
+    background-color: var(--calc-primary);
+    border: 1px solid var(--calc-primary);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.calc-page .btn-primary:hover {
+    color: #FFFFFF;
+    background-color: var(--calc-primary-dark);
+    border-color: var(--calc-primary-dark);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+    transform: none;
+}
+
+.calc-page .btn-primary:active {
+    color: #FFFFFF;
+    background-color: #122843;
+    border-color: #122843;
+    box-shadow: none;
+    transform: none;
+}
+
+.calc-page .btn-success {
+    color: #FFFFFF;
+    background-color: var(--calc-success);
+    border: 1px solid var(--calc-success);
+    box-shadow: 0 1px 2px rgba(4, 120, 87, 0.18);
+}
+
+.calc-page .btn-success:hover {
+    color: #FFFFFF;
+    background-color: var(--calc-success-strong);
+    border-color: var(--calc-success-strong);
+    box-shadow: none;
+    transform: none;
+}
+
+.calc-page .btn-success:active {
+    color: #FFFFFF;
+    background-color: #064E3B;
+    border-color: #064E3B;
+    box-shadow: none;
+    transform: none;
+}
+
+.calc-page .btn-danger {
+    color: #FFFFFF;
+    background-color: var(--calc-danger);
+    border: 1px solid var(--calc-danger);
+    box-shadow: none;
+}
+
+.calc-page .btn-danger:hover {
+    color: #FFFFFF;
+    background-color: var(--calc-danger-strong);
+    border-color: var(--calc-danger-strong);
+    box-shadow: none;
+    transform: none;
+}
+
+.calc-page .btn-danger:active {
+    color: #FFFFFF;
+    background-color: #7F1D1D;
+    border-color: #7F1D1D;
+}
+
+.calc-page .btn-warning {
+    color: #FFFFFF;
+    background-color: var(--calc-warning);
+    border: 1px solid var(--calc-warning);
+    box-shadow: none;
+}
+
+.calc-page .btn-warning:hover {
+    color: #FFFFFF;
+    background-color: #92400E;
+    border-color: #92400E;
+    box-shadow: none;
+    transform: none;
+}
+
+.calc-page .btn-secondary {
+    color: var(--calc-text-secondary);
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-border-strong);
+    box-shadow: none;
+}
+
+.calc-page .btn-secondary:hover {
+    color: var(--calc-text);
+    background-color: #F1F5F9;
+    border-color: #94A3B8;
+    box-shadow: none;
+    transform: none;
+}
+
+.calc-page .btn-outline-primary {
+    color: var(--calc-primary);
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-primary);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-primary:hover {
+    color: var(--calc-primary);
+    background-color: #EFF6FF;
+    border-color: var(--calc-primary);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-success {
+    color: var(--calc-success);
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-success);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-success:hover {
+    color: var(--calc-success-strong);
+    background-color: var(--calc-success-bg);
+    border-color: var(--calc-success);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-warning {
+    color: var(--calc-warning);
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-warning);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-warning:hover {
+    color: var(--calc-warning-strong);
+    background-color: #FFFBEB;
+    border-color: var(--calc-warning);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-danger {
+    color: var(--calc-danger);
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-danger);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-danger:hover {
+    color: var(--calc-danger-strong);
+    background-color: var(--calc-danger-bg);
+    border-color: var(--calc-danger);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-secondary {
+    color: var(--calc-muted);
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-border-strong);
+    box-shadow: none;
+}
+
+.calc-page .btn-outline-secondary:hover {
+    color: var(--calc-text);
+    background-color: #F1F5F9;
+    border-color: #94A3B8;
+    box-shadow: none;
+}
+
+.calc-page .btn:disabled,
+.calc-page .btn.disabled {
+    opacity: 0.55;
+    box-shadow: none;
+    transform: none;
+    cursor: not-allowed;
+}
+
+.calc-page .btn:focus-visible {
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18);
+}
+
+/* ---------- 4. 表单控件 ---------- */
+.calc-page .form-control,
+.calc-page .form-select {
+    min-height: 38px;
+    padding: 8px 11px;
+    border: 1px solid var(--calc-border-strong);
+    border-radius: 6px;
+    background-color: var(--calc-surface);
+    box-shadow: none;
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.calc-page .form-control {
+    background-image: none !important;
+}
+
+.calc-page .form-select {
+    padding-right: 34px;
+}
+
+.calc-page .form-control::placeholder {
+    color: var(--calc-muted);
+    opacity: 1;
+}
+
+.calc-page .form-select option {
+    background-color: var(--calc-surface);
+    color: var(--calc-text);
+}
+
+.calc-page .form-control:hover,
+.calc-page .form-select:hover {
+    border-color: #94A3B8;
+}
+
+.calc-page .form-control:focus,
+.calc-page .form-select:focus {
+    background-color: var(--calc-surface);
+    border-color: var(--calc-focus);
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 0;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+    color: var(--calc-text);
+}
+
+.calc-page .form-control-sm {
+    min-height: 32px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    font-size: 0.8125rem;
+}
+
+.calc-page .form-select-sm {
+    min-height: 32px;
+    padding: 5px 30px 5px 9px;
+    border-radius: 5px;
+    font-size: 0.8125rem;
+}
+
+.calc-page .form-control[readonly],
+.calc-page .form-control:disabled,
+.calc-page .form-select:disabled {
+    background-color: var(--calc-bg) !important;
+    border-color: var(--calc-border);
+    box-shadow: none;
+    color: var(--calc-text-secondary);
+}
+
+.calc-page .form-label {
+    margin-bottom: 4px;
+    color: var(--calc-text-secondary);
+    font-family: var(--calc-font-sans);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.calc-page .form-text {
+    color: var(--calc-muted);
+    font-size: 0.8125rem;
+}
+
+.calc-page input[type="checkbox"] {
+    accent-color: var(--calc-primary);
+}
+
+.calc-page .form-check-input {
+    border-color: #94A3B8;
+}
+
+.calc-page .form-check-input:checked {
+    background-color: var(--calc-primary);
+    border-color: var(--calc-primary);
+}
+
+.calc-page .form-check-input:focus {
+    border-color: var(--calc-focus);
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+.calc-page .form-check-label {
+    color: var(--calc-text-secondary);
+}
+
+/* ---------- 5. 横向滚动容器 ---------- */
+.calc-page .overflow-x-auto,
+.calc-page .table-responsive {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: #CBD5E1 transparent;
+}
+
+.calc-page .overflow-x-auto {
+    position: relative;
+}
+
+.calc-page .table-responsive {
+    border-radius: 0;
+}
+
+.calc-page .table-responsive::after {
+    display: none !important;
+    content: none !important;
+}
+
+/* ---------- 6. 表格通用：表头、单元格、选中与悬停 ---------- */
+.calc-page .estimate-table,
+.calc-page .finance-table,
+.calc-page .energy-table,
+.calc-page .electricity-table {
+    width: 100%;
+    border-collapse: collapse;
+    background-color: var(--calc-surface);
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.84rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+}
+
+.calc-page .estimate-table thead th,
+.calc-page .finance-table thead th,
+.calc-page .energy-table thead th,
+.calc-page .electricity-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 8px 10px;
+    border: 1px solid var(--calc-border);
+    background: var(--calc-thead-bg);
+    box-shadow: inset 0 -1px 0 var(--calc-border-strong);
+    color: var(--calc-primary);
+    font-family: var(--calc-font-sans);
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: 0.01em;
+    text-align: center;
+    text-transform: none;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.calc-page .estimate-table td,
+.calc-page .finance-table td,
+.calc-page .energy-table td,
+.calc-page .electricity-table td {
+    padding: 6px 9px;
+    border: 1px solid var(--calc-border);
+    color: var(--calc-text);
+    font-size: 0.84rem;
+    line-height: 1.5;
+    text-align: center;
+    vertical-align: middle;
+}
+
+.calc-page .estimate-table tbody tr:hover,
+.calc-page .finance-table tbody tr:hover,
+.calc-page .energy-table tbody tr:hover,
+.calc-page .electricity-table tbody tr:hover {
+    background-color: var(--calc-bg);
+}
+
+/* ---------- 7. 投资估算表 ---------- */
+.calc-page .estimate-table {
+    min-width: 1080px;
+}
+
+.calc-page .estimate-table thead th {
+    padding: 8px;
+}
+
+.calc-page .estimate-table td {
+    padding: 6px 7px;
+    font-size: 0.82rem;
+    white-space: nowrap;
+}
+
+.calc-page .estimate-table tr.subtotal-row {
+    background: #F1F5F9 !important;
+    border-left: 0;
+    color: var(--calc-text);
+    font-weight: 600;
+}
+
+.calc-page .estimate-table tr.subtotal-row > td {
+    color: var(--calc-text);
+    font-weight: 600;
+}
+
+.calc-page .estimate-table tr.total-row {
+    background: #EAF1F8 !important;
+    border-left: 0;
+    color: var(--calc-primary);
+    font-weight: 700;
+}
+
+.calc-page .estimate-table tr.total-row > td {
+    border-top-color: var(--calc-border-strong);
+    color: var(--calc-primary);
+    font-weight: 700;
+}
+
+.calc-page .estimate-table tbody tr:hover td:first-child {
+    box-shadow: none;
+}
+
+.calc-page .estimate-table .total-cell {
+    color: var(--calc-text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.calc-page .estimate-table .input-unit-wrapper {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.calc-page .estimate-table .unit-text {
+    color: var(--calc-muted);
+    font-size: 0.78rem;
+}
+
+.calc-page .estimate-table .form-control-sm {
+    width: 100%;
+    max-width: 120px;
+    min-height: 32px;
+    padding: 4px 7px;
+    font-size: 0.8125rem;
+}
+
+.calc-page .estimate-table .item-name-input {
+    min-width: 108px;
+    font-weight: 500;
+    text-align: left;
+}
+
+.calc-page .estimate-table .billing-basis-input {
+    max-width: 170px;
+}
+
+.calc-page .estimate-table .cost-input {
+    max-width: 110px;
+}
+
+.calc-page .estimate-table .quantity-input,
+.calc-page .estimate-table .index-input {
+    max-width: 96px;
+}
+
+.calc-page .estimate-table .calc-rate-input,
+.calc-page .estimate-table .discount-rate-input {
+    max-width: 76px;
+}
+
+/* 表格内删除按钮：白底红字红边，保持醒目但不喧宾夺主 */
+.calc-page .estimate-table .delete-row,
+.calc-page .finance-table .btn-remove-rev,
+.calc-page .finance-table .btn-remove-cost {
+    color: var(--calc-danger);
+    background-color: var(--calc-surface);
+    border: 1px solid #FCA5A5;
+    box-shadow: none;
+}
+
+.calc-page .estimate-table .delete-row:hover,
+.calc-page .finance-table .btn-remove-rev:hover,
+.calc-page .finance-table .btn-remove-cost:hover {
+    color: var(--calc-danger-strong);
+    background-color: var(--calc-danger-bg);
+    border-color: #F87171;
+    box-shadow: none;
+}
+
+/* ---------- 8. 财务测算：选项卡、提示、徽标、债务卡 ---------- */
+.calc-page .finance-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 4px;
+    margin-bottom: 16px !important;
+    border-bottom: 1px solid var(--calc-border);
+}
+
+.calc-page .finance-tabs .nav-item {
+    margin-bottom: -1px;
+}
+
+.calc-page .finance-tabs .nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 8px 12px;
+    border: 1px solid transparent;
+    border-bottom: 2px solid transparent;
+    border-radius: 6px 6px 0 0;
+    background-color: transparent;
+    color: var(--calc-muted);
+    font-family: var(--calc-font-sans);
+    font-size: 0.85rem;
+    font-weight: 500;
+    line-height: 1.4;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.calc-page .finance-tabs .nav-link:hover {
+    color: var(--calc-primary);
+    background-color: var(--calc-bg);
+    border-color: transparent;
+    border-bottom-color: var(--calc-border-strong);
+}
+
+.calc-page .finance-tabs .nav-link.active {
+    color: var(--calc-primary);
+    background-color: var(--calc-surface);
+    border-color: transparent;
+    border-bottom: 2px solid var(--calc-primary);
+    font-weight: 700;
+}
+
+.calc-page .finance-tabs .nav-link:focus-visible {
+    outline: 2px solid var(--calc-focus);
+    outline-offset: -2px;
+}
+
+.calc-page .guide-tip {
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    border: 1px solid #DBEAFE;
+    border-left: 4px solid var(--calc-primary);
+    border-radius: 6px;
+    background-color: var(--calc-info-bg);
+    color: var(--calc-primary);
+    font-size: 0.85rem;
+    line-height: 1.55;
+}
+
+.calc-page .guide-tip .bi {
+    margin-right: 4px;
+    color: var(--calc-primary);
+}
+
+.calc-page .generated-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background-color: #E0ECF7;
+    color: var(--calc-primary);
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1.5;
+    vertical-align: middle;
+}
+
+.calc-page .tab-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    border: 1px solid #EEF2F6;
+    border-radius: 6px;
+    background-color: var(--calc-bg);
+}
+
+.calc-page .tab-toolbar > div {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.calc-page .tab-toolbar .ms-auto {
+    flex-wrap: wrap !important;
+    row-gap: 6px;
+}
+
+.calc-page .tab-toolbar .btn {
+    font-size: 0.8125rem;
+}
+
+.calc-page .debt-card {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    margin: 0 8px 8px 0;
+    padding: 6px 12px;
+    border: 1px solid var(--calc-border);
+    border-radius: 6px;
+    background-color: var(--calc-bg);
+    color: var(--calc-text);
+    font-size: 0.82rem;
+}
+
+.calc-page .debt-card .debt-name {
+    color: var(--calc-primary);
+    font-weight: 600;
+}
+
+.calc-page .debt-card .debt-info {
+    color: var(--calc-muted);
+}
+
+.calc-page .debt-card .btn-close-sm {
+    min-width: 28px;
+    min-height: 28px;
+    margin-left: 4px;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--calc-danger);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.calc-page .debt-card .btn-close-sm:hover {
+    background-color: var(--calc-danger-bg);
+    color: var(--calc-danger-strong);
+}
+
+/* ---------- 9. 财务测算表 ---------- */
+.calc-page .finance-table thead th {
+    padding: 8px 10px;
+    font-size: 0.8rem;
+}
+
+.calc-page .finance-table td {
+    padding: 6px 9px;
+    font-size: 0.82rem;
+}
+
+.calc-page .finance-table .text-start {
+    text-align: left !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.calc-page .finance-table .text-end {
+    text-align: right !important;
+}
+
+.calc-page .finance-table tr.subtotal-row {
+    background: #F1F5F9 !important;
+    border-left: 0;
+    color: var(--calc-text);
+    font-weight: 600;
+}
+
+.calc-page .finance-table tr.subtotal-row > td {
+    color: var(--calc-text);
+    font-weight: 600;
+}
+
+.calc-page .finance-table tr.total-row {
+    background: var(--calc-success-bg) !important;
+    border-left: 0;
+    color: var(--calc-success-strong);
+    font-weight: 700;
+}
+
+.calc-page .finance-table tr.total-row > td {
+    border-top-color: var(--calc-success-border);
+    color: var(--calc-success-strong);
+    font-weight: 700;
+}
+
+.calc-page .finance-table .pct-cell {
+    color: var(--calc-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.calc-page .finance-table .form-control-sm {
+    min-height: 32px;
+    padding: 4px 7px;
+    font-size: 0.8125rem;
+}
+
+.calc-page .sensitivity-table .positive {
+    color: var(--calc-success);
+    font-weight: 600;
+}
+
+.calc-page .sensitivity-table .negative {
+    color: var(--calc-danger);
+    font-weight: 600;
+}
+
+.calc-page .sensitivity-table .base {
+    color: var(--calc-primary);
+    font-weight: 700;
+}
+
+/* ---------- 10. 能耗估算页 ---------- */
+.calc-page.calc-energy > .d-flex.justify-content-between {
+    padding: 14px 20px;
+    border: 1px solid var(--calc-border);
+    border-radius: 8px;
+    background-color: var(--calc-surface);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.calc-page.calc-energy > .d-flex.justify-content-between h4 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+    color: var(--calc-primary);
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.calc-page.calc-energy > .d-flex.justify-content-between small {
+    color: var(--calc-muted);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+}
+
+.calc-page .global-eq-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    margin-bottom: 14px;
+    padding: 10px 16px;
+    border: 1px solid var(--calc-info-border);
+    border-radius: 8px;
+    background-color: var(--calc-info-bg);
+    color: var(--calc-text);
+    font-size: 0.875rem;
+}
+
+.calc-page .global-eq-control .fw-bold {
+    color: var(--calc-primary);
+}
+
+.calc-page .global-eq-control .text-muted {
+    color: var(--calc-muted) !important;
+}
+
+.calc-page #globalElecValCoef {
+    width: 100px;
+    min-height: 34px;
+    padding: 5px 8px !important;
+    border: 1px solid var(--calc-border-strong) !important;
+    border-radius: 6px !important;
+    background-color: var(--calc-surface) !important;
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.875rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.calc-page .card {
+    overflow: hidden;
+    border: 1px solid var(--calc-border);
+    border-radius: 8px;
+    background-color: var(--calc-surface);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    transition: none;
+}
+
+.calc-page .card:hover {
+    background-color: var(--calc-surface);
+    border-color: var(--calc-border);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    transform: none;
+}
+
+.calc-page .card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 16px;
+    background-color: var(--calc-bg);
+    border-bottom: 1px solid var(--calc-border);
+    color: var(--calc-primary);
+    font-family: var(--calc-font-sans);
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.calc-page .card-header > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.calc-page .card-body {
+    padding: 16px;
+    color: var(--calc-text);
+}
+
+.calc-page .card-body.p-0 {
+    padding: 0 !important;
+}
+
+.calc-page .card-footer {
+    padding: 10px 16px;
+    border-top: 1px solid #EEF2F6;
+    background-color: var(--calc-bg);
+    color: var(--calc-muted);
+    font-size: 0.8125rem;
+}
+
+/* 参数卡（留给使用该结构的能耗子视图） */
+.calc-page .param-card {
+    margin-bottom: 16px;
+    padding: 16px;
+    border: 1px solid var(--calc-border);
+    border-radius: 8px;
+    background-color: var(--calc-bg);
+}
+
+.calc-page .param-card .param-label {
+    margin-bottom: 4px;
+    color: var(--calc-muted);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.calc-page .param-card .param-input {
+    width: 100%;
+    min-height: 38px;
+    padding: 8px 10px;
+    border: 1px solid var(--calc-border-strong);
+    border-radius: 6px;
+    background-color: var(--calc-surface);
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.875rem;
+}
+
+.calc-page .param-card .param-input:focus {
+    border-color: var(--calc-focus);
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 0;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+.calc-page .chart-container {
+    margin-bottom: 0;
+    padding: 10px 10px 4px;
+    border: 1px solid #EEF2F6;
+    border-radius: 6px;
+    background-color: var(--calc-surface);
+}
+
+.calc-page .save-indicator {
+    color: var(--calc-muted);
+    font-size: 0.82rem;
+    font-weight: 500;
+}
+
+.calc-page .save-indicator.saved {
+    color: var(--calc-success);
+    font-weight: 600;
+}
+
+.calc-page .collapse-toggle {
+    border-radius: 4px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.calc-page .collapse-toggle:hover {
+    opacity: 1;
+    color: var(--calc-primary);
+}
+
+.calc-page .scheme-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background-color: var(--calc-primary);
+    color: #FFFFFF;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.5;
+    vertical-align: middle;
+}
+
+.calc-page .badge-pass,
+.calc-page .badge-fail {
+    display: inline-block;
+    padding: 2px 10px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.5;
+    vertical-align: middle;
+}
+
+.calc-page .badge-pass {
+    background-color: var(--calc-success-bg);
+    border-color: var(--calc-success-border);
+    color: var(--calc-success-strong);
+}
+
+.calc-page .badge-fail {
+    background-color: var(--calc-danger-bg);
+    border-color: #FECACA;
+    color: var(--calc-danger-strong);
+}
+
+/* 能耗页内联参数条（建筑面积 / 年产值 / 产品产量 / 单位） */
+.calc-page .card-body.p-0 > div[style*="background:#f8f9fa"] {
+    gap: 8px 14px !important;
+    padding: 10px 14px !important;
+    border-bottom: 1px solid var(--calc-border) !important;
+    background-color: var(--calc-bg) !important;
+    color: var(--calc-text-secondary);
+    font-size: 0.84rem !important;
+}
+
+.calc-page #paramBuildingArea,
+.calc-page #paramAnnualOutput,
+.calc-page #paramProductQty,
+.calc-page #paramProductUnit {
+    min-height: 32px;
+    padding: 4px 6px !important;
+    border: 1px solid var(--calc-border-strong) !important;
+    border-radius: 5px !important;
+    background-color: var(--calc-surface) !important;
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.8125rem;
+}
+
+.calc-page #paramBuildingArea:focus,
+.calc-page #paramAnnualOutput:focus,
+.calc-page #paramProductQty:focus,
+.calc-page #paramProductUnit:focus,
+.calc-page #globalElecValCoef:focus {
+    border-color: var(--calc-focus) !important;
+    outline: 2px solid var(--calc-focus) !important;
+    outline-offset: 1px;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+/* 能耗：项目能源消耗表 */
+.calc-page .energy-table {
+    min-width: 1040px;
+}
+
+.calc-page .energy-table thead th {
+    padding: 8px 8px;
+    font-size: 0.8rem;
+}
+
+.calc-page .energy-table td {
+    padding: 6px 8px;
+    font-size: 0.82rem;
+}
+
+.calc-page .energy-table tr.total-row {
+    background: var(--calc-warning-bg) !important;
+    border-left: 0;
+    color: var(--calc-warning-strong);
+    font-weight: 700;
+}
+
+.calc-page .energy-table tr.total-row > td {
+    border-top-color: #FDE68A;
+    color: var(--calc-warning-strong);
+    font-weight: 700;
+}
+
+.calc-page .energy-table input[type="number"],
+.calc-page .energy-table input[type="text"],
+.calc-page .energy-table select {
+    width: 100%;
+    min-height: 30px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background-color: transparent;
+    box-shadow: none;
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    text-align: center;
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.calc-page .energy-table select.name-cell {
+    padding-right: 24px;
+    border-color: var(--calc-border-strong);
+    border-radius: 5px;
+    background-color: var(--calc-surface);
+    text-align: left;
+}
+
+.calc-page .energy-table input[type="number"]:hover,
+.calc-page .energy-table input[type="text"]:hover,
+.calc-page .energy-table select:hover {
+    border-color: var(--calc-border-strong);
+    background-color: var(--calc-bg);
+}
+
+.calc-page .energy-table input[type="number"]:focus,
+.calc-page .energy-table input[type="text"]:focus,
+.calc-page .energy-table select:focus {
+    border-color: var(--calc-focus) !important;
+    outline: 2px solid var(--calc-focus) !important;
+    outline-offset: 0;
+    background-color: var(--calc-surface) !important;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+.calc-page .energy-table .coef-source {
+    display: block;
+    color: var(--calc-muted);
+    font-size: 0.75rem;
+    line-height: 1.35;
+}
+
+.calc-page .energy-table .delete-btn,
+.calc-page .electricity-table .delete-btn {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background-color: transparent;
+    color: var(--calc-danger);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.calc-page .energy-table .delete-btn:hover,
+.calc-page .electricity-table .delete-btn:hover {
+    border-color: #FCA5A5;
+    background-color: var(--calc-danger-bg);
+    color: var(--calc-danger-strong);
+}
+
+.calc-page .energy-table .delete-btn:disabled,
+.calc-page .electricity-table .delete-btn:disabled {
+    cursor: not-allowed;
+}
+
+/* 金系数手动修改高亮：旧版脚本写死 #fff3cd，这里用 UI-001 金色系覆盖 */
+.calc-page .energy-table input.coef-input[style],
+.calc-page .energy-table input.coef-modified,
+.calc-page .energy-table input.modified,
+.calc-page .electricity-table input.modified {
+    background-color: var(--calc-warning-bg) !important;
+    border-color: var(--calc-warning) !important;
+    box-shadow: inset 0 0 0 1px rgba(180, 83, 9, 0.35);
+}
+
+/* 能耗：用电负荷计算表 */
+.calc-page .electricity-table {
+    min-width: 1280px;
+}
+
+.calc-page .electricity-table thead th {
+    padding: 7px 6px;
+    font-size: 0.78rem;
+    white-space: normal;
+}
+
+.calc-page .electricity-table td {
+    padding: 5px 6px;
+    font-size: 0.8rem;
+}
+
+.calc-page .electricity-table tr.elec-subtotal-row {
+    background: #F1F5F9 !important;
+    border-left: 0;
+    color: var(--calc-text);
+    font-weight: 700;
+}
+
+.calc-page .electricity-table tr.elec-subtotal-row > td {
+    color: var(--calc-text);
+    font-weight: 700;
+}
+
+.calc-page .electricity-table tr.elec-factor-row {
+    background: #FFFBEB !important;
+    border-left: 0;
+    color: var(--calc-warning-strong);
+}
+
+.calc-page .electricity-table tr.elec-factor-row > td {
+    color: var(--calc-warning-strong);
+}
+
+.calc-page .electricity-table tr.elec-comp-row {
+    background: var(--calc-info-bg) !important;
+    border-left: 0;
+    color: var(--calc-primary);
+}
+
+.calc-page .electricity-table tr.elec-comp-row > td {
+    color: var(--calc-primary);
+}
+
+.calc-page .electricity-table tr.elec-total-row {
+    background: var(--calc-success-bg) !important;
+    border-left: 0;
+    color: var(--calc-success-strong);
+    font-weight: 700;
+}
+
+.calc-page .electricity-table tr.elec-total-row > td {
+    border-top-color: var(--calc-success-border);
+    color: var(--calc-success-strong);
+    font-weight: 700;
+}
+
+.calc-page .electricity-table tr.elec-transformer-row {
+    background: var(--calc-bg) !important;
+    border-left: 0;
+    color: var(--calc-text);
+}
+
+.calc-page .electricity-table tr.elec-transformer-row > td,
+.calc-page .electricity-table #transformerAdvice {
+    color: var(--calc-text) !important;
+}
+
+.calc-page .electricity-table .calc-cell {
+    color: var(--calc-text);
+    font-family: var(--calc-font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.calc-page .electricity-table input[type="number"],
+.calc-page .electricity-table input[type="text"],
+.calc-page .electricity-table select {
+    width: 100%;
+    min-height: 30px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background-color: transparent;
+    box-shadow: none;
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    text-align: center;
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.calc-page .electricity-table select {
+    border-color: var(--calc-border-strong) !important;
+    background-color: var(--calc-surface) !important;
+}
+
+.calc-page .electricity-table input[type="number"]:hover,
+.calc-page .electricity-table input[type="text"]:hover {
+    border-color: var(--calc-border-strong);
+    background-color: var(--calc-bg);
+}
+
+.calc-page .electricity-table input[type="number"]:focus,
+.calc-page .electricity-table input[type="text"]:focus,
+.calc-page .electricity-table select:focus {
+    border-color: var(--calc-focus) !important;
+    outline: 2px solid var(--calc-focus) !important;
+    outline-offset: 0;
+    background-color: var(--calc-surface) !important;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+/* 同时系数、无功补偿：覆盖行内边框/内边距，保持可用宽度 */
+.calc-page #kspFactor,
+.calc-page #ksqFactor,
+.calc-page #compensationKvar {
+    min-height: 30px;
+    padding: 3px 4px !important;
+    border: 1px solid var(--calc-border-strong) !important;
+    border-radius: 5px !important;
+    background-color: var(--calc-surface) !important;
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.8rem !important;
+    font-variant-numeric: tabular-nums;
+}
+
+.calc-page #kspFactor:focus,
+.calc-page #ksqFactor:focus,
+.calc-page #compensationKvar:focus {
+    border-color: var(--calc-focus) !important;
+    outline: 2px solid var(--calc-focus) !important;
+    outline-offset: 1px;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+.calc-page .electricity-table .delete-btn {
+    padding: 3px 7px;
+}
+
+/* ---------- 11. 财务测算选择页 ---------- */
+.calc-page.calc-select .info-body {
+    padding-left: 20px;
+    padding-right: 20px;
+}
+
+.calc-page.calc-select .info-body > h5 {
+    margin-bottom: 24px !important;
+    color: var(--calc-primary);
+    font-size: 1.1875rem;
+    font-weight: 700;
+    line-height: 1.5;
+}
+
+.calc-page.calc-select .info-body > .d-flex {
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 16px !important;
+}
+
+.calc-page.calc-select .btn-lg {
+    flex: 1 1 220px;
+    flex-direction: column;
+    gap: 0;
+    max-width: 320px;
+    min-height: 128px;
+    padding: 22px 18px !important;
+    border: 1px solid transparent;
+    border-radius: 10px !important;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+    color: #FFFFFF;
+    font-size: 1.0625rem;
+    font-weight: 700;
+    line-height: 1.4;
+    transition: box-shadow 160ms ease, transform 160ms ease, filter 160ms ease;
+}
+
+.calc-page.calc-select .btn-lg .bi {
+    color: #FFFFFF;
+}
+
+.calc-page.calc-select .btn-lg:hover {
+    color: #FFFFFF;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+    transform: translateY(-1px);
+    filter: saturate(1.05);
+}
+
+.calc-page.calc-select .btn-lg:active {
+    color: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14);
+    transform: translateY(0);
+}
+
+.calc-page.calc-select .btn-lg:focus-visible {
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 3px;
+}
+
+/* ---------- 12. 键盘焦点与减弱动效 ---------- */
+.calc-page a:focus-visible,
+.calc-page button:focus-visible,
+.calc-page input:focus-visible,
+.calc-page select:focus-visible,
+.calc-page textarea:focus-visible,
+.calc-page [tabindex]:focus-visible {
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 2px;
+}
+
+.calc-page .btn-close:focus-visible {
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 2px;
+}
+
+/* ---------- 13. 响应式 ---------- */
+@media (max-width: 991.98px) {
+    .calc-page.container {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .calc-page .info-header {
+        padding: 12px 16px;
+        font-size: 1rem;
+    }
+
+    .calc-page .info-body {
+        padding: 14px 14px 16px;
+    }
+
+    .calc-page .tab-toolbar {
+        padding: 8px;
+    }
+}
+
+@media (max-width: 767.98px) {
+    /* 触控目标：普通按钮 >= 44px，紧凑按钮 >= 40px */
+    .calc-page .btn {
+        min-height: 44px;
+        padding: 9px 16px;
+    }
+
+    .calc-page .btn-sm {
+        min-width: 40px;
+        min-height: 40px;
+        padding: 7px 12px;
+    }
+
+    .calc-page .form-control,
+    .calc-page .form-select,
+    .calc-page .form-control-sm,
+    .calc-page .form-select-sm {
+        min-height: 40px;
+    }
+
+    .calc-page .estimate-table .form-control-sm,
+    .calc-page .finance-table .form-control-sm {
+        min-height: 40px;
+    }
+
+    .calc-page #globalElecValCoef,
+    .calc-page #paramBuildingArea,
+    .calc-page #paramAnnualOutput,
+    .calc-page #paramProductQty,
+    .calc-page #paramProductUnit,
+    .calc-page #kspFactor,
+    .calc-page #ksqFactor,
+    .calc-page #compensationKvar {
+        min-height: 40px;
+    }
+
+    .calc-page .info-header > .float-end {
+        width: 100%;
+        margin-left: 0;
+        justify-content: flex-start;
+    }
+
+    /* 覆盖旧版全局 .float-end .btn 的 100% 宽度，让按钮自然换行 */
+    .calc-page .info-header > .float-end .btn {
+        width: auto;
+        margin-bottom: 0;
+    }
+
+    .calc-page .card-header {
+        padding: 12px 14px;
+    }
+
+    .calc-page .card-body {
+        padding: 14px;
+    }
+
+    .calc-page .card-body.p-0 {
+        padding: 0 !important;
+    }
+
+    .calc-page .finance-tabs .nav-link {
+        padding: 9px 11px;
+    }
+
+    .calc-page .global-eq-control {
+        padding: 10px 12px;
+    }
+
+    .calc-page .energy-table input[type="number"],
+    .calc-page .energy-table input[type="text"],
+    .calc-page .energy-table select,
+    .calc-page .electricity-table input[type="number"],
+    .calc-page .electricity-table input[type="text"],
+    .calc-page .electricity-table select {
+        min-height: 40px;
+    }
+
+    .calc-page .energy-table .delete-btn,
+    .calc-page .electricity-table .delete-btn {
+        min-width: 40px;
+        min-height: 40px;
+    }
+
+    .calc-page .debt-card .btn-close-sm {
+        min-width: 36px;
+        min-height: 36px;
+    }
+
+    .calc-page.calc-select .btn-lg {
+        flex-basis: 100%;
+        max-width: none;
+        min-height: 112px;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .calc-page.container {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    .calc-page .info-header {
+        padding: 12px 14px;
+    }
+
+    .calc-page .info-body {
+        padding: 12px 12px 14px;
+    }
+
+    .calc-page.calc-energy > .d-flex.justify-content-between {
+        padding: 12px 14px;
+    }
+
+    .calc-page.calc-select .info-body {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    .calc-page .tab-toolbar {
+        padding: 8px 6px;
+    }
+
+    .calc-page .global-eq-control {
+        padding: 10px;
+    }
+}
+
+/* 减弱动效：关闭本皮肤内的过渡与动画（含脚本插入的弹层/提示） */
+@media (prefers-reduced-motion: reduce) {
+    .calc-page,
+    .calc-page *,
+    .calc-page *::before,
+    .calc-page *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+
+    .calc-page .btn:hover,
+    .calc-page .btn:active,
+    .calc-page.calc-select .btn-lg:hover,
+    .calc-page.calc-select .btn-lg:active {
+        transform: none !important;
+    }
+}
