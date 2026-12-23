@@ -128,7 +128,7 @@
                     项目档案
                 </button>
                 <button type="button" class="wb-tab" id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" data-tab="logs" tabindex="-1">
-                    操作日志 <span class="wb-tab-count">{{ logs|length }}</span>
+                    操作日志 <span class="wb-tab-count">{{ logs_total }}</span>
                 </button>
                 {% endif %}
             </div>
@@ -500,7 +500,7 @@
                 <section class="wb-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" tabindex="0" hidden>
                     <div class="wb-panel-head">
                         <h2 class="wb-panel-title">操作日志</h2>
-                        <p class="wb-panel-desc">项目内最近的操作记录，按时间倒序排列。</p>
+                        <p class="wb-panel-desc">项目内最近的操作记录，按时间倒序排列。{% if logs_total > logs|length %}<strong id="wbLogCapNote">共 {{ logs_total }} 条操作记录，仅显示最近 {{ logs|length }} 条。</strong>{% endif %}</p>
                     </div>
                     {% if logs %}
                     <ol class="wb-log-list">
