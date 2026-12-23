@@ -419,7 +419,9 @@ def report_workspace(project_id, report_id=None):
 
     role = current_user.role
     is_owner = (current_user.id == project.user_id)
-    can_edit = is_owner or role == 'admin'
+    # 报告编制沿用原页面口径：项目负责人（role=engineer）可跨项目协作编辑报告，
+    # 与事实确认/审核（更严格：创建者或管理员）区分开（AUTH-001 R2）。
+    can_edit = role in ('admin', 'engineer')
     return render_template('report_workspace.html',
                            p=project,
                            initial_report_id=report_id,

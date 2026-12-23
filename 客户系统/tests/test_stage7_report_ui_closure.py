@@ -18,6 +18,7 @@
 
 import datetime
 import json
+import re
 import secrets
 import tempfile
 import unittest
@@ -280,48 +281,94 @@ class ReportUiClosureTest(unittest.TestCase):
 
     # ---------- 页面 HTML：控件与权限锚点 ----------
 
+    def _workspace_config(self, body):
+        """从报告工作区页面解析 window.REPORT_WORKSPACE 配置。"""
+        matched = re.search(r'window\.REPORT_WORKSPACE\s*=\s*(\{.*?\})\s*;', body, re.S)
+        self.assertIsNotNone(matched, '报告工作区缺少 window.REPORT_WORKSPACE 配置')
+        return json.loads(matched.group(1))
+
     def test_page_contains_closure_controls_and_permission_flags(self):
         self._login('owner')
+        # 1) 项目详情页原地升级为工作台：只留报告摘要/下一步主入口，旧深水区控件迁出
         resp = self.client.get('/project/detail/%d' % self.project_id)
         self.assertEqual(resp.status_code, 200)
         body = resp.get_data(as_text=True)
+        for anchor in ('id="reportCard"', 'id="wb-stages"', 'id="wbNextLink"',
+                       'id="wbReportReview"', 'js/workbench.js'):
+            self.assertIn(anchor, body, anchor)
+        for old_anchor in ('id="reportSelect"', 'id="reportStatusWrap"',
+                           'id="deliverablesWrap"', 'id="followupsWrap"',
+                           'id="reportActionMsg"'):
+            self.assertNotIn(old_anchor, body, old_anchor)
+
+        # 2) 报告工作区：原报告闭环控件、文案与接口链路迁到三栏工作区
+        resp = self.client.get('/project/%d/report' % self.project_id)
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        cfg = self._workspace_config(body)
+        self.assertEqual(cfg['projectId'], self.project_id)
+        self.assertIsNone(cfg['initialReportId'])
+        self.assertEqual(cfg['role'], 'engineer')
+        self.assertTrue(cfg['isOwner'])
+        self.assertTrue(cfg['canEdit'])
+        self.assertTrue(cfg['canReview'])
         for anchor in (
-            'id="reportCard"', 'id="reportSelect"', 'id="reportStatusWrap"',
-            'id="deliverablesWrap"', 'id="followupsWrap"', 'id="reportActionMsg"',
-            '生成前检查', '生成 Word 正式成果', '查看结果', 'window.viewTaskResult',
-            'REPORT_CAN_MANAGE = true', 'REPORT_CAN_REVIEW = true',
-            '/consistency', '/deliverables', '/followups',
-            'review_result', '/review', 'source_reference',
-            'wf-12-report-quality-review', 'wf-11-report-section-drafting',
-            '报告状态变为已完成后自动生成跟进',
-            '任务 #', '已创建，请在任务列表查看结果',
-            'result_payload', 'workflow_runs',
+            'id="rwReportSelect"', 'id="rwReportStatus"', 'id="rwAdvanceBtn"',
+            'id="rwOutline"', 'id="rwEditContent"', 'id="rwSaveBtn"',
+            'id="rwSendBtn"', 'id="rwReviewBody"', 'id="rwDraftBtn"',
+            'id="rwQualityBtn"', 'id="rwQualityResult"', 'id="rwConsistencyBtn"',
+            'id="rwGenerateBtn"', 'id="rwDeliverables"', 'id="rwFollowups"',
+            'js/report_workspace.js',
         ):
             self.assertIn(anchor, body, anchor)
-        # 新控件不污染现有事实确认测试断言
-        self.assertNotIn('factAction(', body)
+        for text in ('生成前检查', '生成 Word 成果', 'AI 起草本章', '质量审查',
+                     '送审', '保存为新版本', '跟进'):
+            self.assertIn(text, body, text)
+
+        # 工作区 JS 必须覆盖原闭环的接口与任务解析（页面已不再内联大段 JS）
+        js = self.client.get('/static/js/report_workspace.js').get_data(as_text=True)
+        for token in ('/consistency', '/deliverables', '/followups',
+                      'review_result', '/review', 'source_reference',
+                      'wf-12-report-quality-review', 'wf-11-report-section-drafting',
+                      '报告状态变为已完成', 'result_payload'):
+            self.assertIn(token, js, token)
+        self.assertNotIn('innerHTML', js, '报告工作区 JS 不得用 innerHTML 拼动态文本')
 
     def test_page_permissions_for_other_engineer_visitor_and_admin(self):
         self._login('other')
-        body = self.client.get('/project/detail/%d' % self.project_id).get_data(as_text=True)
-        self.assertIn('REPORT_CAN_MANAGE = true', body)
-        self.assertIn('REPORT_CAN_REVIEW = false', body)
+        resp = self.client.get('/project/%d/report' % self.project_id)
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        cfg = self._workspace_config(body)
+        self.assertTrue(cfg['canEdit'])
+        self.assertFalse(cfg['canReview'])
+        self.assertFalse(cfg['isOwner'])
+        self.assertEqual(cfg['role'], 'engineer')
 
         self._login('visitor')
         body = self.client.get('/project/detail/%d' % self.project_id).get_data(as_text=True)
-        self.assertIn('REPORT_CAN_MANAGE = false', body)
-        self.assertIn('REPORT_CAN_REVIEW = false', body)
         # 访客不显示报告编制卡（包含状态/成果/跟进子区）
         self.assertNotIn('id="reportCard"', body)
-        self.assertNotIn('id="reportStatusWrap"', body)
-        self.assertNotIn('id="deliverablesWrap"', body)
-        self.assertNotIn('id="followupsWrap"', body)
+        self.assertNotIn('id="wbNextLink"', body)
+        # 访客不能进入报告工作区：已授权访客也被挡回项目工作台
+        resp = self.client.get('/project/%d/report' % self.project_id)
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp.headers['Location'].endswith(
+            '/project/detail/%d' % self.project_id), resp.headers['Location'])
+        self.assertNotIn('id="rwGenerateBtn"', resp.get_data(as_text=True))
 
         self._login('admin')
         body = self.client.get('/project/detail/%d' % self.project_id).get_data(as_text=True)
         self.assertIn('id="reportCard"', body)
-        self.assertIn('REPORT_CAN_MANAGE = true', body)
-        self.assertIn('REPORT_CAN_REVIEW = true', body)
+        resp = self.client.get('/project/%d/report' % self.project_id)
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_data(as_text=True)
+        cfg = self._workspace_config(body)
+        self.assertEqual(cfg['role'], 'admin')
+        self.assertFalse(cfg['isOwner'])
+        self.assertTrue(cfg['canEdit'])
+        self.assertTrue(cfg['canReview'])
+        self.assertIn('id="rwGenerateBtn"', body)
 
     # ---------- 页面使用的 API 链路 ----------
 
