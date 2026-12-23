@@ -2,168 +2,213 @@
 
 {% block title %}新增项目{% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/project_forms.css') }}?v=20261223">
+{% endblock %}
+
 {% block content %}
-<div class="container mt-5 py-4">
-    <div class="row justify-content-center">
-        <div class="col-lg-10 col-xl-8">
-            <div class="card form-card">
-                <div class="card-header">
-                    <h5 class="mb-0"><i class="bi bi-plus-square text-primary"></i> 新增项目信息</h5>
-                    <small class="text-muted">带 * 号为必填项，其他字段支持容缺填写。文件上传请在项目详情页进行。</small>
-                </div>
-                <div class="card-body p-4">
-                    <form method="post" action="/project/add">
-                        <div class="row g-4">
-                            <div class="col-md-6">
-                                <div class="mb-3">
-                                    <label for="start_date" class="form-label">项目开始时间</label>
-                                    <input type="date" name="start_date" class="form-control" id="start_date">
-                                </div>
-                                <div class="mb-3">
-                                    <label for="name" class="form-label required">项目名称</label>
-                                    <input type="text" name="name" class="form-control" id="name" placeholder="请输入项目全称" required>
-                                </div>
-                                <div class="mb-3">
-                                    <label for="location" class="form-label">项目所在地</label>
-                                    <input type="text" name="location" class="form-control" id="location" placeholder="输入到县级XX市XX县">
-                                    <small class="text-muted">请输入项目所在地，如：省份+城市</small>
-                                </div>
-                                <div class="mb-3">
-                                    <label for="owner" class="form-label">业主单位</label>
-                                    <input type="text" name="owner" class="form-control" id="owner" placeholder="请输入业主单位名称">
-                                </div>
-                                <div class="mb-3">
-                                    <label for="total_investment" class="form-label">总投资（万元）</label>
-                                    <input type="number" name="total_investment" class="form-control" id="total_investment" placeholder="0.00" step="0.01">
-                                </div>
-                                <div class="mb-3">
-                                    <label for="service_content" class="form-label">服务内容</label>
-                                    <textarea name="service_content" class="form-control" id="service_content" rows="3" placeholder="请输入项目建议书等（每项服务内容单独新建项目）"></textarea>
-                                </div>
-                                <div class="mb-3">
-                                    <label for="contract_amount" class="form-label">合同金额（万元）</label>
-                                    <input type="number" name="contract_amount" class="form-control" id="contract_amount" placeholder="0.00" step="0.01">
-                                </div>
+<div class="pf-page">
+    <nav class="pf-crumbs" aria-label="面包屑">
+        <ol class="pf-crumbs__list">
+            <li><a href="/my_projects">我的工作</a></li>
+            <li aria-current="page">新增项目</li>
+        </ol>
+    </nav>
+
+    <header class="pf-head">
+        <div class="pf-head__main">
+            <h1 class="pf-title">新增项目</h1>
+            <p class="pf-lead">填写项目基础、合同与回款信息；带 * 为必填</p>
+        </div>
+    </header>
+
+    <form method="post" action="/project/add" class="pf-form" data-project-form data-mode="create">
+        <noscript>
+            <p class="pf-noscript"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> 当前浏览器未启用脚本，开票与结款的条件金额字段不会自动显示，请启用脚本后刷新页面。</p>
+        </noscript>
+
+        <div class="pf-layout">
+            <div class="pf-main">
+
+                {# ===== 1. 基本信息 ===== #}
+                <section class="pf-card" aria-labelledby="pf-basic-title">
+                    <header class="pf-card__head">
+                        <span class="pf-card__num" aria-hidden="true">1</span>
+                        <div class="pf-card__heading">
+                            <h2 class="pf-card__title" id="pf-basic-title">基本信息</h2>
+                            <p class="pf-card__desc">项目名称、所在地、业主单位与开始时间</p>
+                        </div>
+                    </header>
+                    <div class="pf-card__body">
+                        <div class="pf-fields">
+                            <div class="pf-field pf-field--full">
+                                <label class="pf-label" for="name">项目名称 <span class="pf-req" aria-hidden="true">*</span><span class="pf-sr-only">（必填）</span></label>
+                                <input type="text" name="name" class="pf-input" id="name" placeholder="请输入项目全称" required aria-describedby="name_error">
+                                <p class="pf-error" id="name_error" role="alert" hidden></p>
                             </div>
-                            <div class="col-md-6">
-                                <div class="mb-3">
-                                    <label for="contract_status" class="form-label">合同情况</label>
-                                    <select name="contract_status" class="form-select" id="contract_status">
-                                        <option value="">请选择</option>
-                                        <option value="已签订">已签订</option>
-                                        <option value="未签订">未签订</option>
-                                    </select>
-                                </div>
-                                <div class="mb-3">
-                                    <label for="invoice_status" class="form-label">开票情况</label>
-                                    <select name="invoice_status" class="form-select" id="invoice_status">
-                                        <option value="">请选择</option>
-                                        <option value="已开票">已开票</option>
-                                        <option value="未开票">未开票</option>
-                                        <option value="部分开票">部分开票</option>
-                                    </select>
-                                </div>
-                                <div class="mb-3 conditional-field" id="invoiced_amount_group" style="display:none;">
-                                    <label for="invoiced_amount" class="form-label">已开票金额（万元）</label>
-                                    <input type="number" name="invoiced_amount" class="form-control" id="invoiced_amount" placeholder="0.00" step="0.01">
-                                </div>
-                                <div class="mb-3">
-                                    <label for="payment_status" class="form-label">结款情况</label>
-                                    <select name="payment_status" class="form-select" id="payment_status">
-                                        <option value="">请选择</option>
-                                        <option value="已结款">已结款</option>
-                                        <option value="未结款">未结款</option>
-                                        <option value="部分结清">部分结清</option>
-                                    </select>
-                                </div>
-                                <div class="mb-3 conditional-field" id="settled_amount_group" style="display:none;">
-                                    <label for="settled_amount" class="form-label">已结清金额（万元）</label>
-                                    <input type="number" name="settled_amount" class="form-control" id="settled_amount" placeholder="0.00" step="0.01">
-                                </div>
-                                <div class="mb-3">
-                                    <label for="payment_settlement_status" class="form-label">结算提成</label>
-                                    <select name="payment_settlement_status" class="form-select" id="payment_settlement_status">
-                                        <option value="未结提成" selected>未结提成</option>
-                                        <option value="已结提成">已结提成</option>
-                                    </select>
-                                </div>
-                                <div class="mb-3">
-                                    <label for="source" class="form-label">来源</label>
-                                    <input type="text" name="source" class="form-control" id="source" placeholder="如：李路敏等">
-                                </div>
-                                <div class="mb-3">
-                                    <label for="owner_name" class="form-label">业主姓名</label>
-                                    <input type="text" name="owner_name" class="form-control" id="owner_name" placeholder="请输入业主联系人姓名">
-                                </div>
-                                <div class="mb-3">
-                                    <label for="owner_phone" class="form-label">业主电话</label>
-                                    <input type="tel" name="owner_phone" class="form-control" id="owner_phone" placeholder="请输入业主联系电话">
-                                </div>
-                                <div class="mb-3">
-                                    <label for="remark" class="form-label">备注</label>
-                                    <textarea name="remark" class="form-control" id="remark" rows="3" placeholder="请输入其他需要说明的信息"></textarea>
-                                </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="location">项目所在地</label>
+                                <input type="text" name="location" class="pf-input" id="location" placeholder="输入到县级XX市XX县" aria-describedby="location_help">
+                                <p class="pf-help" id="location_help">请输入项目所在地，如：省份+城市</p>
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="owner">业主单位</label>
+                                <input type="text" name="owner" class="pf-input" id="owner" placeholder="请输入业主单位名称">
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="start_date">项目开始时间</label>
+                                <input type="date" name="start_date" class="pf-input" id="start_date">
                             </div>
                         </div>
-                        <div class="d-flex justify-content-between mt-4">
-                            <a href="/" class="btn btn-secondary"><i class="bi bi-arrow-left"></i> 取消返回</a>
-                            <button type="submit" class="btn btn-primary"><i class="bi bi-check-circle"></i> 保存项目</button>
+                    </div>
+                </section>
+
+                {# ===== 2. 投资与合同 ===== #}
+                <section class="pf-card" aria-labelledby="pf-invest-title">
+                    <header class="pf-card__head">
+                        <span class="pf-card__num" aria-hidden="true">2</span>
+                        <div class="pf-card__heading">
+                            <h2 class="pf-card__title" id="pf-invest-title">投资与合同</h2>
+                            <p class="pf-card__desc">总投资、合同金额、合同签订与开票进度</p>
                         </div>
-                    </form>
-                </div>
+                    </header>
+                    <div class="pf-card__body">
+                        <div class="pf-fields">
+                            <div class="pf-field">
+                                <label class="pf-label" for="total_investment">总投资（万元）</label>
+                                <input type="number" name="total_investment" class="pf-input" id="total_investment" placeholder="0.00" step="0.01" inputmode="decimal" aria-describedby="total_investment_error">
+                                <p class="pf-error" id="total_investment_error" role="alert" hidden></p>
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="contract_amount">合同金额（万元）</label>
+                                <input type="number" name="contract_amount" class="pf-input" id="contract_amount" placeholder="0.00" step="0.01" inputmode="decimal" aria-describedby="contract_amount_error">
+                                <p class="pf-error" id="contract_amount_error" role="alert" hidden></p>
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="contract_status">合同情况</label>
+                                <select name="contract_status" class="pf-select" id="contract_status">
+                                    <option value="">请选择</option>
+                                    <option value="已签订">已签订</option>
+                                    <option value="未签订">未签订</option>
+                                </select>
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="invoice_status">开票情况</label>
+                                <select name="invoice_status" class="pf-select" id="invoice_status" aria-controls="invoiced_amount_group">
+                                    <option value="">请选择</option>
+                                    <option value="已开票">已开票</option>
+                                    <option value="未开票">未开票</option>
+                                    <option value="部分开票">部分开票</option>
+                                </select>
+                            </div>
+                            <div class="pf-field pf-field--conditional" id="invoiced_amount_group" hidden>
+                                <label class="pf-label" for="invoiced_amount">已开票金额（万元）</label>
+                                <input type="number" name="invoiced_amount" class="pf-input" id="invoiced_amount" placeholder="0.00" step="0.01" inputmode="decimal" aria-describedby="invoiced_amount_help">
+                                <p class="pf-help" id="invoiced_amount_help">开票情况为“部分开票”时显示，按实际已开票金额填写。</p>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {# ===== 3. 回款与结款 ===== #}
+                <section class="pf-card" aria-labelledby="pf-payment-title">
+                    <header class="pf-card__head">
+                        <span class="pf-card__num" aria-hidden="true">3</span>
+                        <div class="pf-card__heading">
+                            <h2 class="pf-card__title" id="pf-payment-title">回款与结款</h2>
+                            <p class="pf-card__desc">结款进度、已结清金额与提成结算</p>
+                        </div>
+                    </header>
+                    <div class="pf-card__body">
+                        <div class="pf-fields">
+                            <div class="pf-field">
+                                <label class="pf-label" for="payment_status">结款情况</label>
+                                <select name="payment_status" class="pf-select" id="payment_status" aria-controls="settled_amount_group">
+                                    <option value="">请选择</option>
+                                    <option value="已结款">已结款</option>
+                                    <option value="未结款">未结款</option>
+                                    <option value="部分结清">部分结清</option>
+                                </select>
+                            </div>
+                            <div class="pf-field pf-field--conditional" id="settled_amount_group" hidden>
+                                <label class="pf-label" for="settled_amount">已结清金额（万元）</label>
+                                <input type="number" name="settled_amount" class="pf-input" id="settled_amount" placeholder="0.00" step="0.01" inputmode="decimal" aria-describedby="settled_amount_help">
+                                <p class="pf-help" id="settled_amount_help">结款情况为“部分结清”时显示，按实际已结清金额填写。</p>
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="payment_settlement_status">结算提成</label>
+                                <select name="payment_settlement_status" class="pf-select" id="payment_settlement_status">
+                                    <option value="未结提成" selected>未结提成</option>
+                                    <option value="已结提成">已结提成</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {# ===== 4. 服务与备注 ===== #}
+                <section class="pf-card" aria-labelledby="pf-service-title">
+                    <header class="pf-card__head">
+                        <span class="pf-card__num" aria-hidden="true">4</span>
+                        <div class="pf-card__heading">
+                            <h2 class="pf-card__title" id="pf-service-title">服务与备注</h2>
+                            <p class="pf-card__desc">服务内容、项目来源、业主联系方式与补充说明</p>
+                        </div>
+                    </header>
+                    <div class="pf-card__body">
+                        <div class="pf-fields">
+                            <div class="pf-field pf-field--full">
+                                <label class="pf-label" for="service_content">服务内容</label>
+                                <textarea name="service_content" class="pf-textarea" id="service_content" rows="3" placeholder="请输入项目建议书等（每项服务内容单独新建项目）"></textarea>
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="source">来源</label>
+                                <input type="text" name="source" class="pf-input" id="source" placeholder="如：李路敏等">
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="owner_name">业主姓名</label>
+                                <input type="text" name="owner_name" class="pf-input" id="owner_name" placeholder="请输入业主联系人姓名">
+                            </div>
+                            <div class="pf-field">
+                                <label class="pf-label" for="owner_phone">业主电话</label>
+                                <input type="tel" name="owner_phone" class="pf-input" id="owner_phone" placeholder="请输入业主联系电话">
+                            </div>
+                            <div class="pf-field pf-field--full">
+                                <label class="pf-label" for="remark">备注</label>
+                                <textarea name="remark" class="pf-textarea" id="remark" rows="3" placeholder="请输入其他需要说明的信息"></textarea>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+            </div>
+
+            {# ===== 填写提示 ===== #}
+            <aside class="pf-aside" aria-label="填写提示">
+                <section class="pf-tips">
+                    <h2 class="pf-tips__title"><i class="bi bi-lightbulb" aria-hidden="true"></i> 填写提示</h2>
+                    <ul class="pf-tips__list">
+                        <li>带 <span class="pf-req" aria-hidden="true">*</span><span class="pf-sr-only">星号</span> 的为必填项；其余字段支持容缺填写，可稍后补充。</li>
+                        <li>开票情况选择“部分开票”时，显示已开票金额。</li>
+                        <li>结款情况选择“部分结清”时，显示已结清金额。</li>
+                        <li>文件上传请在项目详情页进行。</li>
+                    </ul>
+                </section>
+            </aside>
+        </div>
+
+        {# ===== 底部操作栏：主按钮唯一，取消回“我的工作” ===== #}
+        <div class="pf-actions">
+            <p class="pf-actions__hint"><span class="pf-req" aria-hidden="true">*</span> 为必填项，请核对后再创建</p>
+            <div class="pf-actions__buttons">
+                <button type="submit" class="pf-btn pf-btn--primary" data-submit-button><i class="bi bi-check2-circle" aria-hidden="true"></i><span data-submit-label>创建项目</span></button>
+                <a class="pf-btn pf-btn--secondary" href="/my_projects"><i class="bi bi-arrow-left" aria-hidden="true"></i><span>取消</span></a>
             </div>
         </div>
-    </div>
+    </form>
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-    document.getElementById('start_date').value = new Date().toISOString().split('T')[0];
-
-    // 条件显示：开票情况 -> 已开票金额
-    const invoiceSelect = document.getElementById('invoice_status');
-    const invoicedGroup = document.getElementById('invoiced_amount_group');
-    if (invoiceSelect && invoicedGroup) {
-        function toggleInvoiced() {
-            invoicedGroup.style.display = invoiceSelect.value === '部分开票' ? 'block' : 'none';
-        }
-        invoiceSelect.addEventListener('change', toggleInvoiced);
-    }
-
-    // 条件显示：结款情况 -> 已结清金额
-    const paymentSelect = document.getElementById('payment_status');
-    const settledGroup = document.getElementById('settled_amount_group');
-    if (paymentSelect && settledGroup) {
-        function toggleSettled() {
-            settledGroup.style.display = paymentSelect.value === '部分结清' ? 'block' : 'none';
-        }
-        paymentSelect.addEventListener('change', toggleSettled);
-    }
-
-    document.querySelector('form').addEventListener('submit', function(e) {
-        const nameInput = document.getElementById('name');
-        if (!nameInput.value.trim()) {
-            e.preventDefault();
-            alert('项目名称是必填项，请填写项目名称！');
-            nameInput.focus();
-            return false;
-        }
-        const investmentInput = document.getElementById('total_investment');
-        if (investmentInput.value && parseFloat(investmentInput.value) < 0) {
-            e.preventDefault();
-            alert('投资金额不能为负数！');
-            investmentInput.focus();
-            return false;
-        }
-        const contractAmountInput = document.getElementById('contract_amount');
-        if (contractAmountInput.value && parseFloat(contractAmountInput.value) < 0) {
-            e.preventDefault();
-            alert('合同金额不能为负数！');
-            contractAmountInput.focus();
-            return false;
-        }
-        return true;
-    });
-</script>
+<script src="{{ url_for('static', filename='js/project_forms.js') }}?v=20261223"></script>
 {% endblock %}
