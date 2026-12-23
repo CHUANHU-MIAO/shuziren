@@ -1,543 +1,374 @@
 {% extends "base.html" %}
 
-{% block title %}项目管理{% endblock %}
+{% block title %}项目管理 - 项目管理系统{% endblock %}
 
 {% block extra_head %}
-<style>
-    .project-table {
-        font-size: 0.8rem;
-    }
-    .project-table th,
-    .project-table td {
-        white-space: nowrap;
-        vertical-align: middle;
-    }
-    .project-table .amount-value {
-        font-family: var(--font-display);
-        font-weight: 600;
-    }
-    .amount-settled {
-        color: #00b894;
-    }
-    .amount-receivable {
-        color: #f0a500;
-    }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_projects.css') }}?v=20261223">
 {% endblock %}
 
+{% set total_count = projects.total|default(0, true)|int if projects else 0 %}
+{% set current_page = projects.page|default(1, true)|int if projects else 1 %}
+{% set total_pages = projects.pages|default(0, true)|int if projects else 0 %}
+{% set has_prev = projects.has_prev if projects else false %}
+{% set has_next = projects.has_next if projects else false %}
+{% set prev_num = (projects.prev_num if projects and projects.has_prev else 1)|int %}
+{% set next_num = (projects.next_num if projects and projects.has_next else current_page)|int %}
+
+{% set f_keyword = keyword|default('', true) %}
+{% set f_start_date = start_date|default('', true) %}
+{% set f_end_date = end_date|default('', true) %}
+{% set f_contract_status = contract_status|default('', true) %}
+{% set f_payment_status = payment_status|default('', true) %}
+{% set f_payment_group = payment_group|default('', true) %}
+{% set f_invoice_status = invoice_status|default('', true) %}
+{% set current_filters = {
+    'keyword': f_keyword,
+    'start_date': f_start_date,
+    'end_date': f_end_date,
+    'contract_status': f_contract_status,
+    'payment_status': f_payment_status,
+    'payment_group': f_payment_group,
+    'invoice_status': f_invoice_status
+} %}
+{% set has_filter = f_keyword or f_start_date or f_end_date or f_contract_status or f_payment_group or f_payment_status or f_invoice_status %}
+{% set show_settled = not (f_payment_group == 'receivable' or f_payment_status == 'receivable') %}
+{% set show_receivable = not (f_payment_group == 'received' or f_payment_status == 'received') %}
+
+{# 导出与分页使用的查询串：保持旧实现字段顺序 keyword/start_date/end_date/contract_status/payment_group/payment_status/invoice_status #}
+{% set query_parts = [] %}
+{% if f_keyword %}{% set query_parts = query_parts + ['keyword=' ~ (f_keyword|urlencode)] %}{% endif %}
+{% if f_start_date %}{% set query_parts = query_parts + ['start_date=' ~ (f_start_date|urlencode)] %}{% endif %}
+{% if f_end_date %}{% set query_parts = query_parts + ['end_date=' ~ (f_end_date|urlencode)] %}{% endif %}
+{% if f_contract_status %}{% set query_parts = query_parts + ['contract_status=' ~ (f_contract_status|urlencode)] %}{% endif %}
+{% if f_payment_group %}{% set query_parts = query_parts + ['payment_group=' ~ (f_payment_group|urlencode)] %}{% endif %}
+{% if f_payment_status %}{% set query_parts = query_parts + ['payment_status=' ~ (f_payment_status|urlencode)] %}{% endif %}
+{% if f_invoice_status %}{% set query_parts = query_parts + ['invoice_status=' ~ (f_invoice_status|urlencode)] %}{% endif %}
+{% set filter_query = query_parts|join('&') %}
+{% set export_url = '/admin/projects/export' + ('?' ~ filter_query if filter_query else '') %}
+{% set prev_href = '?page=' ~ (prev_num|string) ~ ('&' ~ filter_query if filter_query else '') %}
+{% set next_href = '?page=' ~ (next_num|string) ~ ('&' ~ filter_query if filter_query else '') %}
+
 {% block content %}
-<div class="container mt-5 py-4">
-    <!-- 页面标题 -->
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h4><i class="bi bi-kanban text-primary"></i> 项目管理</h4>
-        <a href="/project/add" class="btn btn-primary btn-sm">
-            <i class="bi bi-plus-circle"></i> 新增项目
-        </a>
-    </div>
+<div class="ap-page" id="adminProjectsPage">
+    <div class="ap-shell">
+        <p class="ap-notice" id="adminProjectsNotice" role="status" aria-live="polite" tabindex="-1" hidden></p>
 
-    <!-- 搜索与筛选区域 -->
-    <div class="filter-card">
-        <div class="filter-title">
-            <i class="bi bi-funnel"></i> 搜索与筛选条件
-        </div>
-        <div>
-            <!-- 第一行：关键词搜索 -->
-            <div class="mb-3">
-                <label class="form-label" style="font-size:13px;">关键词搜索</label>
-                <div class="input-group">
-                    <span class="input-group-text"><i class="bi bi-search"></i></span>
-                    <input type="text" id="adminKeyword" class="form-control" placeholder="搜索项目名称、业主单位、所在地、业主姓名、服务内容、备注、编制人员..." value="{{ keyword|default('') }}">
-                    <button class="btn btn-outline-secondary" type="button" id="adminSearchBtn"><i class="bi bi-search"></i> 搜索</button>
+        <header class="ap-head">
+            <div class="ap-head__main">
+                <nav class="ap-breadcrumb" aria-label="面包屑">
+                    <a href="/home">运营管理</a>
+                    <span class="ap-breadcrumb__sep" aria-hidden="true">/</span>
+                    <span aria-current="page">项目管理</span>
+                </nav>
+                <h1 class="ap-title">项目管理</h1>
+                <p class="ap-subtitle">集中查看项目档案、合同与回款情况，可按条件筛选当前结果并导出。</p>
+            </div>
+            <div class="ap-head__actions">
+                <a href="{{ export_url }}" class="ap-btn ap-btn--secondary" target="_blank" rel="noopener" id="admExportBtn">
+                    <i class="bi bi-download" aria-hidden="true"></i>
+                    导出Excel
+                </a>
+                <a href="/project/add" class="ap-btn ap-btn--primary">
+                    <i class="bi bi-plus-circle" aria-hidden="true"></i>
+                    新增项目
+                </a>
+            </div>
+        </header>
+
+        <section class="ap-card ap-filter" aria-labelledby="adminFilterTitle">
+            <div class="ap-filter__head">
+                <div>
+                    <p class="ap-eyebrow">检索条件</p>
+                    <h2 class="ap-card__title" id="adminFilterTitle">
+                        <i class="bi bi-funnel" aria-hidden="true"></i>
+                        搜索与筛选条件
+                    </h2>
                 </div>
+                <p class="ap-card__hint">关键词支持项目名称、业主单位、所在地、业主姓名、服务内容、备注及编制人员。</p>
             </div>
 
-            <!-- 第二行：筛选条件 -->
-            <div class="filter-group d-flex align-items-end gap-3 flex-wrap">
-                <div>
-                    <label class="form-label" style="font-size:13px;">开始日期从</label>
-                    <input type="date" id="adminStartDate" class="form-control form-control-sm" value="{{ start_date|default('') }}" style="width:160px;">
+            <form class="ap-form" id="adminFilterForm" method="get" action="/admin/projects" role="search" aria-label="项目搜索与筛选">
+                <input type="hidden" name="payment_group" id="adminPaymentGroup" value="{{ f_payment_group }}">
+
+                <div class="ap-field ap-field--keyword">
+                    <label class="ap-label" for="adminKeyword">关键词搜索</label>
+                    <div class="ap-input-group">
+                        <span class="ap-input-group__icon" aria-hidden="true"><i class="bi bi-search"></i></span>
+                        <input type="text" id="adminKeyword" name="keyword" class="ap-input"
+                               placeholder="搜索项目名称、业主单位、所在地、业主姓名、服务内容、备注、编制人员..."
+                               value="{{ f_keyword }}" autocomplete="off" enterkeyhint="search"
+                               aria-describedby="adminKeywordHelp">
+                        <button class="ap-btn ap-btn--secondary ap-input-group__btn" type="submit"
+                                id="adminSearchBtn" data-idle-label="搜索">
+                            <span class="ap-spinner" aria-hidden="true" hidden></span>
+                            <span class="ap-btn__label">搜索</span>
+                        </button>
+                    </div>
+                    <p class="ap-help" id="adminKeywordHelp">输入关键词后点击“搜索”或按回车，按当前条件重新查询。</p>
                 </div>
-                <div>
-                    <label class="form-label" style="font-size:13px;">至</label>
-                    <input type="date" id="adminEndDate" class="form-control form-control-sm" value="{{ end_date|default('') }}" style="width:160px;">
+
+                <div class="ap-form__row">
+                    <div class="ap-field ap-field--date">
+                        <label class="ap-label" for="adminStartDate">开始日期</label>
+                        <input type="date" id="adminStartDate" name="start_date" class="ap-input" value="{{ f_start_date }}">
+                    </div>
+                    <div class="ap-field ap-field--date">
+                        <label class="ap-label" for="adminEndDate">结束日期</label>
+                        <input type="date" id="adminEndDate" name="end_date" class="ap-input" value="{{ f_end_date }}">
+                    </div>
+                    <div class="ap-field ap-field--select">
+                        <label class="ap-label" for="adminContractStatus">合同情况</label>
+                        <select id="adminContractStatus" name="contract_status" class="ap-select">
+                            <option value="">全部</option>
+                            {% for status in contract_statuses %}
+                            <option value="{{ status }}"{% if f_contract_status == status %} selected{% endif %}>{{ status }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="ap-field ap-field--select">
+                        <label class="ap-label" for="adminPaymentStatus">结款情况</label>
+                        <select id="adminPaymentStatus" name="payment_status" class="ap-select">
+                            <option value="">全部</option>
+                            {% for status in payment_statuses %}
+                            <option value="{{ status }}"{% if f_payment_status == status %} selected{% endif %}>{{ status }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="ap-field ap-field--select">
+                        <label class="ap-label" for="adminInvoiceStatus">发票情况</label>
+                        <select id="adminInvoiceStatus" name="invoice_status" class="ap-select">
+                            <option value="">全部</option>
+                            {% for status in invoice_statuses %}
+                            <option value="{{ status }}"{% if f_invoice_status == status %} selected{% endif %}>{{ status }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="ap-field ap-field--actions">
+                        <button type="submit" class="ap-btn ap-btn--primary" id="adminFilterBtn" data-idle-label="筛选">
+                            <span class="ap-spinner" aria-hidden="true" hidden></span>
+                            <i class="bi bi-funnel" aria-hidden="true"></i>
+                            <span class="ap-btn__label">筛选</span>
+                        </button>
+                        <a href="/admin/projects" class="ap-btn ap-btn--ghost" id="adminResetBtn">
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                            重置
+                        </a>
+                    </div>
                 </div>
-                <div>
-                    <label class="form-label" style="font-size:13px;">合同情况</label>
-                    <select id="adminContractStatus" class="form-select form-select-sm" style="width:130px;">
-                        <option value="">全部</option>
-                        {% for status in contract_statuses %}
-                        <option value="{{ status }}" {% if contract_status == status %}selected{% endif %}>{{ status }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div>
-                    <label class="form-label" style="font-size:13px;">结款情况</label>
-                    <select id="adminPaymentStatus" class="form-select form-select-sm" style="width:130px;">
-                        <option value="">全部</option>
-                        {% for status in payment_statuses %}
-                        <option value="{{ status }}" {% if payment_status == status %}selected{% endif %}>{{ status }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div>
-                    <label class="form-label" style="font-size:13px;">发票情况</label>
-                    <select id="adminInvoiceStatus" class="form-select form-select-sm" style="width:130px;">
-                        <option value="">全部</option>
-                        {% for status in invoice_statuses %}
-                        <option value="{{ status }}" {% if invoice_status == status %}selected{% endif %}>{{ status }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div style="align-self:flex-end;">
-                    <button type="button" class="filter-btn" id="adminFilterBtn"><i class="bi bi-search"></i> 筛选</button>
-                </div>
-                <div style="align-self:flex-end;">
-                    <a href="/admin/projects" class="reset-btn" id="adminResetBtn" style="text-decoration:none;display:inline-block;cursor:pointer;"><i class="bi bi-arrow-clockwise"></i> 重置</a>
-                </div>
+            </form>
+
+            <div class="ap-filter-info" id="admFilterInfo"{% if not has_filter %} hidden{% endif %}>
+                <i class="bi bi-info-circle" aria-hidden="true"></i>
+                <span class="ap-filter-info__label">当前筛选：</span>
+                <span class="ap-filter-chips" id="admFilterChips">
+                    {% if f_keyword %}<span class="ap-chip ap-chip--info">关键词：{{ f_keyword }}</span>{% endif %}
+                    {% if f_start_date %}<span class="ap-chip ap-chip--primary">从 {{ f_start_date }}</span>{% endif %}
+                    {% if f_end_date %}<span class="ap-chip ap-chip--primary">至 {{ f_end_date }}</span>{% endif %}
+                    {% if f_contract_status %}<span class="ap-chip">{{ f_contract_status }}</span>{% endif %}
+                    {% if f_payment_group == 'received' %}<span class="ap-chip ap-chip--success">已收账款（已结款 + 已结清 + 部分结清）</span>{% elif f_payment_group == 'receivable' %}<span class="ap-chip ap-chip--warning">应收账款（未结款 + 未结算 + 部分结清）</span>{% endif %}
+                    {% if f_payment_status %}<span class="ap-chip">{{ payment_status_label or f_payment_status }}</span>{% endif %}
+                    {% if f_invoice_status %}<span class="ap-chip">{{ f_invoice_status }}</span>{% endif %}
+                </span>
+                <span class="ap-filter-info__sep" aria-hidden="true">|</span>
+                <span class="ap-filter-info__count">共找到 <strong id="admCountText">{{ total_count }}</strong> 个项目</span>
             </div>
-        </div>
+        </section>
 
-        <!-- 当前筛选条件显示 -->
-        <div id="admFilterInfo" style="margin-top:15px;padding:10px 16px;background:rgba(0,0,0,0.02);border:1px solid var(--border-color);border-radius:6px;font-size:14px;{% if not (keyword or start_date or end_date or contract_status or payment_status or payment_group or invoice_status) %}display:none{% endif %};">
-            <i class="bi bi-info-circle"></i> 当前筛选：
-            {% if keyword %}<span class="badge bg-info">关键词：{{ keyword }}</span>{% endif %}
-            {% if start_date %}<span class="badge bg-primary">从 {{ start_date }}</span>{% endif %}
-            {% if end_date %}<span class="badge bg-primary">至 {{ end_date }}</span>{% endif %}
-            {% if contract_status %}<span class="badge bg-secondary">{{ contract_status }}</span>{% endif %}
-            {% if payment_group == 'received' %}<span class="badge bg-success">已收账款（已结款 + 已结清 + 部分结清）</span>{% endif %}
-            {% if payment_group == 'receivable' %}<span class="badge bg-warning">应收账款（未结款 + 未结算 + 部分结清）</span>{% endif %}
-            {% if payment_status %}<span class="badge bg-secondary">{{ payment_status_label or payment_status }}</span>{% endif %}
-            {% if invoice_status %}<span class="badge bg-secondary">{{ invoice_status }}</span>{% endif %}
-            | 共找到 <strong id="admCountText">{{ projects.total|default(projects.items|length) }}</strong> 个项目
-        </div>
-
-    </div>
-
-    <!-- 导出按钮 -->
-    <div class="d-flex justify-content-end mb-3">
-        {% set export_url = "/admin/projects/export" %}
-        {% set export_params = [] %}
-        {% if keyword %}{% set export_params = export_params + ['keyword=' + keyword|urlencode] %}{% endif %}
-        {% if start_date %}{% set export_params = export_params + ['start_date=' + start_date] %}{% endif %}
-        {% if end_date %}{% set export_params = export_params + ['end_date=' + end_date] %}{% endif %}
-        {% if contract_status %}{% set export_params = export_params + ['contract_status=' + contract_status|urlencode] %}{% endif %}
-        {% if payment_group %}{% set export_params = export_params + ['payment_group=' + payment_group] %}{% endif %}
-        {% if payment_status %}{% set export_params = export_params + ['payment_status=' + payment_status|urlencode] %}{% endif %}
-        {% if invoice_status %}{% set export_params = export_params + ['invoice_status=' + invoice_status|urlencode] %}{% endif %}
-        {% if export_params %}{% set export_url = export_url + '?' + export_params|join('&') %}{% endif %}
-        <a href="{{ export_url }}" class="export-btn" target="_blank" id="admExportBtn">
-            <i class="bi bi-download"></i> 导出Excel
-        </a>
-    </div>
-
-    <!-- 项目表格 -->
-    <div class="card">
-        <div class="card-header d-flex align-items-center">
-            <h5 class="mb-0"><i class="bi bi-clipboard-data text-primary"></i> 全部项目清单</h5>
-            <span class="stats-badge" id="admStatsBadge">共 {{ projects.total|default(projects.items|length) }} 个项目</span>
-        </div>
-        <div id="admTableArea">
-
-        {% if projects and projects.items %}
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover mb-0 project-table">
-                    <thead>
-                        <tr>
-                            <th>项目开始时间</th>
-                            <th>项目名称</th>
-                            <th>总投资(万元)</th>
-                            <th>合同金额(万元)</th>
-                            <th>合同情况</th>
-                            <th>结款状态</th>
-                            {% if payment_group != 'receivable' and payment_status != 'receivable' %}
-                            <th>已结账款(万元)</th>
-                            {% endif %}
-                            {% if payment_group != 'received' and payment_status != 'received' %}
-                            <th>未结账款(万元)</th>
-                            {% endif %}
-                            <th>项目支出(万元)</th>
-                            <th>发票情况</th>
-                            <th>业主联系人</th>
-                            <th>联系电话</th>
-                            <th>操作</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for project in projects.items %}
-                        <tr>
-                            <td>
-                                {% if project.start_date %}
-                                <span class="text-primary fw-bold">{{ project.start_date.strftime('%Y-%m-%d') }}</span>
-                                {% else %}
-                                <span class="text-warning">未填写</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                <a href="/project/detail/{{ project.id }}" class="project-name-link" title="点击查看项目详情">
-                                    {{ (project.name or '-')|truncate(20) }}
-                                </a>
-                            </td>
-                            <td>
-                                {% if project.total_investment %}
-                                <strong class="text-success">{{ project.total_investment }}</strong>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% if project.contract_amount %}
-                                <strong>{{ project.contract_amount }}</strong>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% if project.contract_status %}
-                                <span class="badge {% if project.contract_status == '已签订' %}bg-success{% elif project.contract_status == '未签订' %}bg-warning{% else %}bg-secondary{% endif %}">
-                                    {{ project.contract_status }}
-                                </span>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% if project.payment_status %}
-                                <span class="badge {% if project.payment_status in ('已结款', '已结清') %}bg-success{% elif project.payment_status == '部分结清' %}bg-info{% elif project.payment_status in ('未结款', '未结', '未结算') %}bg-warning{% else %}bg-secondary{% endif %}">
-                                    {{ project.payment_status }}
-                                </span>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            {% if payment_group != 'receivable' and payment_status != 'receivable' %}
-                            <td>
-                                {% set contract_amt = project.contract_amount|float if project.contract_amount else 0 %}
-                                {% set settled_amt = project.settled_amount|float if project.settled_amount else 0 %}
-                                {% if project.payment_status in ('已结款', '已结清') and settled_amt == 0 %}
-                                    {% set settled_amt = contract_amt %}
-                                {% endif %}
-                                {% if settled_amt > 0 %}
-                                <span class="amount-value amount-settled">{{ "%.2f"|format(settled_amt) }}</span>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            {% if payment_group != 'received' and payment_status != 'received' %}
-                            <td>
-                                {% set contract_amt = project.contract_amount|float if project.contract_amount else 0 %}
-                                {% set settled_amt = project.settled_amount|float if project.settled_amount else 0 %}
-                                {% if project.payment_status in ('已结款', '已结清') and settled_amt == 0 %}
-                                    {% set settled_amt = contract_amt %}
-                                {% endif %}
-                                {% set receivable_amt = [0, contract_amt - settled_amt]|max %}
-                                {% if receivable_amt > 0 %}
-                                <span class="amount-value amount-receivable">{{ "%.2f"|format(receivable_amt) }}</span>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            {% endif %}
-                            <td>
-                                {% set exp = project._expense|float if project._expense else 0 %}
-                                {% if exp > 0 %}
-                                <span class="text-danger fw-bold">{{ "%.2f"|format(exp / 10000) }}</span>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% if project.invoice_status %}
-                                <span class="badge {% if project.invoice_status == '已开票' %}bg-success{% elif project.invoice_status == '部分开票' %}bg-info{% elif project.invoice_status == '未开票' %}bg-warning{% else %}bg-secondary{% endif %}">
-                                    {{ project.invoice_status }}
-                                </span>
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% if project.owner_name %}
-                                {{ project.owner_name }}
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                {% if project.owner_phone %}
-                                {{ project.owner_phone }}
-                                {% else %}
-                                <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td>
-                                <div class="action-buttons">
-                                    <a href="/project/detail/{{ project.id }}" class="btn-action btn-view" title="查看详情"><i class="bi bi-eye"></i></a>
-                                    <a href="/project/edit/{{ project.id }}" class="btn-action btn-edit" title="编辑项目"><i class="bi bi-pencil"></i></a>
-                                </div>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+        <section class="ap-card ap-card--table" aria-labelledby="projectListTitle">
+            <div class="ap-card__head">
+                <div>
+                    <p class="ap-eyebrow">项目档案</p>
+                    <h2 class="ap-card__title" id="projectListTitle">
+                        <i class="bi bi-clipboard-data" aria-hidden="true"></i>
+                        全部项目清单
+                    </h2>
+                </div>
+                <span class="ap-count" id="admStatsBadge" aria-live="polite">共 {{ total_count }} 个项目</span>
             </div>
-        </div>
 
-        <!-- 分页控件 -->
-        {% if projects.total > 0 %}
-        <div class="card-footer">
-            <nav aria-label="Page navigation" class="d-flex justify-content-center">
-                <ul class="pagination mb-0">
-                    <li class="page-item {% if not projects.has_prev %}disabled{% endif %}">
-                        <a class="page-link" href="?page={{ projects.prev_num }}&keyword={{ keyword|urlencode }}&start_date={{ start_date }}&end_date={{ end_date }}&contract_status={{ contract_status }}&payment_group={{ payment_group }}&payment_status={{ payment_status }}&invoice_status={{ invoice_status }}">上一页</a>
-                    </li>
-                    <li class="page-item active"><span class="page-link">{{ projects.page }}</span></li>
-                    <li class="page-item {% if not projects.has_next %}disabled{% endif %}">
-                        <a class="page-link" href="?page={{ projects.next_num }}&keyword={{ keyword|urlencode }}&start_date={{ start_date }}&end_date={{ end_date }}&contract_status={{ contract_status }}&payment_group={{ payment_group }}&payment_status={{ payment_status }}&invoice_status={{ invoice_status }}">下一页</a>
-                    </li>
-                    <li class="page-item disabled"><span class="page-link">共 {{ projects.pages }} 页</span></li>
-                </ul>
-            </nav>
-        </div>
-        {% endif %}
-
-        {% else %}
-        <div class="empty-state">
-            <i class="bi bi-clipboard-x"></i>
-            <h4>暂无项目数据</h4>
-            <p>
-                {% if keyword or start_date or end_date or contract_status or payment_status or invoice_status %}
-                当前筛选条件下没有找到匹配的项目
+            <div id="admTableArea">
+                {% if projects and projects.items %}
+                <div class="ap-table-wrap" role="region" aria-labelledby="projectListTitle" tabindex="0">
+                    <table class="ap-table">
+                        <caption class="ap-sr-only">项目列表，包含项目开始时间、项目名称、投资与合同金额、合同与结款状态、已结与未结账款、项目支出、发票情况、业主联系人及联系电话，并提供查看、编辑、投资估算与能耗测算入口</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">项目开始时间</th>
+                                <th scope="col">项目名称</th>
+                                <th scope="col" class="ap-num">总投资(万元)</th>
+                                <th scope="col" class="ap-num">合同金额(万元)</th>
+                                <th scope="col">合同情况</th>
+                                <th scope="col">结款状态</th>
+                                {% if show_settled %}
+                                <th scope="col" class="ap-num">已结账款(万元)</th>
+                                {% endif %}
+                                {% if show_receivable %}
+                                <th scope="col" class="ap-num">未结账款(万元)</th>
+                                {% endif %}
+                                <th scope="col" class="ap-num">项目支出(万元)</th>
+                                <th scope="col">发票情况</th>
+                                <th scope="col">业主联系人</th>
+                                <th scope="col">联系电话</th>
+                                <th scope="col">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for project in projects.items %}
+                            {% set contract_amt = project.contract_amount|float if project.contract_amount else 0 %}
+                            {% set settled_amt = project.settled_amount|float if project.settled_amount else 0 %}
+                            {% if project.payment_status in ('已结款', '已结清') and settled_amt == 0 %}
+                            {% set settled_amt = contract_amt %}
+                            {% endif %}
+                            {% set receivable_amt = [0, contract_amt - settled_amt]|max %}
+                            <tr data-project-row="{{ project.id }}">
+                                <td>
+                                    {% if project.start_date %}
+                                    <span class="ap-date">{{ project.start_date.strftime('%Y-%m-%d') }}</span>
+                                    {% else %}
+                                    <span class="ap-missing">未填写</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <a href="/project/detail/{{ project.id }}" class="ap-name-link" title="{{ project.name or '-' }}">{{ project.name or '-' }}</a>
+                                </td>
+                                <td class="ap-num">
+                                    {% if project.total_investment %}
+                                    <span class="ap-amount ap-amount--invest">{{ project.total_investment }}</span>
+                                    {% else %}
+                                    <span class="ap-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                <td class="ap-num">
+                                    {% if project.contract_amount %}
+                                    <span class="ap-amount">{{ project.contract_amount }}</span>
+                                    {% else %}
+                                    <span class="ap-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if project.contract_status %}
+                                    <span class="ap-badge ap-badge--{{ 'success' if project.contract_status == '已签订' else 'warning' if project.contract_status == '未签订' else 'neutral' }}">{{ project.contract_status }}</span>
+                                    {% else %}
+                                    <span class="ap-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if project.payment_status %}
+                                    <span class="ap-badge ap-badge--{{ 'success' if project.payment_status in ('已结款', '已结清') else 'info' if project.payment_status == '部分结清' else 'warning' if project.payment_status in ('未结款', '未结', '未结算') else 'neutral' }}">{{ project.payment_status }}</span>
+                                    {% else %}
+                                    <span class="ap-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                {% if show_settled %}
+                                <td class="ap-num">
+                                    {% if settled_amt > 0 %}
+                                    <span class="ap-amount ap-amount--settled">{{ "%.2f"|format(settled_amt) }}</span>
+                                    {% else %}
+                                    <span class="ap-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                {% endif %}
+                                {% if show_receivable %}
+                                <td class="ap-num">
+                                    {% if receivable_amt > 0 %}
+                                    <span class="ap-amount ap-amount--receivable">{{ "%.2f"|format(receivable_amt) }}</span>
+                                    {% else %}
+                                    <span class="ap-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                {% endif %}
+                                <td class="ap-num">
+                                    {% set expense_amt = project._expense|float if project._expense else 0 %}
+                                    {% if expense_amt > 0 %}
+                                    <span class="ap-amount ap-amount--expense">{{ "%.2f"|format(expense_amt / 10000) }}</span>
+                                    {% else %}
+                                    <span class="ap-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if project.invoice_status %}
+                                    <span class="ap-badge ap-badge--{{ 'success' if project.invoice_status == '已开票' else 'info' if project.invoice_status == '部分开票' else 'warning' if project.invoice_status == '未开票' else 'neutral' }}">{{ project.invoice_status }}</span>
+                                    {% else %}
+                                    <span class="ap-muted">-</span>
+                                    {% endif %}
+                                </td>
+                                <td><span class="ap-contact" title="{{ project.owner_name or '' }}">{{ project.owner_name or '-' }}</span></td>
+                                <td><span class="ap-phone">{{ project.owner_phone or '-' }}</span></td>
+                                <td>
+                                    <div class="ap-actions">
+                                        <a href="/project/detail/{{ project.id }}" class="ap-icon-btn" title="查看详情" aria-label="查看项目 {{ project.name or '' }} 详情">
+                                            <i class="bi bi-eye" aria-hidden="true"></i>
+                                        </a>
+                                        <a href="/project/edit/{{ project.id }}" class="ap-icon-btn" title="编辑项目" aria-label="编辑项目 {{ project.name or '' }}">
+                                            <i class="bi bi-pencil" aria-hidden="true"></i>
+                                        </a>
+                                        <a href="/project/{{ project.id }}/investment" class="ap-icon-btn ap-icon-btn--positive" title="投资估算" aria-label="查看项目 {{ project.name or '' }} 的投资估算">
+                                            <i class="bi bi-currency-dollar" aria-hidden="true"></i>
+                                        </a>
+                                        <a href="/project/{{ project.id }}/energy" class="ap-icon-btn ap-icon-btn--positive" title="能耗测算" aria-label="查看项目 {{ project.name or '' }} 的能耗测算">
+                                            <i class="bi bi-lightning" aria-hidden="true"></i>
+                                        </a>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
                 {% else %}
-                系统中还没有任何项目记录
+                <div class="ap-empty" id="admEmptyState">
+                    <span class="ap-empty__icon" aria-hidden="true"><i class="bi bi-clipboard-x"></i></span>
+                    <h3 class="ap-empty__title">暂无项目数据</h3>
+                    <p class="ap-empty__text">
+                        {% if has_filter %}当前筛选条件下没有找到匹配的项目{% else %}系统中还没有任何项目记录{% endif %}
+                    </p>
+                    <div class="ap-empty__actions">
+                        {% if has_filter %}
+                        <a href="/admin/projects" class="ap-btn ap-btn--secondary"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> 重置筛选</a>
+                        {% endif %}
+                        <a href="/project/add" class="ap-btn ap-btn--primary"><i class="bi bi-plus" aria-hidden="true"></i> 新增项目</a>
+                    </div>
+                </div>
                 {% endif %}
-            </p>
-            <div class="mt-3">
-                {% if keyword or start_date or end_date or contract_status or payment_status or invoice_status %}
-                <a href="/admin/projects" class="btn btn-secondary me-2"><i class="bi bi-arrow-clockwise"></i> 重置筛选</a>
-                {% endif %}
-                <a href="/project/add" class="btn btn-primary"><i class="bi bi-plus"></i> 新增项目</a>
             </div>
-        </div>
-        {% endif %}
-        </div>
+
+            <div id="admPaginationContainer">
+                {% if projects and projects.items and total_pages > 1 %}
+                <div class="ap-card__footer">
+                    <nav class="ap-pagination" aria-label="项目列表分页">
+                        {% if has_prev %}
+                        <a class="ap-page-btn" href="{{ prev_href }}">上一页</a>
+                        {% else %}
+                        <span class="ap-page-btn ap-page-btn--disabled" aria-disabled="true">上一页</span>
+                        {% endif %}
+                        <span class="ap-page-status">第 <strong>{{ current_page }}</strong> / {{ total_pages }} 页</span>
+                        <span class="ap-page-total">共 {{ total_count }} 条</span>
+                        {% if has_next %}
+                        <a class="ap-page-btn" href="{{ next_href }}">下一页</a>
+                        {% else %}
+                        <span class="ap-page-btn ap-page-btn--disabled" aria-disabled="true">下一页</span>
+                        {% endif %}
+                    </nav>
+                </div>
+                {% endif %}
+            </div>
+        </section>
     </div>
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
-<script>
-    var currentAdminPage = {{ projects.page|default(1) }};
-    var currentAdminFilters = {
-        keyword: '{{ keyword|default('') }}',
-        start_date: '{{ start_date|default('') }}',
-        end_date: '{{ end_date|default('') }}',
-        contract_status: '{{ contract_status|default('') }}',
-        payment_status: '{{ payment_status|default('') }}',
-        payment_group: '{{ payment_group|default('') }}',
-        invoice_status: '{{ invoice_status|default('') }}'
-    };
-
-    function escapeHtml(str) {
-        var div = document.createElement('div');
-        div.textContent = str || '-';
-        return div.innerHTML;
-    }
-
-    function getAdminFilters() {
-        return {
-            keyword: document.getElementById('adminKeyword').value.trim(),
-            start_date: document.getElementById('adminStartDate').value,
-            end_date: document.getElementById('adminEndDate').value,
-            contract_status: document.getElementById('adminContractStatus').value,
-            payment_status: document.getElementById('adminPaymentStatus').value,
-            invoice_status: document.getElementById('adminInvoiceStatus').value
-        };
-    }
-
-    function doAdminSearch(page) {
-        page = page || 1;
-        var f = getAdminFilters();
-        f.payment_group = currentAdminFilters.payment_group;
-        var params = new URLSearchParams({ context: 'admin', page: page, per_page: 20, keyword: f.keyword,
-            start_date: f.start_date, end_date: f.end_date, contract_status: f.contract_status,
-            payment_status: f.payment_status, payment_group: f.payment_group, invoice_status: f.invoice_status });
-        currentAdminFilters = f;
-        currentAdminPage = page;
-
-        var btn = document.getElementById('adminFilterBtn');
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-        btn.disabled = true;
-
-        fetch('/api/projects/search?' + params.toString())
-            .then(function(r) { return r.json(); })
-            .then(function(d) {
-                if (!d.success) return;
-                renderAdminRows(d.rows);
-                renderAdminPagination(d.pagination);
-                document.getElementById('admStatsBadge').textContent = '共 ' + d.pagination.total + ' 个项目';
-                document.getElementById('admCountText').textContent = d.pagination.total;
-
-                var info = document.getElementById('admFilterInfo');
-                var hasFilter = f.keyword || f.start_date || f.end_date || f.contract_status || f.payment_status || f.payment_group || f.invoice_status;
-                if (hasFilter) {
-                    var labels = [];
-                    if (f.keyword) labels.push('<span class="badge bg-info">关键词：' + f.keyword + '</span>');
-                    if (f.start_date) labels.push('<span class="badge bg-primary">从 ' + f.start_date + '</span>');
-                    if (f.end_date) labels.push('<span class="badge bg-primary">至 ' + f.end_date + '</span>');
-                    if (f.contract_status) labels.push('<span class="badge bg-secondary">' + f.contract_status + '</span>');
-                    if (f.payment_group === 'received') labels.push('<span class="badge bg-success">已收账款（已结款 + 部分结清）</span>');
-                    else if (f.payment_group === 'receivable') labels.push('<span class="badge bg-warning">应收账款（未结款 + 未结算）</span>');
-                    else if (f.payment_status) labels.push('<span class="badge bg-secondary">' + f.payment_status + '</span>');
-                    if (f.invoice_status) labels.push('<span class="badge bg-secondary">' + f.invoice_status + '</span>');
-                    info.innerHTML = '<i class="bi bi-info-circle"></i> 当前筛选：' + labels.join(' ') + ' | 共找到 <strong id="admCountText">' + d.pagination.total + '</strong> 个项目';
-                    info.style.display = '';
-                } else {
-                    info.style.display = 'none';
-                }
-
-                var exParams = [];
-                if (f.keyword) exParams.push('keyword=' + encodeURIComponent(f.keyword));
-                if (f.start_date) exParams.push('start_date=' + f.start_date);
-                if (f.end_date) exParams.push('end_date=' + f.end_date);
-                if (f.contract_status) exParams.push('contract_status=' + encodeURIComponent(f.contract_status));
-                if (f.payment_group) exParams.push('payment_group=' + f.payment_group);
-                if (f.payment_status) exParams.push('payment_status=' + encodeURIComponent(f.payment_status));
-                if (f.invoice_status) exParams.push('invoice_status=' + encodeURIComponent(f.invoice_status));
-                document.getElementById('admExportBtn').href = '/admin/projects/export' + (exParams.length ? '?' + exParams.join('&') : '');
-
-                if (history.pushState) {
-                    var url = '/admin/projects' + (exParams.length ? '?' + exParams.join('&') : '');
-                    history.pushState({page: page, filters: f}, '', url);
-                }
-            })
-            .catch(function(e) { console.error(e); })
-            .finally(function() {
-                btn.innerHTML = '<i class="bi bi-search"></i> 筛选';
-                btn.disabled = false;
-            });
-    }
-
-    function renderAdminRows(rows) {
-        var area = document.getElementById('admTableArea');
-        if (rows.length === 0) {
-            area.innerHTML = '<div class="empty-state"><i class="bi bi-clipboard-x"></i><h4>暂无项目数据</h4>' +
-                '<p>' + (getAdminFilters().keyword ? '当前筛选条件下没有找到匹配的项目' : '系统中还没有任何项目记录') + '</p>' +
-                '<div class="mt-3">' + (getAdminFilters().keyword ? '<a href="/admin/projects" class="btn btn-secondary me-2"><i class="bi bi-arrow-clockwise"></i> 重置筛选</a>' : '') +
-                '<a href="/project/add" class="btn btn-primary"><i class="bi bi-plus"></i> 新增项目</a></div></div>';
-            return;
-        }
-        var html = '<div class="card-body p-0"><div class="table-responsive"><table class="table table-hover mb-0 project-table"><thead><tr>' +
-            '<th>项目开始时间</th><th>项目名称</th><th>总投资(万元)</th><th>合同金额(万元)</th><th>合同情况</th><th>结款状态</th>' +
-            '<th>已结账款(万元)</th><th>未结账款(万元)</th><th>项目支出(万元)</th><th>发票情况</th><th>业主联系人</th><th>联系电话</th><th>操作</th></tr></thead><tbody>';
-        for (var i = 0; i < rows.length; i++) {
-            var r = rows[i];
-            var pStatusClass = '';
-            var pStatus = r.payment_status || '-';
-            if (pStatus === '已结清' || pStatus === '已结款') pStatusClass = 'badge bg-success';
-            else if (pStatus === '部分结清') pStatusClass = 'badge bg-warning';
-            else pStatusClass = 'badge bg-danger';
-            var cStatusClass = '';
-            if (r.contract_status === '已签订') cStatusClass = 'badge bg-success';
-            else if (r.contract_status === '未签订') cStatusClass = 'badge bg-warning';
-            else cStatusClass = 'badge bg-secondary';
-            var invClass = '';
-            if (r.invoice_status === '已开票') invClass = 'bg-success';
-            else if (r.invoice_status) invClass = 'bg-warning';
-            else invClass = 'bg-secondary';
-            html += '<tr>' +
-                '<td>' + (r.start_date_full ? '<span class="text-primary fw-bold">' + r.start_date_full + '</span>' : '<span class="text-warning">未填写</span>') + '</td>' +
-                '<td><a href="/project/detail/' + r.id + '" class="project-name-link">' + escapeHtml(r.name).substring(0, 20) + '</a></td>' +
-                '<td><strong>' + escapeHtml(r.total_investment) + '</strong></td>' +
-                '<td><strong>' + escapeHtml(r.contract_amount) + '</strong></td>' +
-                '<td><span class="' + cStatusClass + '">' + (r.contract_status || '<span class="text-muted">-</span>') + '</span></td>' +
-                '<td><span class="' + pStatusClass + '">' + pStatus + '</span></td>' +
-                '<td class="amount-value amount-settled">' + r.received_amt.toFixed(2) + '</td>' +
-                '<td class="amount-value amount-receivable">' + r.receivable_amt.toFixed(2) + '</td>' +
-                '<td>' + (r.project_expense > 0 ? '<span class="text-danger fw-bold">' + (r.project_expense / 10000).toFixed(2) + '</span>' : '<span class="text-muted">-</span>') + '</td>' +
-                '<td><span class="badge ' + invClass + '">' + (r.invoice_status || '<span class="text-muted">-</span>') + '</span></td>' +
-                '<td>' + escapeHtml(r.owner_name) + '</td>' +
-                '<td>' + escapeHtml(r.owner_phone) + '</td>' +
-                '<td>' +
-                '<a href="/project/detail/' + r.id + '" class="btn btn-sm btn-outline-primary" title="查看"><i class="bi bi-eye"></i></a> ' +
-                '<a href="/project/edit/' + r.id + '" class="btn btn-sm btn-outline-warning" title="编辑"><i class="bi bi-pencil"></i></a> ' +
-                '<a href="/project/' + r.id + '/investment" class="btn btn-sm btn-outline-info"><i class="bi bi-currency-dollar"></i></a> ' +
-                '<a href="/project/' + r.id + '/energy" class="btn btn-sm btn-outline-success"><i class="bi bi-lightning"></i></a>' +
-                '</td></tr>';
-        }
-        html += '</tbody></table></div></div>';
-        area.innerHTML = html;
-    }
-
-    function renderAdminPagination(pg) {
-        var container = document.getElementById('admPaginationContainer');
-        if (!container) {
-            var area = document.getElementById('admTableArea');
-            var div = document.createElement('div');
-            div.id = 'admPaginationContainer';
-            area.appendChild(div);
-            container = div;
-        }
-        if (pg.total_pages <= 1) { container.innerHTML = ''; return; }
-        var f = currentAdminFilters;
-        var ep = [];
-        if (f.keyword) ep.push('keyword=' + encodeURIComponent(f.keyword));
-        if (f.start_date) ep.push('start_date=' + f.start_date);
-        if (f.end_date) ep.push('end_date=' + f.end_date);
-        if (f.contract_status) ep.push('contract_status=' + encodeURIComponent(f.contract_status));
-        if (f.payment_group) ep.push('payment_group=' + f.payment_group);
-        if (f.payment_status) ep.push('payment_status=' + encodeURIComponent(f.payment_status));
-        if (f.invoice_status) ep.push('invoice_status=' + encodeURIComponent(f.invoice_status));
-        var html = '<div class="card-footer"><nav class="d-flex justify-content-center"><ul class="pagination mb-0">';
-        html += '<li class="page-item' + (!pg.has_prev ? ' disabled' : '') + '">';
-        html += '<a class="page-link" href="javascript:void(0)" onclick="doAdminSearch(' + pg.prev_num + ')">上一页</a></li>';
-        html += '<li class="page-item active"><span class="page-link">' + pg.current_page + '</span></li>';
-        html += '<li class="page-item' + (!pg.has_next ? ' disabled' : '') + '">';
-        html += '<a class="page-link" href="javascript:void(0)" onclick="doAdminSearch(' + pg.next_num + ')">下一页</a></li>';
-        html += '<li class="page-item disabled"><span class="page-link">共 ' + pg.total_pages + ' 页</span></li>';
-        html += '</ul></nav></div>';
-        container.innerHTML = html;
-    }
-
-    document.getElementById('adminFilterBtn').addEventListener('click', function() { doAdminSearch(1); });
-    document.getElementById('adminSearchBtn').addEventListener('click', function() { doAdminSearch(1); });
-    document.getElementById('adminResetBtn').addEventListener('click', function(e) {
-        e.preventDefault();
-        document.getElementById('adminKeyword').value = '';
-        document.getElementById('adminStartDate').value = '';
-        document.getElementById('adminEndDate').value = '';
-        document.getElementById('adminContractStatus').value = '';
-        document.getElementById('adminPaymentStatus').value = '';
-        document.getElementById('adminInvoiceStatus').value = '';
-        currentAdminFilters.payment_group = '';
-        doAdminSearch(1);
-    });
-    document.getElementById('adminKeyword').addEventListener('keydown', function(e) { if (e.key === 'Enter') doAdminSearch(1); });
-
-    window.addEventListener('popstate', function(e) {
-        if (e.state && e.state.filters) {
-            var s = e.state.filters;
-            document.getElementById('adminKeyword').value = s.keyword || '';
-            document.getElementById('adminStartDate').value = s.start_date || '';
-            document.getElementById('adminEndDate').value = s.end_date || '';
-            document.getElementById('adminContractStatus').value = s.contract_status || '';
-            document.getElementById('adminPaymentStatus').value = s.payment_status || '';
-            document.getElementById('adminInvoiceStatus').value = s.invoice_status || '';
-            currentAdminFilters.payment_group = s.payment_group || '';
-            doAdminSearch(e.state.page || 1);
-        }
-    });
-
-    document.addEventListener('DOMContentLoaded', function() {
-        renderAdminPagination({
-            current_page: {{ projects.page|default(1) }},
-            total_pages: {{ projects.pages|default(1) }},
-            total: {{ projects.total|default(projects.items|length) }},
-            has_prev: {{ 'true' if projects.has_prev else 'false' }},
-            has_next: {{ 'true' if projects.has_next else 'false' }},
-            prev_num: {{ projects.prev_num|default(1) }},
-            next_num: {{ projects.next_num|default(1) }}
-        });
-    });
-</script>
+<script type="application/json" id="adminProjectsData">{{ {
+    'pagination': {
+        'current_page': current_page,
+        'total_pages': total_pages,
+        'total': total_count,
+        'has_prev': has_prev,
+        'has_next': has_next,
+        'prev_num': prev_num,
+        'next_num': next_num
+    },
+    'filters': current_filters
+}|tojson }}</script>
+<script src="{{ url_for('static', filename='js/admin_projects.js') }}?v=20261223"></script>
 {% endblock %}
