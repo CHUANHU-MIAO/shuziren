@@ -47,6 +47,15 @@ def _next_followup_code(project_id):
     return 'F%d' % seq
 
 
+def _followup_notification_link(followup):
+    """跟进通知深链；历史数据缺少 report_id 时回退旧工作台摘要。"""
+    report_id = getattr(followup, 'report_id', None)
+    if report_id is not None:
+        return '/project/%d/report/%d#deliverables' % (
+            followup.project_id, report_id)
+    return '/project/detail/%d#reportCard' % followup.project_id
+
+
 def _notify_followup_scheduled(followup, report):
     """调度成功后通知项目创建者（防御性：失败不影响状态流转主流程）。"""
     from web.models import Project
@@ -65,7 +74,7 @@ def _notify_followup_scheduled(followup, report):
             content='报告已完成（DEV-001 阶段6 定时跟进）。系统将于%s自动核实'
                     '项目资料目录变化及审批/合同/应收款/回款状态，结果可在报告跟进记录中查询。'
                     % scheduled_date,
-            link_ref='/project/detail/%d#reportCard' % followup.project_id,
+            link_ref=_followup_notification_link(followup),
         )
     except Exception:
         db.session.rollback()  # 通知失败不影响跟进记录创建
@@ -265,7 +274,7 @@ def _notify_followup_done(followup):
                 followup.followup_code),
             content='跟进核实要点：%s。审批/合同/应收款/回款状态已按业务系统正式记录核实'
                     '（只读取证），详见跟进记录。' % directory.get('summary', '目录已检查'),
-            link_ref='/project/detail/%d#reportCard' % followup.project_id,
+            link_ref=_followup_notification_link(followup),
         )
     except Exception:
         db.session.rollback()

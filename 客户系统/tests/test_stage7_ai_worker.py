@@ -391,7 +391,7 @@ class Stage7AiWorkerTest(unittest.TestCase):
                 Notification.query.filter(Notification.title.like('%跟进完成%')).count(), 1
             )
 
-    def test_followup_notifications_use_project_detail_report_card_link(self):
+    def test_followup_notifications_use_report_workspace_deliverables_link(self):
         from web.extensions import db
         from web.notification_models import Notification
         from web.services.followup_service import (
@@ -400,7 +400,7 @@ class Stage7AiWorkerTest(unittest.TestCase):
         )
 
         report_id = self._new_report('通知链接修复验证')
-        expected = '/project/detail/%d#reportCard' % self.project_id
+        expected = '/project/%d/report/%d#deliverables' % (self.project_id, report_id)
         with self.app.app_context():
             followup, created = schedule_followup_for_report(report_id)
             self.assertTrue(created)
@@ -414,6 +414,7 @@ class Stage7AiWorkerTest(unittest.TestCase):
             self.assertEqual([n.link_ref for n in notifications], [expected, expected])
             self.assertNotIn('/projects/%d#report' % self.project_id,
                              [n.link_ref for n in notifications])
+            self.assertNotIn('/project/detail/', ' '.join(n.link_ref or '' for n in notifications))
 
     # ---------- 入口顺序 ----------
 

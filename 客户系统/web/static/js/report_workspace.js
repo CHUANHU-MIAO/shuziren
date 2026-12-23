@@ -735,17 +735,30 @@
         if (reportId && sectionId) sessionSet('rw:section:' + reportId, sectionId);
     }
 
+    function hashMode() {
+        var hash = window.location.hash || '';
+        if (/^#sec-\d+$/.test(hash)) return 'section';
+        if (hash === '#deliverables') return 'deliverables';
+        return null;
+    }
+
     function hashSectionId() {
         var m = /^#sec-(\d+)$/.exec(window.location.hash || '');
         return m ? Number(m[1]) : null;
     }
 
-    function syncUrl(reportId, sectionId) {
+    function syncUrl(reportId, sectionId, opts) {
+        opts = opts || {};
         var path = window.location.pathname;
         var m = /^(.*\/report)(?:\/\d+)?\/?$/.exec(path);
         if (m) path = m[1] + (reportId ? '/' + reportId : '');
         else if (reportId) path = path.replace(/\/+$/, '') + '/' + reportId;
-        var target = path + window.location.search + (sectionId ? '#sec-' + sectionId : '');
+        // #deliverables 是右栏深链：章节自动选中/刷新时保留，不由章节同步改写
+        var keepDeliverables = opts.keepHash ||
+            (!!sectionId && hashMode() === 'deliverables');
+        var hash = keepDeliverables ? (window.location.hash || '') :
+            (sectionId ? '#sec-' + sectionId : '');
+        var target = path + window.location.search + hash;
         if (target === window.location.pathname + window.location.search + window.location.hash) return;
         try { window.history.replaceState(null, '', target); } catch (err) { /* 忽略：不影响页面功能 */ }
     }
@@ -943,7 +956,7 @@
         renderReportSelect(id);
         renderReportHeader(report);
         renderOutline();
-        syncUrl(id, null);
+        syncUrl(id, null, { keepHash: hashMode() === 'deliverables' });
 
         state.deliverablesLoading = true;
         state.followupsLoading = true;
@@ -952,9 +965,10 @@
         loadDeliverables(id);
         loadFollowups(id);
         loadRecentTasks();
+        if (hashMode() === 'deliverables') setActiveTab('output', false);
 
         if (target) await loadSection(target, { viewVersionId: null, userInitiated: false });
-        else clearSectionPane({ keepHash: false });
+        else clearSectionPane({ keepHash: hashMode() === 'deliverables' });
         updateAiButtons();
     }
 
@@ -995,7 +1009,7 @@
             }
             await loadSection(target, { viewVersionId: opts.viewVersionId || null, userInitiated: false });
         } else {
-            clearSectionPane({ keepHash: false });
+            clearSectionPane({ keepHash: hashMode() === 'deliverables' });
         }
         return true;
     }
@@ -3138,6 +3152,10 @@
         window.addEventListener('beforeunload', pauseJobTimers);
         window.addEventListener('pageshow', function (event) { if (event && event.persisted) resumeJobPolling(); });
         window.addEventListener('hashchange', function () {
+            if (hashMode() === 'deliverables') {
+                setActiveTab('output', false);
+                return;
+            }
             var id = hashSectionId();
             if (id && state.report && state.flat.has(id) && Number(state.selectedSectionId) !== id) {
                 selectSection(id, { force: false, userInitiated: false });
