@@ -668,6 +668,8 @@
     max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    /* 横向滚动只发生在容器内；防止 Chromium 把表格滚动溢出计入根滚动宽度（390px 实测） */
+    contain: paint;
 }
 
 .au-table-wrap:focus-visible {
