@@ -3,7 +3,7 @@
 {% block title %}{{ p.name }} · 项目工作台{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/workbench.css') }}?v=20261223">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/workbench.css') }}?v=20261224">
 {% endblock %}
 
 {% block content %}
@@ -118,7 +118,10 @@
         <section class="wb-workspace" aria-label="项目资料与工作记录">
             <div class="wb-tabbar" role="tablist" aria-label="工作区页签">
                 <button type="button" class="wb-tab" id="tab-files" role="tab" aria-selected="true" aria-controls="panel-files" data-tab="files" tabindex="0">
-                    资料与依据 <span class="wb-tab-count">{{ attachments|length }}</span>
+                    项目资料 <span class="wb-tab-count">{{ attachments|length }}</span>
+                </button>
+                <button type="button" class="wb-tab" id="tab-deliverables" role="tab" aria-selected="false" aria-controls="panel-deliverables" data-tab="deliverables" tabindex="-1">
+                    成果文件 <span class="wb-tab-count">{{ project_deliverables|length }}</span>
                 </button>
                 <button type="button" class="wb-tab" id="tab-tasks" role="tab" aria-selected="false" aria-controls="panel-tasks" data-tab="tasks" tabindex="-1">
                     AI 任务 <span class="wb-tab-count" id="wbTabTaskCount">{{ ai_tasks|length }}</span>
@@ -134,11 +137,11 @@
             </div>
 
             <div class="wb-panels">
-                <!-- 1. 资料与依据：附件 + 解析状态 + 候选事实 + 计算记录 -->
+                <!-- 1. 项目资料：上传资料 + 解析状态 + 候选事实 + 计算记录（不含 AI 生成的正式成果） -->
                 <section class="wb-panel" id="panel-files" role="tabpanel" aria-labelledby="tab-files" tabindex="0">
                     <div class="wb-panel-head">
-                        <h2 class="wb-panel-title">资料与依据</h2>
-                        <p class="wb-panel-desc">资料与事实的集中入口：先上传并解析文件，再确认候选事实与计算记录。</p>
+                        <h2 class="wb-panel-title">项目资料</h2>
+                        <p class="wb-panel-desc">项目资料与依据的集中入口：先上传并解析项目资料，再确认候选事实与计算记录；资料与事实在此分区管理。</p>
                     </div>
 
                     <div class="wb-block" id="filesBlock">
@@ -166,7 +169,7 @@
                                     <div class="wb-file-info">
                                         <div class="wb-file-name">{{ attachment.filename }}</div>
                                         <div class="wb-file-meta">
-                                            <span class="wb-file-tag">{% if attachment.file_type == 'contract' %}合同文件{% elif attachment.file_type == 'report' %}成果文件{% else %}项目资料{% endif %}</span>
+                                            <span class="wb-file-tag">{% if attachment.file_type == 'contract' %}合同文件{% else %}项目资料{% endif %}</span>
                                             <span>{% if attachment.upload_time %}上传于 {{ attachment.upload_time.strftime('%Y-%m-%d %H:%M') }}{% else %}上传时间未知{% endif %}</span>
                                             <span>由 {{ attachment.upload_user or '未知用户' }} 上传</span>
                                         </div>
@@ -199,14 +202,14 @@
                         {% else %}
                         <div class="wb-empty wb-empty--boxed">
                             <i class="bi bi-folder2-open" aria-hidden="true"></i>
-                            <p class="wb-empty-title">暂无附件</p>
-                            <p class="wb-empty-desc">上传建设方案、设计资料等项目文件；解析后可提取候选事实。</p>
+                            <p class="wb-empty-title">暂无项目资料</p>
+                            <p class="wb-empty-desc">上传建设方案、设计资料、合同等；解析后可提取候选事实。AI 生成的正式成果请在「成果文件」页签查看。</p>
                         </div>
                         {% endif %}
 
                         {% if role != 'visitor' %}
                         <div class="wb-upload-block">
-                            <h3 class="wb-block-title">上传新附件</h3>
+                            <h3 class="wb-block-title">上传项目资料</h3>
                             <form method="post" action="{{ url_for('files.upload', project_id=p.id) }}" enctype="multipart/form-data" class="wb-upload-form" id="uploadForm">
                                 <div class="wb-upload" id="uploadArea" role="group" aria-label="上传文件区域">
                                     <i class="bi bi-cloud-arrow-up wb-upload-icon" aria-hidden="true"></i>
@@ -218,11 +221,12 @@
                                 <div class="wb-file-preview" id="filePreview" aria-live="polite"></div>
                                 <div class="wb-form-row">
                                     <div class="wb-field">
-                                        <label for="file_type" class="wb-label">文件类型</label>
+                                        <label for="file_type" class="wb-label">资料类型</label>
                                         <select name="file_type" id="file_type" class="wb-select">
+                                            <option value="material" selected>项目资料</option>
                                             <option value="contract">合同文件</option>
-                                            <option value="report">成果文件</option>
                                         </select>
+                                        <p class="wb-hint" id="fileTypeHint">上传的建设方案、设计资料、合同等作为项目资料，用于 AI 解析识别与编制参考；AI 生成的正式成果（Word/PDF）在「成果文件」页签查看。</p>
                                     </div>
                                 </div>
                                 <div class="wb-form-actions">
@@ -321,7 +325,71 @@
                     </div>
                 </section>
 
-                <!-- 2. AI 任务：列表 + 默认收起的高级发起表单 + 引用面板 -->
+                <!-- 2. 成果文件：AI 依据项目资料生成的正式成果（独立于上传资料） -->
+                <section class="wb-panel" id="panel-deliverables" role="tabpanel" aria-labelledby="tab-deliverables" tabindex="0" hidden>
+                    <div class="wb-panel-head">
+                        <h2 class="wb-panel-title">成果文件</h2>
+                        <p class="wb-panel-desc">AI 根据项目资料生成的正式成果（Word/PDF）与项目资料分开管理；可查看版本、状态、下载或进入报告工作区。</p>
+                    </div>
+
+                    {% if project_deliverables %}
+                    <div class="wb-block" id="deliverableListBlock">
+                        <div class="wb-block-head">
+                            <div>
+                                <h3 class="wb-block-title">AI 生成成果</h3>
+                                <p class="wb-block-meta">共 <strong id="wbDeliverableCount">{{ project_deliverables|length }}</strong> 份正式成果记录，按生成时间倒序排列；已废止成果仅保留记录与文件，不作为正式成果使用。</p>
+                            </div>
+                        </div>
+                        <ul class="wb-deliverable-list" id="deliverableList" aria-label="AI 根据项目资料生成的正式成果文件">
+                            {% for d in project_deliverables %}
+                            {% set report_row = deliverable_reports.get(d.report_id) %}
+                            {% set d_tone = 'success' if d.deliverable_status == '已生成' else 'neutral' if d.deliverable_status == '已归档' else 'danger' if d.deliverable_status == '已废止' else 'warning' %}
+                            <li class="wb-deliverable" data-deliverable-id="{{ d.id }}" data-deliverable-status="{{ d.deliverable_status }}">
+                                <div class="wb-deliverable-main">
+                                    <span class="wb-deliverable-icon" aria-hidden="true"><i class="bi bi-file-earmark-text"></i></span>
+                                    <div class="wb-deliverable-info">
+                                        <h4 class="wb-deliverable-name">{{ report_row.report_name if report_row else ('报告 #' ~ d.report_id) }}</h4>
+                                        <p class="wb-deliverable-meta">
+                                            <span class="wb-deliverable-code">成果编号 / 版本：{{ d.deliverable_code or '—' }}</span>
+                                            {% if d.snapshot_id %}<span>快照 #{{ d.snapshot_id }}</span>{% endif %}
+                                            <span>生成时间：{{ d.created_at.strftime('%Y-%m-%d %H:%M') if d.created_at else '—' }}</span>
+                                        </p>
+                                        <div class="wb-deliverable-status">
+                                            <span class="wb-badge" data-tone="{{ d_tone }}">{{ d.deliverable_status }}</span>
+                                            {% if d.deliverable_status == '已废止' %}
+                                            <span class="wb-deliverable-note">已废止成果仅保留记录与文件，不作为正式成果使用。</span>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="wb-deliverable-actions">
+                                    {% if d.word_path %}
+                                    <a class="wb-btn wb-btn-sm wb-btn-outline" href="{{ url_for('ai_reports.download_deliverable_api', report_id=d.report_id, deliverable_id=d.id) }}"><i class="bi bi-file-earmark-word" aria-hidden="true"></i> 下载 Word</a>
+                                    {% endif %}
+                                    {% if d.pdf_path %}
+                                    <a class="wb-btn wb-btn-sm wb-btn-outline" href="{{ url_for('ai_reports.download_deliverable_pdf_api', report_id=d.report_id, deliverable_id=d.id) }}"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> 下载 PDF</a>
+                                    {% endif %}
+                                    {% if role != 'visitor' %}
+                                    <a class="wb-btn wb-btn-sm wb-btn-outline" href="{{ workbench.reportBase }}/{{ d.report_id }}#deliverables"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> 查看成果与跟进</a>
+                                    {% endif %}
+                                </div>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                    {% else %}
+                    <div class="wb-empty wb-empty--boxed" id="deliverableEmpty">
+                        <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
+                        <p class="wb-empty-title">暂无 AI 生成成果文件</p>
+                        <p class="wb-empty-desc">在报告工作区生成正式成果后会列在这里；上传的项目资料不会进入此处。</p>
+                        {% if role != 'visitor' %}
+                        <p class="wb-deliverable-empty-action"><a class="wb-btn wb-btn-sm wb-btn-outline" href="/my_projects"><i class="bi bi-folder2-open" aria-hidden="true"></i> 前往我的工作</a></p>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </section>
+
+                <!-- 3. AI 任务：列表 + 默认收起的高级发起表单 + 引用面板 -->
                 <section class="wb-panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" tabindex="0" hidden>
                     <div class="wb-panel-head">
                         <h2 class="wb-panel-title">AI 任务</h2>
@@ -434,7 +502,7 @@
                 </section>
 
                 {% if role != 'visitor' %}
-                <!-- 3. 项目档案：原合同/开票/结款/提成与基本信息 -->
+                <!-- 4. 项目档案：原合同/开票/结款/提成与基本信息 -->
                 <section class="wb-panel" id="panel-archive" role="tabpanel" aria-labelledby="tab-archive" tabindex="0" hidden>
                     <div class="wb-panel-head">
                         <h2 class="wb-panel-title">项目档案</h2>
@@ -496,7 +564,7 @@
                     </div>
                 </section>
 
-                <!-- 4. 操作日志 -->
+                <!-- 5. 操作日志 -->
                 <section class="wb-panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" tabindex="0" hidden>
                     <div class="wb-panel-head">
                         <h2 class="wb-panel-title">操作日志</h2>
@@ -584,5 +652,5 @@ window.WORKBENCH = {{ workbench|tojson }};
     };
 })();
 </script>
-<script src="{{ url_for('static', filename='js/workbench.js') }}?v=20261223"></script>
+<script src="{{ url_for('static', filename='js/workbench.js') }}?v=20261224"></script>
 {% endblock %}

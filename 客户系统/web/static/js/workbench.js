@@ -1542,6 +1542,7 @@
             var hash = String(window.location.hash || '').replace(/^#/, '').toLowerCase();
             var aliases = {
                 'files': 'files', 'docs': 'files', 'materials': 'files', 'facts': 'files', 'calcs': 'files',
+                'deliverables': 'deliverables', 'outputs': 'deliverables',
                 'tasks': 'tasks', 'ai-tasks': 'tasks', 'archive': 'archive', 'logs': 'logs'
             };
             var key = aliases[hash];
