@@ -9,9 +9,13 @@
   在进程内自动启动 AI 调度线程（即使 .env 误设为 1）；
 - 创建 Flask app 后，显式启动 AiTaskScheduler 与 FollowupScheduler 各一个实例，
   复用原有状态机与调度类；
+- C13 Phase 1：当 DIFY_DELIVERABLE_SYNC_ENABLED=1 时，在同一进程内额外启动
+  DeliverableKnowledgeScheduler（正式成果知识库同步）；默认关闭。它的启动失败
+  只记录日志，不影响 AI 任务/跟进调度器；
 - 主线程等待退出信号，收到 SIGINT/SIGTERM 后置停止事件并等待线程收尾。
 
-部署约定：gunicorn web 服务保持调度关闭，由本进程独占两个调度线程。
+部署约定：gunicorn web 服务保持调度关闭，由本进程独占调度线程（知识库同步仅
+在服务端开关启用时增加一个独立调度线程，串行处理）。
 """
 
 import os
@@ -40,6 +44,9 @@ def start_worker_schedulers(app):
     不受 AI_TASK_SCHEDULER_ENABLED / FOLLOWUP_SCHEDULER_ENABLED 开关限制，
     专供独立 worker 使用；同进程重复调用时复用仍在运行的线程。
     任一调度器启动失败时，回滚本次已启动的线程后再抛出异常。
+    C13：DIFY_DELIVERABLE_SYNC_ENABLED=1 时额外启动知识库同步调度器并登记到
+    app.extensions['deliverable_knowledge_scheduler']；其启动失败只记日志，
+    不影响前两个调度器（返回值保持二元组，兼容既有调用方）。
     """
     from web.services.ai_task_scheduler import AiTaskScheduler
     from web.services.followup_scheduler import FollowupScheduler
@@ -90,12 +97,34 @@ def start_worker_schedulers(app):
             '报告跟进调度器已启动（独立 worker，interval=%s 秒）',
             followup_scheduler.interval,
         )
+
+    # C13 Phase 1：知识库同步调度（默认关闭；只由本独立 worker 启动，web 进程不启动）。
+    # 启动失败不能杀死 AI 任务/跟进调度：记录异常后继续。
+    try:
+        from web.services.deliverable_knowledge_scheduler import (
+            start_deliverable_knowledge_scheduler,
+        )
+
+        start_deliverable_knowledge_scheduler(app)
+    except Exception:
+        app.logger.exception('知识库同步调度器启动失败，AI 任务/跟进调度不受影响')
     return ai_scheduler, followup_scheduler
 
 
 def stop_worker_schedulers(schedulers, timeout=None):
-    """置停止事件并等待调度线程退出；先全部置位，避免串行等待。"""
+    """置停止事件并等待调度线程退出；先全部置位，避免串行等待。
+
+    兼容旧的二元组返回值：若 app.extensions 中登记了知识库同步调度器（仅开关
+    启用时存在），自动补充停止，不需要调用方改签名。
+    """
     active = [scheduler for scheduler in (schedulers or ()) if scheduler is not None]
+    for scheduler in list(active):
+        app = getattr(scheduler, 'app', None)
+        extensions = getattr(app, 'extensions', None) if app is not None else None
+        extra = extensions.get('deliverable_knowledge_scheduler') \
+            if isinstance(extensions, dict) else None
+        if extra is not None and extra not in active:
+            active.append(extra)
     for scheduler in active:
         scheduler.stop()
     for scheduler in active:

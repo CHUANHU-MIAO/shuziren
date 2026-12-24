@@ -604,6 +604,9 @@
 .rw-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .rw-card-note { margin: 0; color: var(--rw-muted); font-size: 12px; line-height: 1.6; }
 .rw-card-details { min-width: 0; margin-top: 2px; }
+/* C13：知识库同步状态（只读展示；失败原因为服务端脱敏短句） */
+.rw-sync-status { color: var(--rw-fg-body); font-weight: 600; }
+.rw-sync-error { color: var(--rw-danger-text); overflow-wrap: anywhere; }
 
 /* ---------- 右栏：数据依赖与影响（F4 C9-1） ---------- */
 .rw-dep-panel {
