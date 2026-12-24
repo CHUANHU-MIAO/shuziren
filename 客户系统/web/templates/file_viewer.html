@@ -3,50 +3,89 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>在线查看 - {{ filename }}</title>
+    <title>在线查看 - {{ selected_file.name if selected_file else project.name }}</title>
     <link rel="icon" href="data:,">
     <link href="{{ url_for('static', filename='vendor/bootstrap/5.3.2/css/bootstrap.min.css') }}" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css') }}">
-    <style>
-        html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
-        .viewer-header {
-            display: flex; align-items: center; justify-content: space-between;
-            padding: 8px 16px; background: #f8f9fa; border-bottom: 1px solid #dee2e6;
-            height: 48px; box-sizing: border-box;
-        }
-        .viewer-header .filename { font-size: 14px; font-weight: 500; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
-        .viewer-body { height: calc(100% - 48px); }
-        .viewer-body iframe { width: 100%; height: 100%; border: none; }
-        .viewer-body img { max-width: 100%; max-height: 100%; display: block; margin: 0 auto; object-fit: contain; }
-        .viewer-body pre { width: 100%; height: 100%; margin: 0; padding: 16px; overflow: auto; background: #fff; font-size: 14px; white-space: pre-wrap; word-wrap: break-word; }
-        .unsupported-msg { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: #666; }
-        .unsupported-msg i { font-size: 64px; margin-bottom: 16px; color: #adb5bd; }
-    </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/file_viewer.css') }}?v=20261224">
 </head>
 <body>
     <div class="viewer-header">
-        <span class="filename"><i class="bi bi-file-earmark"></i> {{ filename }}</span>
-        <div>
-            <a href="/admin/database/view/{{ file_id }}" target="_blank" class="btn btn-sm btn-outline-primary" title="新窗口打开"><i class="bi bi-box-arrow-up-right"></i></a>
-            <a href="/admin/database" class="btn btn-sm btn-outline-secondary" title="返回列表"><i class="bi bi-arrow-left"></i> 返回</a>
+        <span class="filename">
+            <i class="bi bi-file-earmark"></i>
+            {% if selected_file %}{{ selected_file.name }}{% else %}{{ project.name }} · 项目文件{% endif %}
+        </span>
+        <div class="viewer-actions">
+            {% if selected_file %}
+                <a href="{{ url_for('files.download', project_id=project.id, filename=selected_file.name) }}" class="btn btn-sm btn-primary" title="下载文件"><i class="bi bi-download"></i> 下载</a>
+                <a href="{{ url_for('files.file_viewer', project_id=project.id) }}" class="btn btn-sm btn-outline-secondary" title="返回文件列表"><i class="bi bi-list-ul"></i> 文件列表</a>
+            {% endif %}
+            <a href="{{ url_for('projects.project_detail', project_id=project.id) }}" class="btn btn-sm btn-outline-secondary" title="返回项目详情"><i class="bi bi-arrow-left"></i> 返回项目</a>
         </div>
     </div>
     <div class="viewer-body">
-        {% if file_ext in ['.pdf'] %}
-            <iframe src="/admin/database/raw/{{ file_id }}"></iframe>
-        {% elif file_ext in ['.png', '.jpg', '.jpeg', '.gif'] %}
-            <img src="/admin/database/raw/{{ file_id }}" alt="{{ filename }}">
-        {% elif file_ext in ['.txt', '.html', '.htm'] %}
-            <iframe src="/admin/database/raw/{{ file_id }}"></iframe>
-        {% elif file_ext in ['.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'] %}
-            <iframe src="https://view.officeapps.live.com/op/embed.aspx?src={{ request.host_url }}admin/database/raw/{{ file_id }}" style="width:100%;height:100%;border:none;" frameborder="0"></iframe>
+        {% if selected_file %}
+            {% set file_ext = selected_file.ext %}
+            {% if file_ext == '.pdf' %}
+                <iframe src="{{ url_for('files.raw', project_id=project.id, filename=selected_file.name) }}" title="{{ selected_file.name }}"></iframe>
+            {% elif file_ext in ['.png', '.jpg', '.jpeg', '.gif'] %}
+                <img src="{{ url_for('files.raw', project_id=project.id, filename=selected_file.name) }}" alt="{{ selected_file.name }}">
+            {% elif file_ext in ['.txt'] %}
+                <iframe src="{{ url_for('files.raw', project_id=project.id, filename=selected_file.name) }}" title="{{ selected_file.name }}"></iframe>
+            {% elif file_ext in ['.html', '.htm'] %}
+                <iframe src="{{ url_for('files.raw', project_id=project.id, filename=selected_file.name) }}" title="{{ selected_file.name }}" sandbox=""></iframe>
+            {% elif file_ext in ['.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'] %}
+                <div class="unsupported-msg office-notice">
+                    <i class="bi bi-file-earmark-word"></i>
+                    <h5>Office 文件在线预览暂未启用，请下载后查看</h5>
+                    <p class="text-muted">为防止文件外发，本系统不会把项目文件提交给外部在线预览服务。</p>
+                    <a href="{{ url_for('files.download', project_id=project.id, filename=selected_file.name) }}" class="btn btn-primary"><i class="bi bi-download"></i> 下载文件</a>
+                </div>
+            {% else %}
+                <div class="unsupported-msg">
+                    <i class="bi bi-file-earmark-x"></i>
+                    <h5>暂不支持在线预览此文件类型</h5>
+                    <p class="text-muted">{{ file_ext or '未知' }} 格式的文件无法在浏览器中直接查看</p>
+                    <a href="{{ url_for('files.download', project_id=project.id, filename=selected_file.name) }}" class="btn btn-primary"><i class="bi bi-download"></i> 下载文件</a>
+                </div>
+            {% endif %}
         {% else %}
-            <div class="unsupported-msg">
-                <i class="bi bi-file-earmark-x"></i>
-                <h5>暂不支持在线预览此文件类型</h5>
-                <p class="text-muted">{{ file_ext }} 格式的文件无法在浏览器中直接查看</p>
-                <a href="/admin/database/download/{{ file_id }}" class="btn btn-primary"><i class="bi bi-download"></i> 下载文件</a>
-            </div>
+            {% if files %}
+                <div class="file-list-wrap">
+                    <div class="file-list-title">共 {{ files|length }} 个文件</div>
+                    <div class="table-responsive">
+                        <table class="table file-list align-middle">
+                            <thead>
+                                <tr>
+                                    <th scope="col">文件名</th>
+                                    <th scope="col">大小</th>
+                                    <th scope="col">修改时间</th>
+                                    <th scope="col" class="text-end">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for f in files %}
+                                <tr>
+                                    <td class="file-name"><i class="bi bi-file-earmark"></i> {{ f.name }}</td>
+                                    <td class="file-meta">{{ f.size_text }}</td>
+                                    <td class="file-meta">{{ f.mtime_text }}</td>
+                                    <td class="text-end file-actions">
+                                        <a href="{{ url_for('files.file_viewer', project_id=project.id, file=f.name) }}" class="btn btn-sm btn-outline-primary"><i class="bi bi-eye"></i> 查看</a>
+                                        <a href="{{ url_for('files.download', project_id=project.id, filename=f.name) }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-download"></i> 下载</a>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            {% else %}
+                <div class="unsupported-msg">
+                    <i class="bi bi-folder2-open"></i>
+                    <h5>暂无可查看的项目文件</h5>
+                    <p class="text-muted">请先在项目详情页上传资料文件。</p>
+                </div>
+            {% endif %}
         {% endif %}
     </div>
 </body>

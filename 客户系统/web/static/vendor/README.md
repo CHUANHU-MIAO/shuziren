@@ -47,4 +47,4 @@
 - `energy_estimate.html`：Chart.js 4.4.1（`chart.umd.min.js`）。
 - `login.html`：Bootstrap Icons 1.11.3 CSS + `static/css/login.css`（系统字体栈，不使用 Google Fonts）。
 
-说明：`file_viewer.html` 中 Office 文档预览的 `view.officeapps.live.com` iframe 是可选的外部在线预览服务，不属于静态资源依赖；PDF/图片/文本等类型均为本地渲染，本次未改动该功能。
+说明：`file_viewer.html` 已移除 `view.officeapps.live.com` 外部 Office 在线预览 iframe（用户确认暂不需要 Office 在线预览）；Office 类型只显示本地下载占位，PDF/图片/TXT/HTML 仍由本地 `/files/raw/<project_id>/<filename>` 内联渲染；查看页样式位于 `static/css/file_viewer.css`，不引用任何外部资源。

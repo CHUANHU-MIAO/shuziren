@@ -1,6 +1,7 @@
 /* ============================================================
    专业计算 / 财务选择页面皮肤（UI-001）
-   - 作用域：仅 .calc-page 及其后代，不影响其它页面。
+   - 作用域：.calc-page 及其后代（计算器页主体），以及 .calc-fin-modal 及其后代
+     （财务共享模态，模板块位于 .calc-page 外层）；不影响其它页面。
    - 仅做视觉覆盖：不改变任何计算脚本、表单字段或业务结构。
    - 色板：主色 #1E3A5F、辅助 #2563EB、成功 #047857、
      提醒 #B45309、危险 #B91C1C、底 #F8FAFC、文字 #0F172A / #475569、
@@ -1726,6 +1727,291 @@
     .calc-page .btn:active,
     .calc-page.calc-select .btn-lg:hover,
     .calc-page.calc-select .btn-lg:active {
+        transform: none !important;
+    }
+}
+
+/* ---------- 14. 共享财务模态（模板块位于 .calc-page 外层，仅财务一般/专项债页引用） ----------
+   作用域：仅 .calc-fin-modal 及其后代；不改模态 DOM 结构、字段与业务行为，只做视觉覆盖。 */
+.calc-fin-modal {
+    --calc-primary: #1E3A5F;
+    --calc-primary-dark: #16304F;
+    --calc-secondary: #2563EB;
+    --calc-focus: #2563EB;
+    --calc-success: #047857;
+    --calc-success-strong: #065F46;
+    --calc-danger: #B91C1C;
+    --calc-danger-strong: #991B1B;
+    --calc-bg: #F8FAFC;
+    --calc-surface: #FFFFFF;
+    --calc-text: #0F172A;
+    --calc-text-secondary: #334155;
+    --calc-muted: #475569;
+    --calc-border: #E4E7EB;
+    --calc-border-strong: #CBD5E1;
+    --calc-font-sans: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 15px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+}
+
+.calc-fin-modal .modal-content {
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-border);
+    border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+    color: var(--calc-text);
+}
+
+.calc-fin-modal .modal-header {
+    align-items: center;
+    gap: 8px;
+    padding: 14px 18px;
+    background-color: var(--calc-bg);
+    border-bottom: 1px solid var(--calc-border);
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+}
+
+.calc-fin-modal .modal-title {
+    color: var(--calc-primary);
+    font-family: var(--calc-font-sans);
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.45;
+    letter-spacing: 0.01em;
+}
+
+.calc-fin-modal .modal-body {
+    padding: 16px 18px;
+    background-color: var(--calc-surface);
+    color: var(--calc-text);
+}
+
+.calc-fin-modal .modal-footer {
+    gap: 8px;
+    padding: 12px 18px;
+    background-color: var(--calc-bg);
+    border-top: 1px solid var(--calc-border);
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+
+.calc-fin-modal .form-label {
+    margin-bottom: 4px;
+    color: var(--calc-text-secondary);
+    font-family: var(--calc-font-sans);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0;
+}
+
+.calc-fin-modal .form-control,
+.calc-fin-modal .form-select {
+    min-height: 36px;
+    padding: 6px 10px;
+    background-color: var(--calc-surface);
+    border: 1px solid var(--calc-border-strong);
+    border-radius: 6px;
+    box-shadow: none;
+    color: var(--calc-text);
+    font-family: var(--calc-font-sans);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.calc-fin-modal .form-control::placeholder {
+    color: var(--calc-muted);
+    opacity: 1;
+}
+
+.calc-fin-modal .form-control:hover,
+.calc-fin-modal .form-select:hover {
+    border-color: #94A3B8;
+}
+
+.calc-fin-modal .form-control:focus,
+.calc-fin-modal .form-select:focus {
+    background-color: var(--calc-surface);
+    border-color: var(--calc-focus);
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 0;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+    color: var(--calc-text);
+}
+
+.calc-fin-modal .form-control-sm,
+.calc-fin-modal .form-select-sm {
+    min-height: 32px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    font-size: 0.8125rem;
+}
+
+.calc-fin-modal .form-select-sm {
+    padding-right: 30px;
+}
+
+.calc-fin-modal .form-select option {
+    background-color: var(--calc-surface);
+    color: var(--calc-text);
+}
+
+.calc-fin-modal .form-check-input {
+    border-color: #94A3B8;
+}
+
+.calc-fin-modal .form-check-input:checked {
+    background-color: var(--calc-primary);
+    border-color: var(--calc-primary);
+}
+
+.calc-fin-modal .form-check-input:focus {
+    border-color: var(--calc-focus);
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+.calc-fin-modal .form-check-label {
+    color: var(--calc-text-secondary);
+}
+
+.calc-fin-modal .btn {
+    --bs-btn-focus-box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 7px 14px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background-image: none;
+    box-shadow: none;
+    font-family: var(--calc-font-sans);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: center;
+    white-space: nowrap;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.calc-fin-modal .btn-sm {
+    min-height: 32px;
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 0.8125rem;
+}
+
+.calc-fin-modal .btn-primary {
+    background-color: #1E3A5F;
+    border-color: #1E3A5F;
+    color: #FFFFFF;
+}
+
+.calc-fin-modal .btn-primary:hover {
+    background-color: #16304F;
+    border-color: #16304F;
+    color: #FFFFFF;
+}
+
+.calc-fin-modal .btn-primary:focus-visible {
+    background-color: #16304F;
+    border-color: #16304F;
+    color: #FFFFFF;
+}
+
+.calc-fin-modal .btn-secondary {
+    background-color: #FFFFFF;
+    border-color: #CBD5E1;
+    color: #0F172A;
+}
+
+.calc-fin-modal .btn-secondary:hover {
+    background-color: #F1F5F9;
+    border-color: #94A3B8;
+    color: #0F172A;
+}
+
+.calc-fin-modal .btn-secondary:focus-visible {
+    background-color: #F1F5F9;
+    border-color: #94A3B8;
+    color: #0F172A;
+}
+
+.calc-fin-modal .btn:disabled,
+.calc-fin-modal .btn.disabled {
+    opacity: 0.55;
+    box-shadow: none;
+    cursor: not-allowed;
+}
+
+.calc-fin-modal .btn-close {
+    opacity: 0.6;
+}
+
+.calc-fin-modal .btn-close:hover {
+    opacity: 0.85;
+}
+
+.calc-fin-modal a:focus-visible,
+.calc-fin-modal button:focus-visible,
+.calc-fin-modal input:focus-visible,
+.calc-fin-modal select:focus-visible,
+.calc-fin-modal textarea:focus-visible,
+.calc-fin-modal [tabindex]:focus-visible {
+    outline: 2px solid var(--calc-focus);
+    outline-offset: 2px;
+}
+
+@media (max-width: 767.98px) {
+    .calc-fin-modal .modal-header {
+        padding: 12px 14px;
+    }
+
+    .calc-fin-modal .modal-body {
+        padding: 14px;
+    }
+
+    .calc-fin-modal .modal-footer {
+        padding: 10px 14px;
+    }
+
+    .calc-fin-modal .btn-sm {
+        min-height: 40px;
+        padding: 7px 14px;
+    }
+
+    .calc-fin-modal .form-control-sm,
+    .calc-fin-modal .form-select-sm {
+        min-height: 40px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .calc-fin-modal,
+    .calc-fin-modal *,
+    .calc-fin-modal *::before,
+    .calc-fin-modal *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+
+    .calc-fin-modal.fade .modal-dialog {
+        transition: none !important;
+    }
+
+    .calc-fin-modal .btn:hover,
+    .calc-fin-modal .btn:active {
         transform: none !important;
     }
 }
