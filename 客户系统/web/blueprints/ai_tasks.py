@@ -138,7 +138,14 @@ def list_tasks_api():
         query = query.filter_by(status=status)
     limit = min(max(request.args.get('limit', 50, type=int), 1), 200)
     tasks = query.order_by(AiTask.created_at.desc()).limit(limit).all()
-    return jsonify({'success': True, 'data': [task_to_dict(task) for task in tasks]})
+    # 列表摘要投影：仅显式传 0/false 时省略 input_summary/result_summary；
+    # 缺省、1/true 及其它任意值都保持完整输出，详情端点不受影响。
+    include_summary_arg = (request.args.get('include_summary') or '').strip().lower()
+    include_summary = include_summary_arg not in ('0', 'false')
+    return jsonify({
+        'success': True,
+        'data': [task_to_dict(task, include_summary=include_summary) for task in tasks],
+    })
 
 
 @ai_tasks_bp.route('/tasks/<int:task_id>', methods=['GET'])
