@@ -964,7 +964,7 @@
         renderFollowups();
         loadDeliverables(id);
         loadFollowups(id);
-        loadRecentTasks();
+        // 最近任务为项目级，由 init 与任务动作后的显式调用负责刷新；loadReport 不重复请求。
         if (hashMode() === 'deliverables') setActiveTab('output', false);
 
         if (target) await loadSection(target, { viewVersionId: null, userInitiated: false });
@@ -2067,7 +2067,7 @@
         var seq = ++state.tasksSeq;
         state.recentTasksLoading = true;
         if (!state.recentTasks.length) renderRecentTasks();
-        var res = await api('GET', '/api/ai/tasks?project_id=' + encodeURIComponent(String(projectId)) + '&limit=50');
+        var res = await api('GET', '/api/ai/tasks?project_id=' + encodeURIComponent(String(projectId)) + '&limit=50&include_summary=0');
         if (seq !== state.tasksSeq) return;
         state.recentTasksLoading = false;
         if (!res.ok || !res.data.success) {

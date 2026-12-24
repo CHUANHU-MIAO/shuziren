@@ -680,8 +680,14 @@ def process_next_task(client=None):
     return execute_task(task.id, client=client)
 
 
-def task_to_dict(task):
-    return {
+def task_to_dict(task, include_summary=True):
+    """把 AI 任务序列化为字典。
+
+    include_summary 默认为 True，保持原有完整输出（键与顺序不变）；
+    仅当显式传入 False 时省略 input_summary/result_summary，且不读取这两个字段，
+    供任务列表端点按需投影；任务详情端点始终使用默认完整输出。
+    """
+    data = {
         'id': task.id,
         'project_id': task.project_id,
         'task_type': task.task_type,
@@ -694,8 +700,11 @@ def task_to_dict(task):
         'assigned_agent': task.assigned_agent,
         'workflow_code': task.workflow_code,
         'workflow_version': task.workflow_version,
-        'input_summary': task.input_summary,
-        'result_summary': task.result_summary,
+    }
+    if include_summary:
+        data['input_summary'] = task.input_summary
+        data['result_summary'] = task.result_summary
+    data.update({
         'error_message': task.error_message,
         'retry_count': task.retry_count,
         'max_retries': task.max_retries,
@@ -704,7 +713,8 @@ def task_to_dict(task):
         'started_at': task.started_at.isoformat() if task.started_at else None,
         'completed_at': task.completed_at.isoformat() if task.completed_at else None,
         'updated_at': task.updated_at.isoformat() if task.updated_at else None,
-    }
+    })
+    return data
 
 
 def step_to_dict(step):
