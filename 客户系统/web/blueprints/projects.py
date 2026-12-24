@@ -5,7 +5,7 @@ from flask_login import login_required, current_user
 from web.models import Project, User, Log, Attachment
 from web.ai_models import AiTask
 from web.document_models import ProjectDocumentIndex, ProjectFact, FileParseTask
-from web.report_models import Report, ReportSection
+from web.report_models import Report, ReportDeliverable, ReportSection
 from web.extensions import db
 from sqlalchemy import func, case
 from web.services.project_service import get_index_statistics
@@ -320,6 +320,16 @@ def project_detail(project_id):
         .all()
     )
     ai_tasks = AiTask.query.filter_by(project_id=project.id).order_by(AiTask.created_at.desc()).limit(20).all()
+    # AI 生成的正式成果（ReportDeliverable）单独分区展示：只读查询，不改状态。
+    # 按项目隔离并全部列出（当前数据量小，不做截断，避免无谓丢失历史版本）。
+    project_deliverables = (
+        ReportDeliverable.query.filter_by(project_id=project.id)
+        .order_by(ReportDeliverable.created_at.desc(), ReportDeliverable.id.desc())
+        .all()
+    )
+    deliverable_reports = {
+        report.id: report for report in Report.query.filter_by(project_id=project.id).all()
+    }
     document_indexes = ProjectDocumentIndex.query.filter_by(project_id=project.id).order_by(ProjectDocumentIndex.id.asc()).all()
     doc_index_by_file = {row.file_id: row for row in document_indexes}
     project_facts = ProjectFact.query.filter_by(project_id=project.id).order_by(
@@ -388,6 +398,8 @@ def project_detail(project_id):
                            logs=logs,
                            logs_total=logs_total,
                            ai_tasks=ai_tasks,
+                           project_deliverables=project_deliverables,
+                           deliverable_reports=deliverable_reports,
                            doc_index_by_file=doc_index_by_file,
                            project_facts=project_facts,
                            parse_task_by_id=parse_task_by_id,

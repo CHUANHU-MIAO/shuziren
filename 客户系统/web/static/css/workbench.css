@@ -830,6 +830,90 @@
     margin: 0;
 }
 
+/* ---------- AI 生成成果文件（与项目资料分区） ---------- */
+.wb-deliverable-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.wb-deliverable {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+    padding: 12px 14px;
+    background: #fff;
+    border: 1px solid var(--wb-border, #E4E7EB);
+    border-radius: 8px;
+}
+.wb-deliverable-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    flex: 1 1 320px;
+    min-width: 0;
+}
+.wb-deliverable-icon {
+    flex: none;
+    display: inline-flex;
+    margin-top: 2px;
+    font-size: 24px;
+    line-height: 1;
+    color: #1D4ED8;
+}
+.wb-deliverable-info {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.wb-deliverable-name {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--wb-fg, #0F172A);
+    overflow-wrap: anywhere;
+}
+.wb-deliverable-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--wb-muted, #475569);
+    overflow-wrap: anywhere;
+}
+.wb-deliverable-code {
+    font-weight: 600;
+    color: #334155;
+}
+.wb-deliverable-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-top: 7px;
+}
+.wb-deliverable-note {
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--wb-muted, #475569);
+    overflow-wrap: anywhere;
+}
+.wb-deliverable-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.wb-deliverable-empty-action {
+    margin: 12px 0 0;
+}
+
 /* ---------- 上传 ---------- */
 .wb-upload-block {
     margin-top: 18px;
@@ -1431,6 +1515,12 @@
         padding: 10px;
     }
     .wb-file-actions {
+        width: 100%;
+    }
+    .wb-deliverable {
+        padding: 10px;
+    }
+    .wb-deliverable-actions {
         width: 100%;
     }
     .wb-btn {
