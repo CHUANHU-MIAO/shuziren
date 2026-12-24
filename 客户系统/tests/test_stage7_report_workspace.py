@@ -44,7 +44,7 @@ class ReportWorkspaceStaticTest(unittest.TestCase):
             self.assertIn(block, html)
         self.assertIn("url_for('static', filename='css/report_workspace.css')", html)
         self.assertIn("url_for('static', filename='js/report_workspace.js')", html)
-        self.assertIn('?v=20261224b', html)
+        self.assertIn('?v=20261224c', html)
         # 不自行引入外部字体/脚本/样式
         self.assertNotRegex(html, r'<link[^>]+href="https?://')
         self.assertNotRegex(html, r'<script[^>]+src="https?://')

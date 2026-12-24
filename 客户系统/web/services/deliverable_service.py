@@ -562,6 +562,8 @@ def deliverable_to_dict(deliverable):
         'report_version': log.get('report_version'),
         'checks': log.get('checks'),
         'archived_at': log.get('archived_at'),
+        # C13：知识库同步公开状态（generation_log.dify_sync；含密钥的配置不在此处）
+        'dify_sync': log.get('dify_sync'),
     }
 
 

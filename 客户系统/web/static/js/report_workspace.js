@@ -10,6 +10,8 @@
     var projectId = Number(cfg.projectId) || 0;
     var canEdit = !!cfg.canEdit;
     var canReview = !!cfg.canReview;
+    var isAdmin = cfg.role === 'admin';
+    var syncInFlight = {};
     var initialReportId = (cfg.initialReportId !== undefined && cfg.initialReportId !== null) ? Number(cfg.initialReportId) : null;
 
     /* ---------- 温和兜底：合并后 window.UI 由 base.html 提供 ---------- */
@@ -91,6 +93,7 @@
         deliverablesLoading: false,
         deliverablesError: '',
         deliverablesSeq: 0,
+        syncPollTimer: null,
         followups: null,
         followupsLoading: false,
         followupsError: '',
@@ -2814,7 +2817,22 @@
             host.appendChild(make('p', 'rw-empty-note', '暂无正式成果。全部章节完成审核并通过生成前检查后，可在此生成 Word 正式成果。'));
             return;
         }
-        rows.forEach(function (row) { host.appendChild(buildDeliverableCard(row)); });
+        var syncPending = false;
+        rows.forEach(function (row) {
+            host.appendChild(buildDeliverableCard(row));
+            var sy = row && row.dify_sync;
+            if (sy && (sy.status === '待同步' || sy.status === '同步中' || sy.status === '索引中')) syncPending = true;
+        });
+        if (syncPending) scheduleSyncRefresh(Number(state.report.id));
+    }
+
+    /* 知识库同步为异步派生流程：存在待同步/同步中/索引中成果时，定时刷新公开状态 */
+    function scheduleSyncRefresh(rid) {
+        if (state.syncPollTimer) clearTimeout(state.syncPollTimer);
+        state.syncPollTimer = setTimeout(function () {
+            state.syncPollTimer = null;
+            if (state.report && Number(state.report.id) === rid) loadDeliverables(rid);
+        }, 3000);
     }
 
     function buildDeliverableCard(row) {
@@ -2833,6 +2851,19 @@
         if (row.archived_at) meta.push('归档于 ' + fmtTime(row.archived_at));
         card.appendChild(make('p', 'rw-card-meta', meta.join(' · ')));
         if (voided) card.appendChild(make('p', 'rw-card-note', '已废止，仅供留存，不可下载或转换。'));
+
+        /* C13：知识库同步为派生副本，只读展示公开状态与脱敏失败原因（不含任何密钥） */
+        var sync = (row && row.dify_sync && typeof row.dify_sync === 'object') ? row.dify_sync : null;
+        var syncStatus = sync && sync.status ? String(sync.status) : '';
+        if (syncStatus) {
+            var syncMeta = '知识库同步：' + syncStatus;
+            if (syncStatus === '已同步' && sync.synced_at) syncMeta += ' · ' + fmtTime(sync.synced_at);
+            else if (syncStatus === '同步中' || syncStatus === '索引中') syncMeta += ' · 后台处理中，稍后自动刷新';
+            card.appendChild(make('p', 'rw-card-meta rw-sync-status', syncMeta));
+            if (syncStatus === '失败' && sync.last_error) {
+                card.appendChild(make('p', 'rw-card-note rw-sync-error', '同步失败：' + sync.last_error));
+            }
+        }
 
         var actions = make('div', 'rw-card-actions');
         if (!voided) {
@@ -2860,6 +2891,21 @@
                 actions.appendChild(button('废止', 'rw-btn rw-btn-outline rw-btn-danger rw-btn-sm', function (event) {
                     voidDeliverable(rid, did, row.deliverable_code, event.currentTarget);
                 }));
+            }
+            /* C13：仅管理员可对“已归档”成果手动触发知识库同步；其它角色只读状态 */
+            if (isAdmin && status === '已归档' && syncStatus !== '已同步') {
+                var syncBusy = syncStatus === '待同步' || syncStatus === '同步中' || syncStatus === '索引中';
+                var syncLabel = syncBusy
+                    ? ('知识库' + syncStatus + '…')
+                    : (syncStatus === '失败' ? '重试同步到知识库' : '同步到知识库');
+                var syncBtn = button(syncLabel, 'rw-btn rw-btn-outline rw-btn-sm rw-sync-btn', function (event) {
+                    syncDeliverable(rid, did, row.deliverable_code, event.currentTarget);
+                });
+                if (syncBusy) {
+                    syncBtn.disabled = true;
+                    syncBtn.setAttribute('aria-busy', 'true');
+                }
+                actions.appendChild(syncBtn);
             }
         }
         if (actions.children.length) card.appendChild(actions);
@@ -3103,6 +3149,36 @@
             setDeliverableMessage(err, 'error');
             toast(err, 'error');
         });
+    }
+
+    async function syncDeliverable(rid, did, code, btn) {
+        if (!isAdmin) return;
+        var key = rid + ':' + did;
+        if (syncInFlight[key]) return;
+        syncInFlight[key] = true;
+        try {
+            await withBusy(btn, async function () {
+                setDeliverableMessage('正在提交知识库同步请求…', 'info');
+                var res = await api('POST', '/api/ai/reports/' + rid + '/deliverables/' + did + '/knowledge/sync', {});
+                if (!state.report || Number(state.report.id) !== rid) return;
+                if (res.ok && res.data && res.data.success) {
+                    var msg = res.data.queued === false
+                        ? '该成果已在知识库同步流程中或已同步，无需重复提交。'
+                        : '已提交知识库同步（' + (code || '正式成果') + '），后台将异步处理并刷新状态。';
+                    setDeliverableMessage(msg, 'success');
+                    toast(msg, 'success');
+                    await loadDeliverables(rid);
+                    scheduleSyncRefresh(rid);
+                    return;
+                }
+                var err = errorMessage(res, '提交知识库同步失败');
+                setDeliverableMessage(err, 'error');
+                toast(err, 'error');
+                await loadDeliverables(rid);
+            });
+        } finally {
+            delete syncInFlight[key];
+        }
     }
 
     async function voidDeliverable(rid, did, code, btn) {

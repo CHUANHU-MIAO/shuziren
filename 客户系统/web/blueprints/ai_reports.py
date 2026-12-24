@@ -552,3 +552,30 @@ def archive_deliverable_api(report_id, deliverable_id):
         return _guard_error(err)
     return jsonify({'success': True,
                     'data': deliverable_service.deliverable_to_dict(deliverable)})
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/knowledge/sync',
+                     methods=['POST'])
+@login_required
+def sync_deliverable_knowledge_api(report_id, deliverable_id):
+    """C13 Phase 1：管理员手动将已归档正式成果同步到 Dify 专用知识库（异步派生副本）。
+
+    - 仅管理员可触发（含项目负责人在内的其它角色 403）；查看权限沿用报告访问口径；
+    - 开关 DIFY_DELIVERABLE_SYNC_ENABLED != 1 或配置缺失：503（不触达 Dify）；
+    - 成果不属于该报告 404；非“已归档”409；
+    - 入队写 generation_log.dify_sync.status=待同步（202）；已有待同步/同步中/
+      索引中/已同步且源文件未变时幂等返回 200，不重复入队/不重复上传；
+    - 不改成果/报告状态、不创建 AiTask、不返回任何密钥或内部错误全文。
+    """
+    try:
+        _report_for_user(report_id)
+        if current_user.role != 'admin':
+            raise ReportError('仅管理员可手动同步正式成果到知识库', 403)
+        from web.services import deliverable_knowledge_service, deliverable_service
+        deliverable, queued = deliverable_knowledge_service.queue_deliverable_sync(
+            report_id, deliverable_id, requested_by=current_user.id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'queued': bool(queued),
+                    'data': deliverable_service.deliverable_to_dict(deliverable)}), \
+        (202 if queued else 200)
