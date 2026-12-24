@@ -76,6 +76,82 @@ def _add_log(task_id, event_type, message='', actor_user_id=None):
     ))
 
 
+# C7：AI 任务终态通知（只通知任务发起人；已完成/失败/等待人工；已取消及中间态不通知）
+TASK_NOTIFY_LABELS = {
+    TASK_DONE: '已完成',
+    TASK_FAILED: '失败',
+    TASK_WAITING: '等待人工',
+}
+TASK_NOTIFY_SUMMARY_LIMIT = 200
+
+
+def _notify_task_terminal(task):
+    """任务状态已提交到 已完成/失败/等待人工 后，通知任务发起人（防御性、幂等）。
+
+    - 仅在终态/等待人工转换 commit 之后调用；通知内部 commit；
+    - 收件人仅 task.initiator_user_id，且必须是存在的用户；
+    - 幂等：同任务同状态若已有任务状态通知（标题前缀唯一标识）则跳过，重复调用不重复发；
+    - link_ref 指向现有项目工作台（/project/detail/<pid>）的 AI 任务页签 #tasks（
+      workbench.js 已支持该 hash），不使用外部/不可信输入拼链接；
+    - 任何异常只记录并回滚通知会话，不影响任务执行/状态机/队列。
+    """
+    try:
+        label = TASK_NOTIFY_LABELS.get(task.status)
+        if label is None or not task.initiator_user_id:
+            return None
+        from web.models import User
+        from web.notification_models import Notification, create_notifications_bulk
+
+        initiator = User.query.get(task.initiator_user_id)
+        if initiator is None:
+            return None
+        task_id = task.id
+        title_prefix = 'AI 任务%s：#%d ' % (label, task_id)
+        existing = Notification.query.filter(
+            Notification.user_id == initiator.id,
+            Notification.category == '任务状态',
+            Notification.title.like(title_prefix + '%'),
+        ).first()
+        if existing is not None:
+            return None
+        task_name = (task.task_name or '').strip() or '未命名任务'
+        summary = _clean_model_text(task.result_summary or '').strip()
+        if len(summary) > TASK_NOTIFY_SUMMARY_LIMIT:
+            summary = summary[:TASK_NOTIFY_SUMMARY_LIMIT] + '…'
+        error_text = (task.error_message or '').strip()
+        if len(error_text) > TASK_NOTIFY_SUMMARY_LIMIT:
+            error_text = error_text[:TASK_NOTIFY_SUMMARY_LIMIT] + '…'
+        if task.status == TASK_FAILED:
+            detail = '错误信息：%s' % (error_text or '未提供错误信息')
+        elif task.status == TASK_WAITING:
+            detail = '工作流需要人工确认，请到项目工作台任务详情确认继续。'
+            if summary:
+                detail += '结果摘要：%s' % summary
+        else:
+            detail = '结果摘要：%s' % (summary or '未提供结果摘要')
+        content = '任务 #%d「%s」（类型：%s）状态：%s；%s' % (
+            task_id, task_name, task.task_type or 'general', task.status, detail)
+        # 内部整数项目 id → 现有项目工作台地址与 AI 任务页签 hash（未使用任何外部输入）
+        link_ref = ('/project/detail/%d#tasks' % task.project_id) if task.project_id else None
+        return create_notifications_bulk([{
+            'user_id': initiator.id,
+            'project_id': task.project_id,
+            'category': '任务状态',
+            'title': title_prefix + task_name,
+            'content': content,
+            'link_ref': link_ref,
+        }])
+    except Exception as error:
+        db.session.rollback()
+        try:
+            current_app.logger.warning(
+                'AI 任务终态通知写入失败（task_id=%s）：%s',
+                getattr(task, 'id', None), type(error).__name__)
+        except Exception:
+            pass
+        return None
+
+
 def _task_step(task_id):
     return AiTaskStep.query.filter_by(task_id=task_id).order_by(AiTaskStep.step_order.asc()).first()
 
@@ -499,6 +575,7 @@ def claim_next_task():
                 task.updated_at = now
                 _add_log(task.id, 'completed', '全部步骤已完成')
                 db.session.commit()
+                _notify_task_terminal(task)
             else:
                 _mark_failure(task, None, '没有可执行的就绪步骤', False)
             continue
@@ -561,6 +638,8 @@ def _mark_failure(task, run, error, retryable, step=None):
             step.completed_at = now
         _add_log(task.id, 'failed', f'任务失败：{message}')
     db.session.commit()
+    if task.status == TASK_FAILED:
+        _notify_task_terminal(task)
     return task
 
 
@@ -670,6 +749,8 @@ def execute_task(task_id, client=None):
     if task.status not in (TASK_CANCELED, TASK_WAITING):
         _import_extracted_facts(task, outputs)
     db.session.commit()
+    if task.status in (TASK_DONE, TASK_WAITING):
+        _notify_task_terminal(task)
     return task
 
 

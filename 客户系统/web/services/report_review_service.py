@@ -65,7 +65,76 @@ def review_section_version(section_id, version_id, reviewer_user_id, payload):
     )
     db.session.add(record)
     db.session.commit()
+    # 审核记录/章节状态已提交；通知失败只回滚通知自身，不影响审核主流程（C7）
+    _notify_review_result(section, version, reviewer_user_id, result,
+                          payload.get('review_comment'))
     return record, section
+
+
+# ---- 审核结果站内通知（C7：退回修改 / 需要补充资料） ----
+
+REVIEW_NOTIFY_RESULTS = ('退回修改', '需要补充资料')
+REVIEW_NOTIFY_TITLES = {
+    '退回修改': '章节审核退回',
+    '需要补充资料': '章节需补充资料',
+}
+REVIEW_COMMENT_SUMMARY_LIMIT = 300
+
+
+def _notify_review_result(section, version, reviewer_user_id, result, review_comment):
+    """人工审核退回/需补充资料时通知报告负责人与版本创建者。
+
+    - 仅在审核结果提交成功后调用；'通过' 不通知；
+    - 收件人 = {报告负责人, 版本创建者} - {操作人本人}，去重并排除
+      None/0/不存在的用户（先查 User，避免无效外键）；
+    - 分类固定"审核退回"；link_ref 复用影响通知的章节深链（缺失报告 id 时回退）；
+    - 防御性：任何异常仅回滚通知会话，不向审核主流程抛出。
+    """
+    try:
+        if result not in REVIEW_NOTIFY_RESULTS:
+            return None
+        recipients = set()
+        report = Report.query.get(section.report_id) if section.report_id else None
+        if report is not None and report.responsible_user_id:
+            recipients.add(int(report.responsible_user_id))
+        if version.created_by:
+            recipients.add(int(version.created_by))
+        if reviewer_user_id is not None:
+            recipients.discard(int(reviewer_user_id))
+        if not recipients:
+            return []
+        from web.models import User
+        from web.notification_models import create_notifications_bulk
+
+        valid_ids = {row.id for row in User.query.filter(User.id.in_(recipients)).all()}
+        recipients &= valid_ids
+        if not recipients:
+            return []
+        report_name = (report.report_name if report is not None and report.report_name
+                       else '未命名报告')
+        comment = str(review_comment).strip() if review_comment else ''
+        if len(comment) > REVIEW_COMMENT_SUMMARY_LIMIT:
+            comment = comment[:REVIEW_COMMENT_SUMMARY_LIMIT] + '…'
+        if not comment:
+            comment = '无'
+        link_ref = _impact_notification_link(section)
+        content = '报告《%s》章节 %s %s（版本 V%s）审核结果：%s；审核意见：%s' % (
+            report_name, section.section_code, section.section_title,
+            version.version_number if version.version_number is not None else '?',
+            result, comment)
+        items = [{
+            'user_id': uid,
+            'project_id': section.project_id,
+            'category': '审核退回',
+            'title': '%s：%s %s' % (REVIEW_NOTIFY_TITLES[result],
+                                    section.section_code, section.section_title),
+            'content': content,
+            'link_ref': link_ref,
+        } for uid in sorted(recipients)]
+        return create_notifications_bulk(items)
+    except Exception:
+        db.session.rollback()
+        return None
 
 
 # ---- 依赖索引（REPORT-001 §6、DEC-001 附录C 口径4） ----
@@ -130,11 +199,14 @@ def _impact_notification_link(section):
 def _notify_impact(impacted_sections, note):
     """影响标记站内通知（REPORT-001 §6.3 第6步"通知项目负责人"）。
 
-    收件人 = 项目创建者 + 报告负责人（去重）；防御性——通知失败不影响标记结果。
+    收件人 = 项目创建者 + 报告负责人（去重）；C8：先预构筑全部章节×收件人通知行，
+    再经 create_notifications_bulk 单事务一次写入（原逐条 commit）。
+    防御性——通知失败不影响已提交的依赖标记结果。
     """
     from web.models import Project
-    from web.notification_models import create_notification
+    from web.notification_models import create_notifications_bulk
 
+    items = []
     for section_id in impacted_sections:
         try:
             section = ReportSection.query.get(section_id)
@@ -150,16 +222,23 @@ def _notify_impact(impacted_sections, note):
                     recipients.add(report.responsible_user_id)
             recipients.discard(None)
             for uid in recipients:
-                create_notification(
-                    user_id=uid,
-                    project_id=section.project_id,
-                    category='依赖影响',
-                    title='章节「%s %s」标记为可能受影响' % (section.section_code, section.section_title),
-                    content=note or '引用的数据对象发生变化，请核实章节内容是否需要更新',
-                    link_ref=_impact_notification_link(section),
-                )
+                items.append({
+                    'user_id': uid,
+                    'project_id': section.project_id,
+                    'category': '依赖影响',
+                    'title': '章节「%s %s」标记为可能受影响' % (section.section_code, section.section_title),
+                    'content': note or '引用的数据对象发生变化，请核实章节内容是否需要更新',
+                    'link_ref': _impact_notification_link(section),
+                })
         except Exception:
             db.session.rollback()  # 单章节通知失败不影响其他章节
+    if not items:
+        return []
+    try:
+        return create_notifications_bulk(items)
+    except Exception:
+        db.session.rollback()  # 批量通知失败不影响已提交的依赖变更
+        return None
 
 
 def mark_impacted(data_type, data_ref_ids, note=None):

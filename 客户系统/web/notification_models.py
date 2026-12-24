@@ -48,6 +48,67 @@ def create_notification(user_id, title, project_id=None, category='依赖影响'
         return None
 
 
+def _clean_notification_item(item):
+    """按 create_notification 同口径清洗一条批量通知；无效项返回 None（跳过）。"""
+    if not isinstance(item, dict):
+        return None
+    raw_user_id = item.get('user_id')
+    if raw_user_id is None or isinstance(raw_user_id, bool):
+        return None
+    try:
+        user_id = int(raw_user_id)
+    except (TypeError, ValueError):
+        return None
+    if user_id <= 0:
+        return None
+    raw_project_id = item.get('project_id')
+    try:
+        project_id = int(raw_project_id) if raw_project_id else None
+    except (TypeError, ValueError):
+        return None
+    category = item.get('category')
+    if category not in NOTIFICATION_CATEGORIES:
+        category = '依赖影响'
+    title = item.get('title')
+    if not isinstance(title, str):
+        title = '' if title is None else str(title)
+    return Notification(
+        user_id=user_id,
+        project_id=project_id,
+        category=category,
+        title=title[:200],
+        content=item.get('content'),
+        link_ref=item.get('link_ref'),
+        is_read=False,
+    )
+
+
+def create_notifications_bulk(items):
+    """批量写入通知（C8）：逐项清洗后一次 add_all + 单次 commit。
+
+    - 逐项规则与 create_notification 一致：user_id 必填且为有效正整数；
+      project_id 可为空；category 不在白名单回退"依赖影响"；title 截断 200；
+      content/link_ref 原样保留；is_read 默认 False；
+    - 无效项跳过，不影响同批有效项；
+    - 空批次不写库、不提交，返回 []；
+    - 任意异常仅 rollback，返回 None，不向调用方抛出（通知失败隔离）。
+    """
+    try:
+        rows = []
+        for item in items or []:
+            row = _clean_notification_item(item)
+            if row is not None:
+                rows.append(row)
+        if not rows:
+            return []
+        db.session.add_all(rows)
+        db.session.commit()
+        return rows
+    except Exception:
+        db.session.rollback()
+        return None
+
+
 def notification_to_dict(row):
     return {
         'id': row.id,
