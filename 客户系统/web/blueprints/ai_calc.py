@@ -15,7 +15,7 @@
 
 import json
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 from flask_login import current_user, login_required
 
 from web.services.energy_calc_service import (
@@ -97,6 +97,13 @@ def _run_service_calculation(engine):
         task_id=payload.get('task_id'),
         idempotency_key=payload.get('idempotency_key'),
     )
+    # 阶段5 C9-2 挂钩：仅新落库且成功的记录触发影响标记（幂等命中不重复触发；防御性）
+    if not is_idempotent_hit:
+        try:
+            from web.services.impact_trigger_service import notify_calculation_created
+            notify_calculation_created(record, engine)
+        except Exception:
+            current_app.logger.exception('标记报告章节依赖受影响失败：计算记录新增 %s', engine)
     status_code = 200 if (is_idempotent_hit or record['status'] == '成功') else 422
     return jsonify({'success': record['status'] == '成功', 'data': record}), status_code
 
@@ -249,13 +256,20 @@ def _run_session_preview(engine):
     if payload is None:
         return jsonify({'success': False, 'error_code': 'PARAM_MISSING', 'error': '请求体必须是 JSON'}), 400
     _ENGINE_SEEDS[engine]()
-    record, _ = _ENGINE_RUNNERS[engine](
+    record, is_idempotent_hit = _ENGINE_RUNNERS[engine](
         payload,
         called_by='user',
         caller_ref=str(current_user.id),
         project_id=payload.get('project_id'),
         idempotency_key=payload.get('idempotency_key'),
     )
+    # 阶段5 C9-2 挂钩：试算落库的新记录同样触发影响标记（幂等命中不重复触发；防御性）
+    if not is_idempotent_hit:
+        try:
+            from web.services.impact_trigger_service import notify_calculation_created
+            notify_calculation_created(record, engine)
+        except Exception:
+            current_app.logger.exception('标记报告章节依赖受影响失败：计算记录新增 %s', engine)
     return jsonify({'success': record['status'] == '成功', 'data': record}), \
         (200 if record['status'] == '成功' else 422)
 
@@ -344,5 +358,13 @@ def confirm_calculation(record_id):
         return jsonify({'success': False, 'error': '只有管理员或该项目创建者可以确认计算记录'}), 403
     record.confirmed_by = current_user.id
     record.confirmed_at = __import__('datetime').datetime.utcnow()
+    confirmed_record_id = record.id
+    confirmed_record_engine = record.engine
     db.session.commit()
+    # 阶段5 C9-2 挂钩：确认成功落库后标记引用该计算记录的依赖（防御性，不影响确认响应）
+    try:
+        from web.services.impact_trigger_service import notify_calculation_confirmed
+        notify_calculation_confirmed(confirmed_record_id, confirmed_record_engine)
+    except Exception:
+        current_app.logger.exception('标记报告章节依赖受影响失败：计算记录确认 #%s', confirmed_record_id)
     return jsonify({'success': True, 'data': _calculation_to_row(record)})
