@@ -66,10 +66,16 @@ def upload(project_id):
         file_list = request.files.getlist('file')
 
     uploaded_count = 0
+    # 阶段5 C9-2：按文件名收集本次上传/替换的 Attachment id（旧同名 + 新落库），commit 后触发
+    impacted_uploads = {}
     for file in file_list:
         if file.filename == '':
             continue
         filename = safe_filename(file.filename)
+        # 上传/保存前收集同名既有 Attachment id（同名视为替换）
+        with db.session.no_autoflush:
+            replaced_ids = [row.id for row in Attachment.query.filter_by(
+                project_id=project_id, filename=filename).all()]
         save_path = os.path.join(project_folder, filename)
         file.save(save_path)
 
@@ -94,8 +100,21 @@ def upload(project_id):
         )
         db.session.add(log)
         uploaded_count += 1
+        upload_entry = impacted_uploads.setdefault(
+            filename, {'replaced_ids': [], 'attachments': []})
+        upload_entry['replaced_ids'].extend(replaced_ids)
+        upload_entry['attachments'].append(attachment)
 
     db.session.commit()
+    # 阶段5 C9-2 挂钩：commit 后逐文件标记可能受影响（防御性，不影响上传成功/flash/redirect）
+    if impacted_uploads:
+        try:
+            from web.services.impact_trigger_service import notify_project_file_uploaded
+            for filename, upload_entry in impacted_uploads.items():
+                new_ids = [att.id for att in upload_entry['attachments'] if att.id is not None]
+                notify_project_file_uploaded(filename, upload_entry['replaced_ids'], new_ids)
+        except Exception:
+            current_app.logger.exception('标记报告章节依赖受影响失败：资料文件上传/替换')
     if uploaded_count > 0:
         flash(f'成功上传 {uploaded_count} 个文件')
     else:
