@@ -6,7 +6,7 @@
 {% block title %}{{ p.name }} · 报告编制{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/report_workspace.css') }}?v=20261223">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/report_workspace.css') }}?v=20261224b">
 {% endblock %}
 
 {% block content %}
@@ -159,6 +159,15 @@
                 <div id="rwReviewBody" class="rw-panel-body">
                     <p class="rw-empty-note">请选择左侧章节后查看审核信息。</p>
                 </div>
+                <div id="rwDependenciesPanel" class="rw-dep-panel" role="region" aria-labelledby="rwDepHeading" hidden>
+                    <div class="rw-dep-head">
+                        <h3 id="rwDepHeading" class="rw-subtitle rw-dep-title">数据依赖与影响</h3>
+                        <p class="rw-muted rw-small rw-dep-desc">本章节引用的项目事实、计算记录与资料文件。确认仅记录处理结果，不会自动改写正文；如需重新编制请在编辑或 AI 助手处操作。</p>
+                    </div>
+                    <p id="rwDepSummary" class="rw-dep-summary" role="status" aria-live="polite"></p>
+                    <div id="rwDepMsg" class="rw-inline-msg rw-dep-msg" role="status" aria-live="polite" hidden></div>
+                    <div id="rwDependencies" class="rw-dep-list" aria-busy="false"></div>
+                </div>
             </div>
 
             <div role="tabpanel" id="rwPanelAi" aria-labelledby="rwTabAi" class="rw-tabpanel" tabindex="0" hidden>
@@ -250,5 +259,5 @@ window.REPORT_WORKSPACE = {{ {
     'canReview': rw_can_review
 }|tojson }};
 </script>
-<script src="{{ url_for('static', filename='js/report_workspace.js') }}?v=20261224"></script>
+<script src="{{ url_for('static', filename='js/report_workspace.js') }}?v=20261224b"></script>
 {% endblock %}

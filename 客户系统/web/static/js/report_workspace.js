@@ -56,6 +56,13 @@
     var JOB_STOP = ['已完成', '失败', '已取消', '等待人工'];
     var POLL_MS = 3000;
     var DATA_TYPE_LABELS = { fact: '项目事实', calculation: '计算记录', file: '资料文件' };
+    // 与 report_models.DEPENDENCY_TYPES / IMPACT_STATUSES 对齐；确认接口只接受下列 5 个处理结果
+    var DEPENDENCY_TYPE_LABELS = { direct: '直接依赖', indirect: '间接依赖', logical: '逻辑依赖', template: '模板依赖' };
+    var DEPENDENCY_RESOLVE_STATUSES = ['无影响', '确认受影响', '待重新计算', '待重新编制', '已重新审核'];
+    var DEPENDENCY_STATUS_TONES = {
+        '无影响': 'success', '可能受影响': 'warn', '确认受影响': 'danger',
+        '待重新计算': 'info', '待重新编制': 'primary', '已重新审核': 'success'
+    };
 
     /* ---------- 状态 ---------- */
     var state = {
@@ -89,6 +96,11 @@
         followupsError: '',
         followupsSeq: 0,
         consistency: null,
+        dependencies: [],           // 当前选中章节的数据依赖（GET /sections/<sid>/dependencies）
+        dependenciesLoading: false,
+        dependenciesError: '',
+        dependenciesSectionId: null,
+        dependenciesSeq: 0,
         recentTasks: [],
         recentTasksLoading: false,
         recentTasksError: '',
@@ -842,6 +854,13 @@
         state.editing = null;
         state.loadingVersions = false;
         state.versionsError = '';
+        // 清空当前章节的数据依赖并作废在途请求，避免旧章节数据残留
+        state.dependenciesSeq += 1;
+        state.dependencies = [];
+        state.dependenciesLoading = false;
+        state.dependenciesError = '';
+        state.dependenciesSectionId = null;
+        setDependencyMessage('', 'info');
         setSectionMessage('', 'info');
         var empty = $('rwSectionEmpty');
         var pane = $('rwSectionPane');
@@ -849,6 +868,7 @@
         if (pane) pane.hidden = true;
         if (!opts.keepHash) syncUrl(state.report ? state.report.id : null, null);
         renderReviewPanel();
+        renderDependenciesPanel();
         updateAiButtons();
     }
 
@@ -1061,6 +1081,8 @@
         renderSectionPane();
         renderReviewPanel();
         updateAiButtons();
+        // 数据依赖独立加载：先进入加载态，不阻塞正文版本与审核；回包按 dependenciesSeq + 当前章节校验
+        loadDependencies(id);
 
         var res = await api('GET', '/api/ai/sections/' + id + '/versions');
         if (seq !== state.sectionSeq || state.selectedSectionId !== id) return;
@@ -1641,6 +1663,332 @@
                 state.savingReview = false;
             }
         }, function () { renderSectionPane(); });
+    }
+
+    /* ---------- 数据依赖与影响（F4 C9-1） ---------- */
+    /* 仅管理员或项目创建者可确认处理结果；其它可读用户只读查看。后端仍是最终权限边界。 */
+    function canResolveDependencies() {
+        return cfg.role === 'admin' || cfg.isOwner === true;
+    }
+
+    function depDataTypeLabel(type) {
+        if (type === undefined || type === null || type === '') return '未知类型';
+        if (Object.prototype.hasOwnProperty.call(DATA_TYPE_LABELS, type)) return DATA_TYPE_LABELS[type];
+        return String(type);
+    }
+
+    function depRelationLabel(type) {
+        if (type === undefined || type === null || type === '') return '—';
+        if (Object.prototype.hasOwnProperty.call(DEPENDENCY_TYPE_LABELS, type)) return DEPENDENCY_TYPE_LABELS[type];
+        return String(type);
+    }
+
+    function depStatusTone(status) {
+        if (Object.prototype.hasOwnProperty.call(DEPENDENCY_STATUS_TONES, status)) return DEPENDENCY_STATUS_TONES[status];
+        return 'neutral';
+    }
+
+    function depStatusLabel(status) {
+        if (status === undefined || status === null || status === '') return '未知状态';
+        return String(status);
+    }
+
+    function countPendingDependencies(rows) {
+        var pending = 0;
+        (Array.isArray(rows) ? rows : []).forEach(function (dep) {
+            if (dep && dep.impact_status === '可能受影响') pending += 1;
+        });
+        return pending;
+    }
+
+    function setDependencySummary(text) {
+        var node = $('rwDepSummary');
+        if (node) node.textContent = text || '';
+    }
+
+    function updateDependencySummary() {
+        if (!state.report || !state.selectedSectionId) { setDependencySummary(''); return; }
+        if (state.dependenciesLoading) { setDependencySummary('正在加载数据依赖…'); return; }
+        if (state.dependenciesError) { setDependencySummary('未能加载本章节的数据依赖。'); return; }
+        var rows = Array.isArray(state.dependencies) ? state.dependencies : [];
+        setDependencySummary('共 ' + rows.length + ' 项数据依赖，未处理 ' + countPendingDependencies(rows) + ' 项（状态为「可能受影响」）。');
+    }
+
+    function setDependencyMessage(text, tone) {
+        var box = $('rwDepMsg');
+        if (!box) return;
+        clear(box);
+        if (!text) { box.hidden = true; box.removeAttribute('data-tone'); return; }
+        box.hidden = false;
+        box.setAttribute('data-tone', tone || 'info');
+        box.appendChild(document.createTextNode(text));
+    }
+
+    async function loadDependencies(sectionId) {
+        sectionId = Number(sectionId);
+        var seq = ++state.dependenciesSeq;
+        if (!sectionId || !state.report || state.selectedSectionId !== sectionId) return;
+        state.dependenciesSectionId = sectionId;
+        state.dependencies = [];
+        state.dependenciesLoading = true;
+        state.dependenciesError = '';
+        setDependencyMessage('', 'info');
+        renderDependenciesPanel();
+        var res = await api('GET', '/api/ai/sections/' + sectionId + '/dependencies');
+        // 请求序号 + 当前章节 + 回包章节三重校验：切章/切报告/清空后的过期响应一律忽略
+        if (seq !== state.dependenciesSeq || !state.report || state.selectedSectionId !== sectionId || state.dependenciesSectionId !== sectionId) return;
+        state.dependenciesLoading = false;
+        if (!res || !res.ok || !res.data || !res.data.success) {
+            state.dependencies = [];
+            state.dependenciesError = errorMessage(res, '加载章节数据依赖失败');
+            renderDependenciesPanel();
+            return;
+        }
+        var rows = Array.isArray(res.data.data) ? res.data.data : null;
+        if (!rows) {
+            state.dependencies = [];
+            state.dependenciesError = '依赖列表格式异常，请重试。';
+            renderDependenciesPanel();
+            return;
+        }
+        state.dependencies = rows.filter(function (row) { return row && typeof row === 'object'; });
+        state.dependenciesError = '';
+        renderDependenciesPanel();
+    }
+
+    function renderDependenciesPanel() {
+        var panel = $('rwDependenciesPanel');
+        var host = $('rwDependencies');
+        if (!panel || !host) return;
+        var section = state.report && state.selectedSectionId ? state.flat.get(Number(state.selectedSectionId)) : null;
+        if (!section) {
+            panel.hidden = true;
+            host.setAttribute('aria-busy', 'false');
+            clear(host);
+            setDependencySummary('');
+            setDependencyMessage('', 'info');
+            return;
+        }
+        panel.hidden = false;
+        clear(host);
+        host.setAttribute('aria-busy', state.dependenciesLoading ? 'true' : 'false');
+        if (state.dependenciesLoading) {
+            updateDependencySummary();
+            host.appendChild(make('p', 'rw-empty-note rw-dep-loading', '正在加载本章节的数据依赖…'));
+            return;
+        }
+        if (state.dependenciesError) {
+            updateDependencySummary();
+            var errWrap = make('div', 'rw-dep-load-error');
+            errWrap.setAttribute('role', 'alert');
+            errWrap.appendChild(make('p', 'rw-dep-load-error-text', '数据依赖加载失败：' + state.dependenciesError));
+            errWrap.appendChild(button('重试', 'rw-btn rw-btn-outline rw-btn-sm rw-dep-retry', function () {
+                var sid = state.selectedSectionId !== null && state.selectedSectionId !== undefined ? Number(state.selectedSectionId) : null;
+                if (sid && state.report) loadDependencies(sid);
+            }));
+            host.appendChild(errWrap);
+            return;
+        }
+        updateDependencySummary();
+        var rows = Array.isArray(state.dependencies) ? state.dependencies : [];
+        if (!canResolveDependencies()) {
+            host.appendChild(make('p', 'rw-note rw-dep-readonly-note', '仅管理员或项目创建者可确认影响处理结果。'));
+        }
+        if (!rows.length) {
+            host.appendChild(make('p', 'rw-empty-note rw-dep-empty', '本章节尚未登记数据依赖。'));
+            return;
+        }
+        var list = make('ul', 'rw-dep-items');
+        list.setAttribute('aria-label', '本章节的数据依赖');
+        rows.forEach(function (dep, index) {
+            list.appendChild(buildDependencyItem(dep, index));
+        });
+        host.appendChild(list);
+    }
+
+    function buildDependencyItem(dep, index) {
+        dep = dep && typeof dep === 'object' ? dep : {};
+        var sectionId = state.selectedSectionId !== null && state.selectedSectionId !== undefined ? Number(state.selectedSectionId) : null;
+        var item = make('li', 'rw-dep-item');
+        if (dep.id !== undefined && dep.id !== null) item.setAttribute('data-dep-id', String(dep.id));
+        var head = make('div', 'rw-dep-item-head');
+        var objectText = depDataTypeLabel(dep.data_type);
+        if (dep.data_ref_id !== undefined && dep.data_ref_id !== null && dep.data_ref_id !== '') objectText += ' #' + dep.data_ref_id;
+        head.appendChild(make('p', 'rw-dep-object', objectText));
+        var statusBadge = badge(depStatusLabel(dep.impact_status), depStatusTone(dep.impact_status));
+        statusBadge.classList.add('rw-dep-status');
+        head.appendChild(statusBadge);
+        item.appendChild(head);
+
+        var meta = make('dl', 'rw-dep-meta');
+        function addMetaRow(label, value, extraClass) {
+            var row = make('div', 'rw-dep-meta-row');
+            row.appendChild(make('dt', '', label));
+            row.appendChild(make('dd', extraClass || '', value));
+            meta.appendChild(row);
+        }
+        addMetaRow('依赖关系', depRelationLabel(dep.dependency_type));
+        var noteText = dep.impact_note === undefined || dep.impact_note === null ? '' : String(dep.impact_note);
+        addMetaRow('影响备注', noteText.trim() ? noteText : '—', 'rw-dep-note-text');
+        if (dep.marked_at) addMetaRow('标记时间', fmtTime(dep.marked_at), 'rw-dep-time');
+        if (dep.resolved_at) addMetaRow('确认时间', fmtTime(dep.resolved_at), 'rw-dep-time');
+        item.appendChild(meta);
+
+        if (canResolveDependencies() && dep.id !== undefined && dep.id !== null && sectionId) {
+            item.appendChild(buildDependencyForm(dep, index, sectionId));
+        }
+        return item;
+    }
+
+    function buildDependencyForm(dep, index, sectionId) {
+        var rawId = dep && dep.id !== undefined && dep.id !== null ? String(dep.id) : '';
+        var key = rawId.replace(/[^0-9A-Za-z_-]/g, '') || ('idx' + index);
+        var statusId = 'rwDepStatus-' + key;
+        var noteId = 'rwDepNote-' + key;
+        var hintId = 'rwDepHint-' + key;
+        var errorId = 'rwDepError-' + key;
+        var form = make('form', 'rw-dep-form');
+        form.noValidate = true;
+        form.autocomplete = 'off';
+        form.setAttribute('data-dep-id', rawId);
+
+        var statusField = make('div', 'rw-field rw-dep-field');
+        var statusLabel = make('label', 'rw-label', '处理结果');
+        statusLabel.htmlFor = statusId;
+        statusField.appendChild(statusLabel);
+        var select = make('select', 'rw-select rw-dep-select');
+        select.id = statusId;
+        select.name = 'impact_status';
+        select.autocomplete = 'off';
+        select.setAttribute('aria-describedby', hintId + ' ' + errorId);
+        var placeholder = make('option', '', '请选择处理结果…');
+        placeholder.value = '';
+        select.appendChild(placeholder);
+        DEPENDENCY_RESOLVE_STATUSES.forEach(function (status) {
+            var opt = make('option', '', status);
+            opt.value = status;
+            select.appendChild(opt);
+        });
+        // 当前状态已是合法处理结果时预选；「可能受影响」等非可提交状态初始为空占位
+        select.value = DEPENDENCY_RESOLVE_STATUSES.indexOf(dep.impact_status) >= 0 ? dep.impact_status : '';
+        statusField.appendChild(select);
+        form.appendChild(statusField);
+
+        var noteField = make('div', 'rw-field rw-dep-field');
+        var noteLabel = make('label', 'rw-label', '处理备注（可选）');
+        noteLabel.htmlFor = noteId;
+        noteField.appendChild(noteLabel);
+        var noteInput = make('textarea', 'rw-textarea rw-dep-note-input');
+        noteInput.id = noteId;
+        noteInput.name = 'impact_note';
+        noteInput.rows = 2;
+        noteInput.setAttribute('maxlength', '500');
+        noteInput.setAttribute('autocomplete', 'off');
+        noteInput.setAttribute('placeholder', '可填写处理依据或后续安排（最多 500 字）');
+        noteInput.setAttribute('aria-describedby', hintId + ' ' + errorId);
+        noteInput.value = dep.impact_note === undefined || dep.impact_note === null ? '' : String(dep.impact_note);
+        noteField.appendChild(noteInput);
+        form.appendChild(noteField);
+
+        var hint = make('p', 'rw-muted rw-small rw-dep-hint', '保存只更新本条依赖的处理结果与备注，不会自动改写正文、创建任务或变更审核状态。');
+        hint.id = hintId;
+        form.appendChild(hint);
+
+        var err = make('p', 'rw-inline-error rw-dep-error', '');
+        err.id = errorId;
+        err.setAttribute('role', 'alert');
+        err.hidden = true;
+        form.appendChild(err);
+
+        var actions = make('div', 'rw-dep-actions');
+        var saveBtn = button('保存确认', 'rw-btn rw-btn-primary rw-btn-sm rw-dep-save', null);
+        saveBtn.type = 'submit';
+        actions.appendChild(saveBtn);
+        form.appendChild(actions);
+
+        form.addEventListener('input', function () {
+            err.hidden = true;
+            err.textContent = '';
+            select.removeAttribute('aria-invalid');
+        });
+        form.addEventListener('change', function () {
+            err.hidden = true;
+            err.textContent = '';
+            select.removeAttribute('aria-invalid');
+        });
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            submitDependency(form, dep.id, Number(sectionId));
+        });
+        return form;
+    }
+
+    async function submitDependency(form, depId, sectionId) {
+        if (!form || !canResolveDependencies()) return;
+        if (form.dataset && form.dataset.rwDepBusy === '1') return;
+        if (!state.report || Number(state.selectedSectionId) !== Number(sectionId) || Number(state.dependenciesSectionId) !== Number(sectionId)) return;
+        var select = form.querySelector('select[name="impact_status"]');
+        var noteInput = form.querySelector('textarea[name="impact_note"]');
+        var errEl = form.querySelector('.rw-dep-error');
+        var saveBtn = form.querySelector('.rw-dep-save');
+        if (!select) return;
+        var status = select.value;
+        if (DEPENDENCY_RESOLVE_STATUSES.indexOf(status) < 0) {
+            if (errEl) { errEl.textContent = '请选择处理结果后再保存。'; errEl.hidden = false; }
+            select.setAttribute('aria-invalid', 'true');
+            focusQuietly(select);
+            return;
+        }
+        var listSeq = state.dependenciesSeq;
+        var payload = { impact_status: status };
+        var note = noteInput ? String(noteInput.value || '').trim() : '';
+        if (note) payload.impact_note = note;
+        if (form.dataset) form.dataset.rwDepBusy = '1';
+        form.setAttribute('aria-busy', 'true');
+        if (saveBtn) { saveBtn.disabled = true; saveBtn.setAttribute('aria-busy', 'true'); }
+        select.disabled = true;
+        if (noteInput) noteInput.disabled = true;
+        if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+        select.removeAttribute('aria-invalid');
+
+        var res = await api('POST', '/api/ai/dependencies/' + encodeURIComponent(String(depId)) + '/resolve', payload);
+        var current = listSeq === state.dependenciesSeq && !!state.report
+            && Number(state.selectedSectionId) === Number(sectionId)
+            && Number(state.dependenciesSectionId) === Number(sectionId);
+        if (!current) return; // 已切换章节/报告或重新加载：忽略过期回包，不覆盖新章节面板
+        var updated = res && res.data ? res.data.data : null;
+        var rows = Array.isArray(state.dependencies) ? state.dependencies : [];
+        var index = -1;
+        for (var i = 0; i < rows.length; i += 1) {
+            if (rows[i] && Number(rows[i].id) === Number(depId)) { index = i; break; }
+        }
+        if (res && res.ok && res.data && res.data.success && updated && typeof updated === 'object' && index >= 0) {
+            var merged = Object.assign({}, rows[index], updated);
+            if (merged.id === undefined || merged.id === null) merged.id = depId;
+            state.dependencies[index] = merged;
+            var item = form.closest ? form.closest('.rw-dep-item') : null;
+            var host = item ? item.parentNode : null;
+            if (item && host) {
+                var newItem = buildDependencyItem(merged, index);
+                host.replaceChild(newItem, item);
+                var newSelect = newItem.querySelector('select[name="impact_status"]');
+                if (newSelect) focusQuietly(newSelect);
+            } else {
+                renderDependenciesPanel();
+            }
+            updateDependencySummary();
+            setDependencyMessage('已更新影响处理结果。', 'success');
+            toast('已更新影响处理结果', 'success');
+            return;
+        }
+        var msg = errorMessage(res, '保存影响处理结果失败');
+        if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+        if (form.dataset) form.dataset.rwDepBusy = '';
+        form.removeAttribute('aria-busy');
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.removeAttribute('aria-busy'); }
+        select.disabled = false;
+        if (noteInput) noteInput.disabled = false;
+        toast(msg, 'error');
     }
 
     /* ---------- AI 助手：任务、轮询、结果 ---------- */
