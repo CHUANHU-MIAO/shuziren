@@ -4,7 +4,8 @@
 用途：
     在 `客户系统/tests/e2e/.runtime/data`（或位于 `.runtime` 下的 `E2E_DATA_DIR`）
     创建全新的隔离 SQLite 数据库（`e2e.db`）、临时上传目录，并写入合成用户、
-    项目、报告章节/版本、事实、解析任务与标准文件记录。所有数据与凭据均为
+    项目、报告章节/版本、事实、解析任务、项目 1 的 105 条合成操作日志
+    （连同既有 1 条种子日志共 106 条）与标准文件记录。所有数据与凭据均为
     本文件内的合成测试值，不对应任何真实客户、生产账号或密钥。
 
 安全边界：
@@ -46,6 +47,15 @@ USERNAMES = {
     'admin': 'qa_admin',
     'visitor': 'qa_visitor',
 }
+
+# 项目 1 合成操作日志约定（与 run_smoke.cjs 中的预期常量保持一致）：
+# 在既有 1 条种子日志之外追加 105 条 E2E-Log-001..105（时间严格递增），
+# 项目 1 日志总数为 106；页面仅展示最近 100 条（E2E-Log-105..006），
+# 更早的 E2E-Log-001..005 与既有种子日志仍保留在库中但不进入最近 100 条。
+SYNTHETIC_LOG_COUNT = 105
+SYNTHETIC_LOG_PREFIX = 'E2E-Log-'
+EXPECTED_PROJECT1_LOG_TOTAL = 106
+RECENT_LOG_WINDOW = 100
 
 
 def _is_relative_to(path: Path, root: Path) -> bool:
@@ -494,12 +504,50 @@ def seed_database() -> int:
             statuses.append(section.section_status if section else None)
         if statuses != ['待人工审核', '已审核', '编制中']:
             raise RuntimeError('合成章节状态不符合预期：%s' % statuses)
+
+        # F4 E2E 扩展：为项目 1 追加合成操作日志，覆盖“最近 100 条 + 总数/截断提示”。
+        # 时间从 now+1 分钟起严格递增，确保 105 条 E2E 日志晚于既有种子日志与 API 日志；
+        # 仅写入隔离 e2e.db，不删除或修改既有日志/数据。
+        log_base = now + datetime.timedelta(minutes=1)
+        for index in range(1, SYNTHETIC_LOG_COUNT + 1):
+            db.session.add(Log(
+                project_id=project_id,
+                user=USERNAMES['owner'],
+                content='%s%03d' % (SYNTHETIC_LOG_PREFIX, index),
+                time=log_base + datetime.timedelta(minutes=index - 1),
+            ))
+        db.session.commit()
+
+        # 种子自检：总数与“最近 100 条”的顺序必须确定、可复现，供冒烟脚本直接断言。
+        logs_total = Log.query.filter_by(project_id=project_id).count()
+        if logs_total != EXPECTED_PROJECT1_LOG_TOTAL:
+            raise RuntimeError(
+                '项目 1 合成操作日志总数不符合冒烟约定：实际 %d，期望 %d'
+                % (logs_total, EXPECTED_PROJECT1_LOG_TOTAL)
+            )
+        recent_logs = (
+            Log.query.filter_by(project_id=project_id)
+            .order_by(Log.time.desc(), Log.id.desc())
+            .limit(RECENT_LOG_WINDOW)
+            .all()
+        )
+        expected_recent = [
+            '%s%03d' % (SYNTHETIC_LOG_PREFIX, index)
+            for index in range(SYNTHETIC_LOG_COUNT, SYNTHETIC_LOG_COUNT - RECENT_LOG_WINDOW, -1)
+        ]
+        if [row.content for row in recent_logs] != expected_recent:
+            raise RuntimeError(
+                '项目 1 最近 %d 条操作日志不符合冒烟约定（应为 E2E-Log-105..006 倒序）。'
+                % RECENT_LOG_WINDOW
+            )
         db.session.remove()
         db.engine.dispose()
 
     print(
         'SEED_OK project_id=%d report_id=%d leaves=%d sections=2,3,4 statuses=%s'
-        % (project_id, report_id, len(leaves), ','.join(statuses))
+        ' logs_total=%d logs_recent=%d newest_log=%s oldest_recent_log=%s'
+        % (project_id, report_id, len(leaves), ','.join(statuses),
+           logs_total, len(recent_logs), expected_recent[0], expected_recent[-1])
     )
     return 0
 
