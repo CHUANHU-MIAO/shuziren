@@ -24,6 +24,15 @@ const CALC_PAGES = [
   { key: 'finance-normal', url: '/project/1/finance/normal', label: '财务测算（一般项目）', expectClass: 'calc-finance' },
   { key: 'energy', url: '/project/1/energy', label: '能耗估算', expectClass: 'calc-energy' },
 ];
+// 项目 1 合成操作日志约定（与 tests/e2e/seed_demo.py 的常量保持一致）：
+// 种子在既有 1 条日志之外追加 E2E-Log-001..105，项目 1 共 106 条；页面仅显示最近 100 条。
+const PROJECT1_LOG_TOTAL = 106;
+const PROJECT1_LOG_RENDER_LIMIT = 100;
+const PROJECT1_LOG_CAP_NOTE = '共 106 条操作记录，仅显示最近 100 条。';
+const PROJECT1_LOG_NEWEST = 'E2E-Log-105';
+const PROJECT1_LOG_OLDEST_RECENT = 'E2E-Log-006';
+const PROJECT1_LOG_FIRST_TRUNCATED = 'E2E-Log-005';
+const PROJECT1_LOG_EARLIEST = 'E2E-Log-001';
 
 function normalizeBaseUrl(raw) {
   let parsed;
@@ -1073,6 +1082,167 @@ async function runScenarios(browser) {
       await shot(page, 'calc-' + item.key + '-390');
       check('10.' + item.key + ' 无新增 pageerror', pageErrors.length === errBefore, pageErrors.slice(errBefore));
     }
+  });
+
+  // 11. 项目详情操作日志上限（种子：项目 1 共 106 条，页面仅渲染最近 100 条）
+  await runSafe('11 项目详情操作日志上限', async () => {
+    const page = engineer.page;
+    const errBefore = pageErrors.length;
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await gotoPage(page, '/project/detail/1');
+    await waitUntil(page, () => !!document.getElementById('tab-logs'), null, 15000);
+    await page.click('#tab-logs');
+    await waitUntil(page, () => {
+      const tab = document.getElementById('tab-logs');
+      const panel = document.getElementById('panel-logs');
+      const note = document.getElementById('wbLogCapNote');
+      if (!tab || !panel || !note) return false;
+      const style = getComputedStyle(panel);
+      return tab.getAttribute('aria-selected') === 'true'
+        && !panel.hidden && style.display !== 'none' && style.visibility !== 'hidden'
+        && panel.getBoundingClientRect().height > 0
+        && document.querySelectorAll('#panel-logs .wb-log-item').length > 0;
+    }, null, 15000);
+
+    const readLogsTab = () => page.evaluate(() => {
+      const tab = document.getElementById('tab-logs');
+      const countEl = tab ? tab.querySelector('.wb-tab-count') : null;
+      const panel = document.getElementById('panel-logs');
+      const note = document.getElementById('wbLogCapNote');
+      const items = Array.from(document.querySelectorAll('#panel-logs .wb-log-item'));
+      const panelStyle = panel ? getComputedStyle(panel) : null;
+      const noteStyle = note ? getComputedStyle(note) : null;
+      const textOf = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      return {
+        pathname: location.pathname,
+        tabSelected: tab ? tab.getAttribute('aria-selected') : null,
+        countText: countEl ? countEl.textContent.replace(/\s+/g, ' ').trim() : null,
+        panelVisible: !!(panel && !panel.hidden && panelStyle.display !== 'none'
+          && panelStyle.visibility !== 'hidden' && panel.getBoundingClientRect().height > 0),
+        noteVisible: !!(note && !note.hidden && noteStyle.display !== 'none'
+          && noteStyle.visibility !== 'hidden' && note.getBoundingClientRect().height > 0),
+        noteText: textOf(note),
+        itemCount: items.length,
+        firstItemText: items.length ? textOf(items[0]) : '',
+        lastItemText: items.length ? textOf(items[items.length - 1]) : '',
+        panelText: textOf(panel),
+        bodyInnerText: document.body.innerText || '',
+        overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+
+    const desktop = await readLogsTab();
+    check(
+      '11.1 点击 #tab-logs 后页签选中且 #panel-logs 可见（1440）',
+      desktop.pathname === '/project/detail/1' && desktop.tabSelected === 'true' && desktop.panelVisible,
+      { pathname: desktop.pathname, tabSelected: desktop.tabSelected, panelVisible: desktop.panelVisible }
+    );
+    check(
+      '11.2 #tab-logs .wb-tab-count 显示项目日志总数 106',
+      desktop.countText === String(PROJECT1_LOG_TOTAL),
+      { countText: desktop.countText, expected: PROJECT1_LOG_TOTAL }
+    );
+    check(
+      '11.3 #wbLogCapNote 可见且文案为“共 106 条操作记录，仅显示最近 100 条。”',
+      desktop.noteVisible && desktop.noteText === PROJECT1_LOG_CAP_NOTE,
+      { noteVisible: desktop.noteVisible, noteText: desktop.noteText, expected: PROJECT1_LOG_CAP_NOTE }
+    );
+    check(
+      '11.4 #panel-logs .wb-log-item 数量为 100（不是总数 106）',
+      desktop.itemCount === PROJECT1_LOG_RENDER_LIMIT && desktop.itemCount < PROJECT1_LOG_TOTAL,
+      { itemCount: desktop.itemCount, expected: PROJECT1_LOG_RENDER_LIMIT, total: PROJECT1_LOG_TOTAL }
+    );
+    check(
+      '11.5 最新日志 E2E-Log-105 可见且排在首条（qa_owner）',
+      desktop.firstItemText.includes(PROJECT1_LOG_NEWEST)
+        && desktop.firstItemText.includes('qa_owner')
+        && desktop.panelText.includes(PROJECT1_LOG_NEWEST),
+      { firstItemText: desktop.firstItemText }
+    );
+    check(
+      '11.6 截断边界正确：E2E-Log-006 可见、E2E-Log-005 不在面板',
+      desktop.lastItemText.includes(PROJECT1_LOG_OLDEST_RECENT)
+        && desktop.panelText.includes(PROJECT1_LOG_OLDEST_RECENT)
+        && !desktop.panelText.includes(PROJECT1_LOG_FIRST_TRUNCATED),
+      {
+        lastItemText: desktop.lastItemText,
+        hasOldestRecent: desktop.panelText.includes(PROJECT1_LOG_OLDEST_RECENT),
+        hasFirstTruncated: desktop.panelText.includes(PROJECT1_LOG_FIRST_TRUNCATED),
+      }
+    );
+    check(
+      '11.7 最早被截断的 E2E-Log-001 不在 #panel-logs 及整页可见文本中',
+      !desktop.panelText.includes(PROJECT1_LOG_EARLIEST) && !desktop.bodyInnerText.includes(PROJECT1_LOG_EARLIEST),
+      {
+        inPanel: desktop.panelText.includes(PROJECT1_LOG_EARLIEST),
+        inBody: desktop.bodyInnerText.includes(PROJECT1_LOG_EARLIEST),
+      }
+    );
+    check(
+      '11.8 项目详情日志页签 1440 无整页横向溢出',
+      desktop.overflowX <= 0,
+      { overflowX: desktop.overflowX, scrollWidth: desktop.scrollWidth, innerWidth: desktop.innerWidth }
+    );
+    await shot(page, 'project-detail-logs-1440');
+
+    // 等页面异步请求安静后再重载，避免重载中断在途 fetch 被误记为本地请求失败。
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload({ waitUntil: 'load', timeout: 30000 });
+    await waitUntil(page, () => !!document.getElementById('tab-logs'), null, 15000);
+    await page.click('#tab-logs');
+    await waitUntil(page, () => {
+      const tab = document.getElementById('tab-logs');
+      const panel = document.getElementById('panel-logs');
+      const note = document.getElementById('wbLogCapNote');
+      if (!tab || !panel || !note) return false;
+      const style = getComputedStyle(panel);
+      return tab.getAttribute('aria-selected') === 'true'
+        && !panel.hidden && style.display !== 'none' && style.visibility !== 'hidden'
+        && panel.getBoundingClientRect().height > 0
+        && document.querySelectorAll('#panel-logs .wb-log-item').length > 0;
+    }, null, 15000);
+    const mobile = await readLogsTab();
+    check(
+      '11.9 390 重载并点开日志页签后 #wbLogCapNote 仍可见且文案正确',
+      mobile.tabSelected === 'true' && mobile.panelVisible && mobile.noteVisible
+        && mobile.noteText === PROJECT1_LOG_CAP_NOTE
+        && mobile.countText === String(PROJECT1_LOG_TOTAL),
+      {
+        tabSelected: mobile.tabSelected,
+        panelVisible: mobile.panelVisible,
+        noteVisible: mobile.noteVisible,
+        noteText: mobile.noteText,
+        countText: mobile.countText,
+      }
+    );
+    check(
+      '11.10 390 #panel-logs .wb-log-item 仍为 100 且最新可见、最早被截断',
+      mobile.itemCount === PROJECT1_LOG_RENDER_LIMIT
+        && mobile.firstItemText.includes(PROJECT1_LOG_NEWEST)
+        && mobile.panelText.includes(PROJECT1_LOG_NEWEST)
+        && !mobile.panelText.includes(PROJECT1_LOG_EARLIEST)
+        && !mobile.bodyInnerText.includes(PROJECT1_LOG_EARLIEST),
+      {
+        itemCount: mobile.itemCount,
+        firstItemText: mobile.firstItemText,
+        hasNewest: mobile.panelText.includes(PROJECT1_LOG_NEWEST),
+        hasEarliest: mobile.panelText.includes(PROJECT1_LOG_EARLIEST),
+      }
+    );
+    check(
+      '11.11 项目详情日志页签 390 无整页横向溢出',
+      mobile.overflowX <= 0,
+      { overflowX: mobile.overflowX, scrollWidth: mobile.scrollWidth, innerWidth: mobile.innerWidth }
+    );
+    await shot(page, 'project-detail-logs-390');
+    check(
+      '11.12 项目详情操作日志场景无新增 pageerror',
+      pageErrors.length === errBefore,
+      pageErrors.slice(errBefore)
+    );
   });
 
   // ---------- 全局不变量 ----------

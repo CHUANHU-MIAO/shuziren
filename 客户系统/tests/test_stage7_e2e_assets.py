@@ -9,6 +9,8 @@
 5. run_smoke.cjs 含离线 route abort、各类页面选择器/断言、pageerror/console/本地失败/坏响应收集与 process.exitCode；
 6. 本目录资产不包含 .workbuddy 临时目录、旧 qa.db、盘符路径、非回环 URL 或 0.0.0.0；
 7. seed/serve/run_e2e 可通过 py_compile 编译；若本机有 node 则对 run_smoke.cjs 执行 node --check（不存在则跳过）。
+8. F4 E2E 扩展：种子为项目 1 追加 105 条合成操作日志（含既有 1 条共 106 条，超过 100 上限），
+   run_smoke.cjs 第 11 组覆盖操作日志上限/总数/截断提示/390，README 与脚本常量保持一致。
 
 只做静态检查/语法编译，不启动浏览器、不拉起服务、不访问远程/生产。
 运行方式（在 客户系统/ 目录）：
@@ -234,6 +236,10 @@ class E2EAssetsStaticTest(unittest.TestCase):
             '#old_password', '#new_password', '#confirm_password', '#confirmPasswordError',
             # 计算器皮肤
             '.calc-page', 'calculator_skin.css', 'pieChart', 'barChart',
+            # 项目详情操作日志上限（种子：项目 1 共 106 条，仅渲染最近 100 条）
+            '/project/detail/1', '#tab-logs', '.wb-tab-count', '#panel-logs', '#wbLogCapNote',
+            '.wb-log-item', '共 106 条操作记录，仅显示最近 100 条。',
+            'E2E-Log-105', 'E2E-Log-006', 'E2E-Log-001',
         ):
             self.assertIn(token, self.smoke, token)
         for invariant in (
@@ -245,6 +251,72 @@ class E2EAssetsStaticTest(unittest.TestCase):
         ):
             self.assertIn(invariant, self.smoke, invariant)
 
+    def test_log_cap_seed_fixture_and_smoke_scenario_are_consistent(self):
+        # 种子：项目 1 在既有 1 条日志之外追加 105 条时间递增的合成日志，共 106 条；
+        # 末尾自检总数与最近 100 条顺序（E2E-Log-105..006 倒序），并输出日志统计。
+        for token in (
+            'SYNTHETIC_LOG_COUNT = 105',
+            "SYNTHETIC_LOG_PREFIX = 'E2E-Log-'",
+            'EXPECTED_PROJECT1_LOG_TOTAL = 106',
+            'RECENT_LOG_WINDOW = 100',
+            "content='%s%03d' % (SYNTHETIC_LOG_PREFIX, index)",
+            'log_base = now + datetime.timedelta(minutes=1)',
+            'order_by(Log.time.desc(), Log.id.desc())',
+            '.limit(RECENT_LOG_WINDOW)',
+            'if logs_total != EXPECTED_PROJECT1_LOG_TOTAL:',
+            'if [row.content for row in recent_logs] != expected_recent:',
+            'logs_total=%d logs_recent=%d newest_log=%s oldest_recent_log=%s',
+        ):
+            self.assertIn(token, self.seed, token)
+        # 冒烟：第 11 组在 engineer 已登录的 /project/detail/1 上只读切换日志页签，
+        # 断言总数/提示/100 条/最新与截断边界/1440 与 390 无溢出/无新增 pageerror。
+        for token in (
+            'PROJECT1_LOG_TOTAL = 106',
+            'PROJECT1_LOG_RENDER_LIMIT = 100',
+            "PROJECT1_LOG_CAP_NOTE = '共 106 条操作记录，仅显示最近 100 条。'",
+            "PROJECT1_LOG_NEWEST = 'E2E-Log-105'",
+            "PROJECT1_LOG_OLDEST_RECENT = 'E2E-Log-006'",
+            "PROJECT1_LOG_FIRST_TRUNCATED = 'E2E-Log-005'",
+            "PROJECT1_LOG_EARLIEST = 'E2E-Log-001'",
+            "await runSafe('11 项目详情操作日志上限'",
+            "gotoPage(page, '/project/detail/1')",
+            "page.click('#tab-logs')",
+            "document.querySelectorAll('#panel-logs .wb-log-item')",
+            "const panel = document.getElementById('panel-logs')",
+            "const note = document.getElementById('wbLogCapNote')",
+            "tab.querySelector('.wb-tab-count')",
+            'desktop.noteVisible && desktop.noteText === PROJECT1_LOG_CAP_NOTE',
+            'desktop.itemCount === PROJECT1_LOG_RENDER_LIMIT',
+            'desktop.firstItemText.includes(PROJECT1_LOG_NEWEST)',
+            '!desktop.panelText.includes(PROJECT1_LOG_EARLIEST)',
+            'desktop.overflowX <= 0',
+            "await page.setViewportSize({ width: 390, height: 844 })",
+            "await page.reload({ waitUntil: 'load', timeout: 30000 })",
+            'mobile.noteText === PROJECT1_LOG_CAP_NOTE',
+            'mobile.itemCount === PROJECT1_LOG_RENDER_LIMIT',
+            'mobile.overflowX <= 0',
+            'pageErrors.length === errBefore',
+            "await shot(page, 'project-detail-logs-1440')",
+            "await shot(page, 'project-detail-logs-390')",
+        ):
+            self.assertIn(token, self.smoke, token)
+        # 场景顺序：第 11 组位于第 10 组之后、全局不变量之前。
+        self.assertLess(
+            self.smoke.index("await runSafe('10 计算器皮肤'"),
+            self.smoke.index("await runSafe('11 项目详情操作日志上限'"),
+        )
+        self.assertLess(
+            self.smoke.index("await runSafe('11 项目详情操作日志上限'"),
+            self.smoke.index("await runSafe('全局不变量'"),
+        )
+        # README 同步记录 11 组页面场景、种子日志总数 106/上限 100 与实测 102 项。
+        for token in (
+            '11 组页面场景', '日志上限', '106', '100', '102',
+            'E2E-Log-105', 'E2E-Log-006', 'E2E-Log-001', '#wbLogCapNote',
+            '共 106 条操作记录，仅显示最近 100 条。',
+        ):
+            self.assertIn(token, self.readme, token)
+
     # ---------- README 与全目录清洁性 ----------
 
     def test_readme_documents_usage_isolation_and_uncovered_scope(self):
@@ -253,7 +325,7 @@ class E2EAssetsStaticTest(unittest.TestCase):
             'python tests/e2e/run_e2e.py', 'E2E_PORT', 'E2E_BASE_URL',
             'E2E_DATA_DIR', 'E2E_BROWSER_PATH', 'E2E_SHOTS_DIR', 'NODE_PATH',
             '.runtime', '.gitignore', '.env', '生产', '合成', '未覆盖', '清理',
-            'node_modules/', 'externalAttempts', '90',
+            'node_modules/', 'externalAttempts', '102', '11 组页面场景', '日志上限', '106',
         ):
             self.assertIn(token, self.readme, token)
 
