@@ -1,17 +1,21 @@
 """阶段 7 F3c-6：专业计算 / 财务选择页面 UI-001 视觉皮肤回归测试。
 
 覆盖：
-1. 5 个模板（投资估算、一般项目财务、专项债财务、能耗估算、财务选择）均只在
-   extra_head 末尾新增本地 calculator_skin.css 引用，并给最外层容器补充
-   .calc-page 作用域类；不新增外域依赖、不新增脚本；
-2. 模板内的 <script> 块与原有 <style> 块与干净基线逐字节一致（SHA-256 基线），
-   共享财务 JS / tabs / modals 局部模板整文件哈希不变——样式改动不碰计算逻辑；
+1. 5 个模板（投资估算、一般项目财务、专项债财务、能耗估算、财务选择）均在
+   extra_head 末尾引用本地 calculator_skin.css（?v=20261224），并给最外层容器补充
+   .calc-page 作用域类；不新增外域依赖；
+2. 4 个计算器页的内联逻辑脚本已迁出到 web/static/js/calculator/ 静态文件：模板内
+   逻辑 <script> 数为 0，只剩本地外链脚本标签（按同步顺序加载）；静态 JS 与迁移前
+   内联脚本（财务页为渲染后的共享 JS + 页内脚本拼接）按行尾空白规范化后逐字节一致
+   （SHA-256 基线）；原有 <style> 块仍与基线逐字节一致；
 3. 关键业务入口与字段标识仍保留（函数、按钮 id、Jinja include、选择页链接）；
-4. 静态资源 /static/css/calculator_skin.css 返回 200 且为真实 CSS；
-5. CSS 全部规则作用域以 .calc-page 开头，无 @import / 外域 url / 字体外链，
+4. 静态资源 /static/css/calculator_skin.css 与 js/calculator/*.js 返回 200 且为真实资源；
+5. 共享财务模态（模板块位于 .calc-page 外层）通过 .calc-fin-modal 作用域类换肤，
+   只新增类名、DOM/字段/按钮与业务行为不变；CSS 全部规则作用域以 .calc-page 或
+   .calc-fin-modal 开头，无 @import / 外域 url / 字体外链，
    不使用 display:none / visibility:hidden 隐藏按钮与页头操作区；
 6. UI-001 色板、系统字体栈、表格 / 卡片 / 徽标 / 提示 / 焦点 / 响应式 /
-   prefers-reduced-motion 覆盖齐全，关键前景色与背景色对比度达到 WCAG AA。
+   prefers-reduced-motion 覆盖齐全（含共享模态），关键前景色与背景色对比度达到 WCAG AA。
 
 仅使用临时 SQLite 与临时上传目录，不读取生产数据库，不访问任何外网。
 运行方式（在 客户系统/ 目录）：
@@ -34,9 +38,11 @@ WEB_DIR = Path(__file__).resolve().parents[1] / 'web'
 TEMPLATES_DIR = WEB_DIR / 'templates'
 STATIC_DIR = WEB_DIR / 'static'
 CALC_CSS_PATH = STATIC_DIR / 'css' / 'calculator_skin.css'
+CALC_JS_DIR = STATIC_DIR / 'js' / 'calculator'
 
 SKIN_ASSET = 'css/calculator_skin.css'
-SKIN_VERSION = '20261223'
+SKIN_VERSION = '20261224'
+CALC_JS_VERSION = '20261224'
 SKIN_LINK = (
     '<link rel="stylesheet" href="{{ url_for(\'static\', filename=\'' + SKIN_ASSET + '\') }}?v='
     + SKIN_VERSION + '">'
@@ -65,23 +71,51 @@ REMOTE_DOMAINS = (
     'cdnjs.cloudflare.com',
 )
 
-# 基线（main e926c1c）各模板内联 <script> 块哈希，顺序与源码出现顺序一致。
-# 哈希对象：<script> 的属性串 + 换行 + 脚本原文（UTF-8）。
-SCRIPT_BLOCK_SHA256 = {
+# F3c 收尾：计算器内联 JS 已迁移到 web/static/js/calculator/。
+# 下表为迁出前内联脚本基线（按行尾空白规范化后）的 SHA-256：
+#   - investment/energy：模板内联 <script> 的原文；
+#   - finance_shared.js：includes/_finance_shared_js.html 整文件（与旧 include 内容逐字节一致）；
+#   - finance_*_mode.js / finance_*.js：旧模板内联脚本按
+#     "const FINANCE_MODE 前缀 + 共享 JS + 页内后缀" 拆分，三段拼接 == 旧模板渲染后的脚本原文；
+#     只做行尾空白 rstrip 与首尾换行归位，不改任何代码 token。
+# 旧内联块基线（sha256('\n' + 旧脚本原文)，保留备查）：
+#   investment 31d782df…; finance_normal(include 标签) c9a32c98…（渲染后 9a62938f…）;
+#   finance_bond(include 标签) 5fa2efad…（渲染后 6e6362cc…）; energy 6923e9bd…。
+STATIC_SCRIPT_SHA256 = {
+    'investment_estimate.js':
+        '23ad1ed0b26315b46ac44a45736d4090353144d4de9043caa3a79f630c0adaf2',
+    'energy_estimate.js':
+        '359cb1d3834cc15acd5a45d57620fc2522b93de4426bd06eafe1b942a81b5eff',
+    'finance_shared.js':
+        'd52da11123dc1ecb32e5cdb6dfd6765eacf19a3d05e797bc18d2522f60663d27',
+    'finance_normal_mode.js':
+        'a579b2215eff2f5369ededea20d4cbd5560159e0476dba8df8b03b508d4ef741',
+    'finance_normal.js':
+        '6d87e6ccfb3c5d976e59dbb1117ed189b24214feefd4e2b0a0f281dba6f3d968',
+    'finance_bond_mode.js':
+        '75006f3697f2b50a52f26dac2ea3991ca48a38475d77ef00983709648fd4aa1b',
+    'finance_bond.js':
+        '0b1e976b8cdca8fd66ec3c3275cf052ab87aead18f53171050cc075d82e476bd',
+}
+
+# 各模板 extra_scripts 应按源码顺序出现的本地脚本（同步、无 defer/async）。
+EXPECTED_SCRIPT_SRCS = {
     'investment_estimate.html': [
-        '31d782dfc5c8134b47946a51f9fe05c947504c16daeea2d83d7213d603cf45fe',
+        ('js/calculator/investment_estimate.js', CALC_JS_VERSION),
     ],
     'finance_normal.html': [
-        'c9a32c98358b0bbb311798696d86eee62404151b0ca9d05869a5e7799859f295',
+        ('js/calculator/finance_normal_mode.js', CALC_JS_VERSION),
+        ('js/calculator/finance_shared.js', CALC_JS_VERSION),
+        ('js/calculator/finance_normal.js', CALC_JS_VERSION),
     ],
     'finance_bond.html': [
-        '5fa2efad3f06f73e93c8622ef0b92641c904333f6d28022dcf34a0440c62aa97',
+        ('js/calculator/finance_bond_mode.js', CALC_JS_VERSION),
+        ('js/calculator/finance_shared.js', CALC_JS_VERSION),
+        ('js/calculator/finance_bond.js', CALC_JS_VERSION),
     ],
     'energy_estimate.html': [
-        # 外链 Chart.js <script src=...> 标签（无内联脚本）
-        '21ecc4b3a9e440e154abe89116d48985b54b51613a2a7ee58857d6ab8bf61fc6',
-        # 页内能耗计算脚本
-        '6923e9bd1082a315eaf2c7d7acfd340a93463bfff6764806261d084e64eee05f',
+        ('vendor/chart.js/4.4.1/chart.umd.min.js', None),
+        ('js/calculator/energy_estimate.js', CALC_JS_VERSION),
     ],
     'finance_select.html': [],
 }
@@ -103,54 +137,49 @@ STYLE_BLOCK_SHA256 = {
     'finance_select.html': [],
 }
 
-# 共享财务局部模板整文件哈希（不属于本任务修改范围，必须保持原样）
-SHARED_INCLUDES_SHA256 = {
-    'includes/_finance_shared_js.html':
-        'd52da11123dc1ecb32e5cdb6dfd6765eacf19a3d05e797bc18d2522f60663d27',
-    'includes/_finance_shared_tabs.html':
-        'ae78b86c5382d257c30281397af645e8ab710629ce536f77ef6a2828e95b0586',
-    'includes/_finance_shared_modals.html':
-        '238855006f5706ba6c69bd4de55fcb80e6768c1dbe6284bdcdb366c98376e1c5',
-}
+# 共享财务 tabs 局部模板整文件哈希（本轮不改）
+SHARED_TABS_SHA256 = (
+    'ae78b86c5382d257c30281397af645e8ab710629ce536f77ef6a2828e95b0586'
+)
+# 共享财务 modals 局部模板：本轮只在 5 个模态根节点追加作用域类 calc-fin-modal。
+LEGACY_MODALS_SHA256 = (
+    '238855006f5706ba6c69bd4de55fcb80e6768c1dbe6284bdcdb366c98376e1c5'
+)
+MODAL_SCOPE_CLASS = 'calc-fin-modal'
+SHARED_MODAL_IDS = (
+    'debtModal', 'revItemModal', 'costItemModal', 'nbDepItemModal', 'nbAmortItemModal',
+)
+SHARED_MODAL_FIELD_IDS = (
+    'debtName', 'debtStartYear', 'debtDuration', 'debtAmount', 'debtRate', 'debtMethod',
+    'debtRepayYears', 'debtFirstHalf', 'debtLastHalf', 'btnConfirmDebt',
+    'revItemName', 'revItemQty', 'revItemPrice', 'revItemRate', 'revItemGrowth',
+    'btnConfirmRevItem', 'costPresetSelect', 'costItemName', 'costItemAmount',
+    'costItemGrowth', 'costItemType', 'btnConfirmCostItem',
+    'nbDepItemName', 'nbDepItemBase', 'nbDepItemYears', 'nbDepItemRate', 'btnConfirmNbDepItem',
+    'nbAmortItemName', 'nbAmortItemBase', 'nbAmortItemYears', 'btnConfirmNbAmortItem',
+)
 
-REQUIRED_BUSINESS_TOKENS = {
+# 业务入口：按钮/字段 id 与 Jinja include 留在模板；函数定义在迁出后的静态 JS。
+REQUIRED_TEMPLATE_TOKENS = {
     'investment_estimate.html': (
         'id="saveInvestment"',
         'id="exportExcel"',
         'id="roundingMode"',
-        'function saveInvestmentData',
-        'function exportToExcel',
-        'function calculateProjectManagementFee',
-        'function calculateDesignFee',
-        'function updateTotals',
         'id="projectLocation"',
     ),
     'finance_normal.html': (
         'id="btnSave"',
         'id="btnExport"',
-        '{% include "includes/_finance_shared_js.html" %}',
         '{% include "includes/_finance_shared_tabs.html" %}',
         '{% include "includes/_finance_shared_modals.html" %}',
-        "const FINANCE_MODE = 'normal';",
-        'function nb_generateProfitTable',
-        'function nb_generateSensitivityTable',
     ),
     'finance_bond.html': (
         'id="btnSave"',
         'id="btnExport"',
-        '{% include "includes/_finance_shared_js.html" %}',
         '{% include "includes/_finance_shared_tabs.html" %}',
         '{% include "includes/_finance_shared_modals.html" %}',
-        "const FINANCE_MODE = 'bond';",
-        'function generateCashFlowTable',
-        'function generateSensitivityTable',
     ),
     'energy_estimate.html': (
-        'function saveEnergyData',
-        'function exportEnergyData',
-        'function resetCoefficients',
-        'function updateElectricityTotals',
-        'function updateCharts',
         'id="globalElecValCoef"',
         'id="electricityTable"',
         'id="energyTable"',
@@ -162,6 +191,50 @@ REQUIRED_BUSINESS_TOKENS = {
         '/project/{{ project.id }}/finance/normal',
         '专项债财务测算',
         '一般项目财务测算',
+    ),
+}
+
+REQUIRED_STATIC_TOKENS = {
+    'investment_estimate.js': (
+        'function saveInvestmentData',
+        'function exportToExcel',
+        'function calculateProjectManagementFee',
+        'function calculateDesignFee',
+        'function updateTotals',
+    ),
+    'finance_normal_mode.js': (
+        "const FINANCE_MODE = 'normal';",
+    ),
+    'finance_normal.js': (
+        'function nb_generateProfitTable',
+        'function nb_generateSensitivityTable',
+        'function getTabConfigs()',
+        'function recalcModeSpecific()',
+    ),
+    'finance_bond_mode.js': (
+        "const FINANCE_MODE = 'bond';",
+    ),
+    'finance_bond.js': (
+        'function generateCashFlowTable',
+        'function generateSensitivityTable',
+        'function getTabConfigs()',
+        'function recalcModeSpecific()',
+    ),
+    'finance_shared.js': (
+        'function saveData()',
+        'function exportAllData()',
+        'function calcNPV(',
+        'function calcIRR(',
+        'function calcPaybackPeriod(',
+        "getElementById('btnSave')",
+        "getElementById('btnExport')",
+    ),
+    'energy_estimate.js': (
+        'function saveEnergyData',
+        'function exportEnergyData',
+        'function resetCoefficients',
+        'function updateElectricityTotals',
+        'function updateCharts',
     ),
 }
 
@@ -232,6 +305,20 @@ REQUIRED_CSS_SNIPPETS = (
     '.calc-page .energy-table input.coef-input[style]',
     '.calc-page .electricity-table input.modified',
     '.calc-page.calc-select .btn-lg',
+    # 共享财务模态（模板块位于 .calc-page 外层，使用独立作用域类）
+    '.calc-fin-modal',
+    '.calc-fin-modal .modal-content',
+    '.calc-fin-modal .modal-header',
+    '.calc-fin-modal .modal-title',
+    '.calc-fin-modal .modal-body',
+    '.calc-fin-modal .modal-footer',
+    '.calc-fin-modal .form-label',
+    '.calc-fin-modal .form-control',
+    '.calc-fin-modal .form-select',
+    '.calc-fin-modal .form-check-input',
+    '.calc-fin-modal .btn-primary',
+    '.calc-fin-modal .btn-secondary',
+    '.calc-fin-modal .btn-close',
     ':focus-visible',
     'prefers-reduced-motion: reduce',
     '@media',
@@ -247,6 +334,11 @@ OLD_PALETTE_TOKENS = (
 
 def _baseline_block_hash(attrs, body):
     return hashlib.sha256((attrs + '\n' + body).encode('utf-8')).hexdigest()
+
+
+def _normalize_js(text):
+    """规范化 JS 文本：逐行去掉行尾空白（不改任何代码 token；迁移时只做这一步与首尾换行归位）。"""
+    return '\n'.join(line.rstrip() for line in text.split('\n'))
 
 
 def _extract_blocks(source, tag):
@@ -348,6 +440,9 @@ class CalculatorSkinTest(unittest.TestCase):
     def _template(self, name):
         return (TEMPLATES_DIR / name).read_text(encoding='utf-8')
 
+    def _static_js(self, name):
+        return (CALC_JS_DIR / name).read_text(encoding='utf-8')
+
     # ------------------------------------------------------------------
     # 1. 模板挂载：本地 CSS 链接 + .calc-page 作用域类
     # ------------------------------------------------------------------
@@ -414,24 +509,17 @@ class CalculatorSkinTest(unittest.TestCase):
     # 2. 业务入口保留（只读静态断言）
     # ------------------------------------------------------------------
     def test_business_entrypoints_preserved(self):
-        for name, tokens in REQUIRED_BUSINESS_TOKENS.items():
+        for name, tokens in REQUIRED_TEMPLATE_TOKENS.items():
             source = self._template(name)
             for token in tokens:
                 self.assertIn(token, source,
                               '%s 缺少必须保留的业务入口/标识: %s' % (name, token))
 
-        shared_js = self._template('includes/_finance_shared_js.html')
-        for token in (
-            'function saveData()',
-            'function exportAllData()',
-            'function calcNPV(',
-            'function calcIRR(',
-            'function calcPaybackPeriod(',
-            "getElementById('btnSave')",
-            "getElementById('btnExport')",
-        ):
-            self.assertIn(token, shared_js,
-                          '共享财务脚本缺少关键入口/计算函数: %s' % token)
+        for name, tokens in REQUIRED_STATIC_TOKENS.items():
+            source = self._static_js(name)
+            for token in tokens:
+                self.assertIn(token, source,
+                              '%s 缺少迁移前必须保留的入口/计算函数: %s' % (name, token))
 
         select_source = self._template('finance_select.html')
         self.assertNotIn('<script', select_source,
@@ -440,17 +528,68 @@ class CalculatorSkinTest(unittest.TestCase):
                          '财务选择页入口不应改为内联脚本')
 
     # ------------------------------------------------------------------
-    # 3. 脚本 / 原内联样式零改动证明（哈希基线）
+    # 3. 脚本外迁等价证明（静态文件哈希基线）/ 原内联样式零改动
     # ------------------------------------------------------------------
-    def test_script_blocks_are_unchanged_from_baseline(self):
-        for name, expected_hashes in SCRIPT_BLOCK_SHA256.items():
+    def test_inline_logic_scripts_migrated_to_local_static_files(self):
+        for name, expected in EXPECTED_SCRIPT_SRCS.items():
             source = self._template(name)
             blocks = _extract_blocks(source, 'script')
-            actual_hashes = [_baseline_block_hash(attrs, body) for attrs, body in blocks]
             self.assertEqual(
-                actual_hashes, expected_hashes,
-                '%s 的 <script> 块相对 main e926c1c 基线被改动（%d 块应为 %d 块）'
-                % (name, len(actual_hashes), len(expected_hashes)))
+                len(blocks), len(expected),
+                '%s 的 <script> 标签数量应为 %d，实际 %d' % (name, len(expected), len(blocks)))
+            for attrs, body in blocks:
+                self.assertEqual(body.strip(), '',
+                                 '%s 不应再保留内联逻辑脚本' % name)
+                self.assertNotRegex(attrs, r'\b(?:defer|async)\b',
+                                    '%s 的脚本应保持同步顺序（不得 defer/async）' % name)
+            if not expected:
+                continue
+            block = re.search(
+                r'\{%\s*block extra_scripts\s*%\}([\s\S]*?)\{%\s*endblock\s*%\}', source)
+            self.assertIsNotNone(block, '%s 缺少 extra_scripts 块' % name)
+            extra = block.group(1)
+            positions = []
+            for filename, version in expected:
+                tag = '<script src="{{ url_for(\'static\', filename=\'%s\') }}%s"></script>' % (
+                    filename, ('?v=' + version) if version else '')
+                self.assertEqual(extra.count(tag), 1,
+                                 '%s 的 extra_scripts 缺少本地脚本标签: %s' % (name, tag))
+                positions.append(extra.index(tag))
+            self.assertEqual(positions, sorted(positions),
+                             '%s 的本地脚本加载顺序不正确' % name)
+        self.assertFalse(
+            (TEMPLATES_DIR / 'includes' / '_finance_shared_js.html').exists(),
+            '共享财务 JS 已外迁为 static/js/calculator/finance_shared.js，不应保留旧 include')
+
+    def test_static_js_matches_migrated_baseline(self):
+        actual_files = sorted(p.name for p in CALC_JS_DIR.glob('*.js'))
+        self.assertEqual(
+            actual_files, sorted(STATIC_SCRIPT_SHA256.keys()),
+            'static/js/calculator 下应只有迁移后的 7 个静态脚本')
+        for name, expected in STATIC_SCRIPT_SHA256.items():
+            text = self._static_js(name)
+            normalized = _normalize_js(text)
+            self.assertEqual(normalized, text,
+                             '%s 应已按行尾空白规范化' % name)
+            actual = hashlib.sha256(normalized.encode('utf-8')).hexdigest()
+            self.assertEqual(
+                actual, expected,
+                '%s 与迁移前内联脚本基线不一致（计算/导出/事件逻辑可能被改动）' % name)
+
+    def test_static_js_is_served_locally(self):
+        for name in STATIC_SCRIPT_SHA256:
+            response = self.client.get('/static/js/calculator/' + name)
+            try:
+                self.assertEqual(response.status_code, 200,
+                                 '静态脚本未返回 200: %s' % name)
+                self.assertIn('javascript',
+                              response.headers.get('Content-Type', '').lower(),
+                              '静态脚本 Content-Type 异常: %s' % name)
+                served = response.get_data(as_text=True).replace('\r\n', '\n')
+            finally:
+                response.close()
+            self.assertEqual(served, self._static_js(name),
+                             '静态脚本路由返回内容与磁盘不一致: %s' % name)
 
     def test_inline_style_blocks_are_unchanged_from_baseline(self):
         for name, expected_hashes in STYLE_BLOCK_SHA256.items():
@@ -461,12 +600,32 @@ class CalculatorSkinTest(unittest.TestCase):
                 actual_hashes, expected_hashes,
                 '%s 的原有内联 <style> 被改动；新皮肤只能追加外链 CSS' % name)
 
-    def test_shared_finance_includes_are_byte_identical(self):
-        for rel_path, expected in SHARED_INCLUDES_SHA256.items():
-            source = self._template(rel_path)
-            actual = hashlib.sha256(source.encode('utf-8')).hexdigest()
-            self.assertEqual(actual, expected,
-                             '%s 不在本任务修改范围，必须与基线逐字节一致' % rel_path)
+    def test_shared_finance_tabs_are_byte_identical(self):
+        source = self._template('includes/_finance_shared_tabs.html')
+        actual = hashlib.sha256(source.encode('utf-8')).hexdigest()
+        self.assertEqual(actual, SHARED_TABS_SHA256,
+                         'includes/_finance_shared_tabs.html 不在本任务修改范围，必须与基线逐字节一致')
+
+    def test_shared_finance_modals_add_scope_class_only(self):
+        source = self._template('includes/_finance_shared_modals.html')
+        roots = re.findall(r'<div class="modal fade calc-fin-modal" id="([^"]+)"', source)
+        self.assertEqual(tuple(roots), SHARED_MODAL_IDS,
+                         '5 个共享模态根节点应使用 .calc-fin-modal 作用域类')
+        self.assertEqual(source.count(MODAL_SCOPE_CLASS), len(SHARED_MODAL_IDS),
+                         '共享模态作用域类应只出现在 5 个根节点上')
+        restored = source.replace('class="modal fade calc-fin-modal"', 'class="modal fade"')
+        self.assertEqual(
+            hashlib.sha256(restored.encode('utf-8')).hexdigest(), LEGACY_MODALS_SHA256,
+            '共享模态除新增 calc-fin-modal 类外必须与基线逐字节一致（不得改字段/按钮/行为）')
+        for field_id in SHARED_MODAL_FIELD_IDS:
+            self.assertIn('id="%s"' % field_id, source,
+                          '共享模态缺少原字段/按钮 id: %s' % field_id)
+        for token in ('data-bs-dismiss="modal"', 'modal-dialog', 'modal-content',
+                      'modal-footer', 'btn btn-secondary btn-sm', 'btn btn-primary btn-sm'):
+            self.assertIn(token, source, '共享模态缺少原有结构/按钮: %s' % token)
+        self.assertNotIn('<script', source)
+        self.assertNotIn('onclick', source)
+        self.assertNotIn('onchange', source)
 
     # ------------------------------------------------------------------
     # 4. 静态资源服务
@@ -489,8 +648,9 @@ class CalculatorSkinTest(unittest.TestCase):
     # ------------------------------------------------------------------
     # 5. CSS 作用域、无外链、无隐藏操作按钮
     # ------------------------------------------------------------------
-    def test_css_rules_are_all_scoped_under_calc_page(self):
+    def test_css_rules_are_all_scoped_under_calc_page_or_shared_modal(self):
         rule_count = 0
+        modal_rule_count = 0
         at_rules = []
         for prelude, declarations in _iter_css_rules(self.css):
             if declarations is None:
@@ -505,10 +665,15 @@ class CalculatorSkinTest(unittest.TestCase):
             self.assertTrue(selectors, '发现空选择器')
             for selector in selectors:
                 normalized = ' '.join(selector.split())
-                self.assertTrue(
-                    normalized.startswith('.calc-page'),
-                    '选择器未限定在 .calc-page 下: %s' % normalized)
+                if normalized.startswith('.calc-page'):
+                    continue
+                if normalized.startswith('.calc-fin-modal'):
+                    modal_rule_count += 1
+                    continue
+                self.fail('选择器未限定在 .calc-page 或 .calc-fin-modal 下: %s' % normalized)
         self.assertGreater(rule_count, 150, '皮肤规则数量异常偏少：%d' % rule_count)
+        self.assertGreaterEqual(modal_rule_count, 25,
+                                '共享财务模态皮肤规则数量异常偏少：%d' % modal_rule_count)
         self.assertGreaterEqual(len(at_rules), 4,
                                 '皮肤 CSS 应包含响应式与减弱动效 @media')
 

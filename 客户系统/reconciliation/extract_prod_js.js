@@ -15,6 +15,7 @@ const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const TPL = path.join(ROOT, 'web', 'templates');
+const CALC_JS = path.join(ROOT, 'web', 'static', 'js', 'calculator');
 
 /** 从源码中按函数名提取完整函数声明（大括号配对，忽略字符串/注释中的括号）。 */
 function extractFunction(src, name) {
@@ -46,6 +47,12 @@ function extractFunction(src, name) {
 function loadSrc(rel) {
   const p = path.join(TPL, rel);
   if (!fs.existsSync(p)) throw new Error('模板不存在: ' + p);
+  return fs.readFileSync(p, 'utf8');
+}
+
+function loadStaticJs(name) {
+  const p = path.join(CALC_JS, name);
+  if (!fs.existsSync(p)) throw new Error('静态脚本不存在: ' + p);
   return fs.readFileSync(p, 'utf8');
 }
 
@@ -86,7 +93,7 @@ function main() {
 }
 
 function runInvestment(samples) {
-  const src = loadSrc('investment_estimate.html');
+  const src = loadStaticJs('investment_estimate.js');
   const names = [
     'calculateProjectManagementFee', 'calculateDesignFee',
     'calculateSupervisionFee', 'calculateConsultationFee',
@@ -115,11 +122,11 @@ function runInvestment(samples) {
     extractRate: function (r, key) { return (r && typeof r === 'object') ? r[key] : null; },
   });
   runExtracted(specs, ctx);
-  return { engine: 'investment', source: 'investment_estimate.html (真实提取)', results: ctx.results };
+  return { engine: 'investment', source: 'investment_estimate.html → js/calculator/investment_estimate.js (真实提取)', results: ctx.results };
 }
 
 function runFinance(samples) {
-  const src = loadSrc('includes/_finance_shared_js.html');
+  const src = loadStaticJs('finance_shared.js');
   const names = ['calcNPV', 'cashFlowSignChanges', 'calcIRR', 'calcPaybackPeriod'];
   const specs = names.map(function (n) { return { src, name: n }; });
   specs.build = `
@@ -134,11 +141,11 @@ function runFinance(samples) {
   `;
   const ctx = makeContext({ samples });
   runExtracted(specs, ctx);
-  return { engine: 'finance', source: '_finance_shared_js.html (真实提取)', results: ctx.results };
+  return { engine: 'finance', source: 'includes/_finance_shared_js.html → js/calculator/finance_shared.js (真实提取)', results: ctx.results };
 }
 
 function runEnergy(samples) {
-  const src = loadSrc('energy_estimate.html');
+  const src = loadStaticJs('energy_estimate.js');
   // computeTotals 依赖全局 energyRows，提取后注入每行数据执行
   const specs = [{ src, name: 'computeTotals' }];
   specs.build = `
@@ -155,7 +162,7 @@ function runEnergy(samples) {
   `;
   const ctx = makeContext({ samples, energyRows: [] });
   runExtracted(specs, ctx);
-  return { engine: 'energy', source: 'energy_estimate.html (真实提取)', results: ctx.results };
+  return { engine: 'energy', source: 'energy_estimate.html → js/calculator/energy_estimate.js (真实提取)', results: ctx.results };
 }
 
 main();

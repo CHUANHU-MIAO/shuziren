@@ -1,0 +1,288 @@
+/* ============================================================
+   独立文件查看页（/files/<project_id>，不继承 base.html）
+   - 仅本页使用；本地内联预览 PDF / 图片 / TXT / HTML，Office 仅本地下载。
+   - 不引用任何外部资源。
+   ============================================================ */
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    background-color: #F8FAFC;
+    color: #0F172A;
+    font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+}
+
+.viewer-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 48px;
+    padding: 8px 16px;
+    background-color: #FFFFFF;
+    border-bottom: 1px solid #E4E7EB;
+}
+
+.viewer-header .filename {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 60%;
+    overflow: hidden;
+    color: #1E3A5F;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.viewer-header .filename .bi {
+    flex: none;
+}
+
+.viewer-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.viewer-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.viewer-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+.viewer-body > iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: none;
+    background-color: #FFFFFF;
+}
+
+.viewer-body > img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    margin: 0 auto;
+    object-fit: contain;
+}
+
+.unsupported-msg {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: 24px;
+    color: #475569;
+    text-align: center;
+}
+
+.unsupported-msg i {
+    margin-bottom: 16px;
+    color: #94A3B8;
+    font-size: 64px;
+}
+
+.unsupported-msg h5 {
+    margin: 0 0 8px;
+    color: #0F172A;
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+
+.unsupported-msg p {
+    margin: 0 0 16px;
+    color: #475569;
+}
+
+.office-notice h5 {
+    color: #1E3A5F;
+}
+
+.file-list-wrap {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 20px 16px 32px;
+}
+
+.file-list-title {
+    margin-bottom: 10px;
+    color: #475569;
+    font-size: 0.875rem;
+}
+
+.file-list {
+    margin: 0;
+    overflow: hidden;
+    background-color: #FFFFFF;
+    border: 1px solid #E4E7EB;
+    border-radius: 8px;
+    color: #0F172A;
+    font-size: 0.875rem;
+}
+
+.file-list thead th {
+    padding: 10px 12px;
+    background-color: #EEF2F6;
+    border-bottom: 1px solid #E4E7EB;
+    color: #1E3A5F;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.file-list tbody td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #E4E7EB;
+    vertical-align: middle;
+}
+
+.file-list tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.file-list tbody tr:hover {
+    background-color: #F8FAFC;
+}
+
+.file-name {
+    color: #0F172A;
+    word-break: break-all;
+}
+
+.file-name .bi {
+    margin-right: 4px;
+    color: #475569;
+}
+
+.file-meta {
+    color: #475569;
+    white-space: nowrap;
+}
+
+.file-actions {
+    white-space: nowrap;
+}
+
+.file-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.file-actions .btn + .btn {
+    margin-left: 4px;
+}
+
+/* UI-001 令牌：按钮与焦点态（页面使用本地 Bootstrap 默认按钮，此处仅统一主色） */
+.viewer-header .btn,
+.file-actions .btn,
+.unsupported-msg .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 34px;
+    border-radius: 6px;
+    font-family: inherit;
+    font-weight: 600;
+}
+
+.btn-primary {
+    --bs-btn-bg: #1E3A5F;
+    --bs-btn-border-color: #1E3A5F;
+    --bs-btn-hover-bg: #16304F;
+    --bs-btn-hover-border-color: #16304F;
+    --bs-btn-active-bg: #16304F;
+    --bs-btn-active-border-color: #16304F;
+    --bs-btn-focus-shadow-rgb: 37, 99, 235;
+    --bs-btn-color: #FFFFFF;
+    --bs-btn-hover-color: #FFFFFF;
+    --bs-btn-active-color: #FFFFFF;
+}
+
+.btn-outline-primary {
+    --bs-btn-color: #1E3A5F;
+    --bs-btn-border-color: #1E3A5F;
+    --bs-btn-hover-bg: #1E3A5F;
+    --bs-btn-hover-border-color: #1E3A5F;
+    --bs-btn-hover-color: #FFFFFF;
+    --bs-btn-active-bg: #16304F;
+    --bs-btn-active-border-color: #16304F;
+    --bs-btn-active-color: #FFFFFF;
+}
+
+.btn-outline-secondary {
+    --bs-btn-color: #475569;
+    --bs-btn-border-color: #CBD5E1;
+    --bs-btn-hover-bg: #F1F5F9;
+    --bs-btn-hover-border-color: #94A3B8;
+    --bs-btn-hover-color: #0F172A;
+    --bs-btn-active-bg: #E2E8F0;
+    --bs-btn-active-border-color: #94A3B8;
+    --bs-btn-active-color: #0F172A;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+    outline: 2px solid #2563EB;
+    outline-offset: 2px;
+}
+
+@media (max-width: 575.98px) {
+    .viewer-header {
+        padding: 8px 10px;
+    }
+
+    .viewer-header .filename {
+        max-width: 45%;
+    }
+
+    .file-list-wrap {
+        padding: 14px 10px 24px;
+    }
+
+    .file-list thead th,
+    .file-list tbody td {
+        padding: 8px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}

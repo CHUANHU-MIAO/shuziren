@@ -20,6 +20,20 @@ def safe_filename(filename):
     return filename
 
 
+# 文件查看页允许本地内联预览的扩展名（其余类型只提供下载，不内联返回）
+_INLINE_PREVIEW_EXTENSIONS = {
+    '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.txt', '.html', '.htm',
+}
+
+
+def _format_file_size(size):
+    if size < 1024:
+        return '%d B' % size
+    if size < 1024 * 1024:
+        return '%.1f KB' % (size / 1024.0)
+    return '%.1f MB' % (size / 1024.0 / 1024.0)
+
+
 files_bp = Blueprint('files', __name__, url_prefix='/files')
 
 
@@ -38,15 +52,45 @@ def file_viewer(project_id):
     project_folder = os.path.join(upload_folder, str(project_id))
     files_list = []
     if os.path.exists(project_folder):
-        for f in os.listdir(project_folder):
+        for f in sorted(os.listdir(project_folder)):
             filepath = os.path.join(project_folder, f)
             if os.path.isfile(filepath):
+                size = os.path.getsize(filepath)
+                mtime = os.path.getmtime(filepath)
                 files_list.append({
                     'name': f,
-                    'size': os.path.getsize(filepath),
-                    'mtime': os.path.getmtime(filepath)
+                    'size': size,
+                    'size_text': _format_file_size(size),
+                    'mtime': mtime,
+                    'mtime_text': datetime.datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M'),
+                    'ext': os.path.splitext(f)[1].lower(),
                 })
-    return render_template('file_viewer.html', project=project, files=files_list, role=current_user.role)
+    selected_file = None
+    selected_name = request.args.get('file')
+    if selected_name:
+        selected_file = next((item for item in files_list if item['name'] == selected_name), None)
+        if selected_file is None:
+            abort(404)
+    return render_template('file_viewer.html', project=project, files=files_list,
+                           role=current_user.role, selected_file=selected_file)
+
+
+@files_bp.route('/raw/<int:project_id>/<filename>')
+@login_required
+def raw(project_id, filename):
+    """项目文件本地内联预览（权限口径与下载一致：登录 + 项目文件查看权限）。"""
+    _project_or_403(project_id, can_view_project_files)
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in _INLINE_PREVIEW_EXTENSIONS:
+        abort(404)
+    upload_folder = current_app.config['UPLOAD_FOLDER']
+    project_folder = os.path.join(upload_folder, str(project_id))
+    response = send_from_directory(project_folder, filename, as_attachment=False)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if ext in ('.html', '.htm'):
+        # 上传的 HTML 只做本地静态查看：禁止脚本执行与同源访问
+        response.headers['Content-Security-Policy'] = 'sandbox'
+    return response
 
 
 @files_bp.route('/upload/<int:project_id>', methods=['POST'])
