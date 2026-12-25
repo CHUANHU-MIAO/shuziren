@@ -21,6 +21,9 @@
   AI 服务级读写走 /api/service/*，见 ai_service_api.py）。
 """
 
+import datetime
+import re
+
 from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
 
@@ -58,6 +61,30 @@ def _report_for_user(report_id):
     if not can_view_project_files(current_user, project):
         raise ReportError('无权限访问该报告', 403)
     return report, project
+
+
+_DOWNLOAD_UNSAFE_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
+
+
+def _download_name_part(value):
+    """清理下载文件名片段：替换文件系统/Content-Disposition 不安全字符与控制字符。"""
+    return _DOWNLOAD_UNSAFE_RE.sub('_', str(value or '').strip()).strip().strip('.')
+
+
+def _deliverable_download_name(report, project, extension):
+    """正式成果下载名：YYYYMMDD-HHMM + 项目名称 + 报告类型 + 扩展名。
+
+    不含报告/成果内部编号或版本号；项目名取报告所属 Project.name，
+    报告类型取 Report.report_type；字段缺失时回退到报告名/可行性研究报告。
+    """
+    project_name = ''
+    if project is not None:
+        project_name = _download_name_part(getattr(project, 'name', ''))
+    if not project_name:
+        project_name = _download_name_part(getattr(report, 'report_name', '')) or '项目'
+    report_type = _download_name_part(getattr(report, 'report_type', '')) or '可行性研究报告'
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M')
+    return '%s%s%s.%s' % (stamp, project_name, report_type, extension)
 
 
 @ai_reports_bp.route('/projects/<int:project_id>/reports', methods=['POST'])
@@ -448,7 +475,7 @@ def generate_deliverable_api(report_id):
 def download_deliverable_api(report_id, deliverable_id):
     """下载正式成果 Word 文件（send_file，附件下载）。"""
     try:
-        _report_for_user(report_id)
+        report, project = _report_for_user(report_id)
         from web.services import deliverable_service
         deliverable, absolute_path = deliverable_service.get_deliverable_file(
             report_id, deliverable_id)
@@ -458,7 +485,7 @@ def download_deliverable_api(report_id, deliverable_id):
     return send_file(
         absolute_path,
         as_attachment=True,
-        download_name='%s-%s.docx' % (report_id, deliverable.deliverable_code),
+        download_name=_deliverable_download_name(report, project, 'docx'),
     )
 
 
@@ -468,7 +495,7 @@ def download_deliverable_api(report_id, deliverable_id):
 def download_deliverable_pdf_api(report_id, deliverable_id):
     """下载正式成果 PDF 文件（send_file，附件下载；须已转换 PDF）。"""
     try:
-        _report_for_user(report_id)
+        report, project = _report_for_user(report_id)
         from web.services import deliverable_service
         deliverable, absolute_path = deliverable_service.get_deliverable_pdf_file(
             report_id, deliverable_id)
@@ -478,7 +505,7 @@ def download_deliverable_pdf_api(report_id, deliverable_id):
     return send_file(
         absolute_path,
         as_attachment=True,
-        download_name='%s-%s.pdf' % (report_id, deliverable.deliverable_code),
+        download_name=_deliverable_download_name(report, project, 'pdf'),
     )
 
 

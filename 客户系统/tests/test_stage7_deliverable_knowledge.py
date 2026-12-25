@@ -2215,8 +2215,8 @@ class DeliverableKnowledgePhase2UiCliTest(unittest.TestCase):
                       '/knowledge/remove-retry', 'retryRemoveDeliverable',
                       'rw-remove-retry-btn'):
             self.assertIn(token, js)
-        self.assertIn("report_workspace.js') }}?v=20261224d", html)
-        self.assertIn("report_workspace.css') }}?v=20261224d", html)
+        self.assertIn("report_workspace.js') }}?v=20261224e", html)
+        self.assertIn("report_workspace.css') }}?v=20261224e", html)
         for forbidden in ('innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write'):
             self.assertNotIn(forbidden, js)
         self.assertNotRegex(html, r'\son(click|change|submit|input)=')

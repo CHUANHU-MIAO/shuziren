@@ -6,7 +6,7 @@
 {% block title %}{{ p.name }} · 报告编制{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/report_workspace.css') }}?v=20261224d">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/report_workspace.css') }}?v=20261224e">
 {% endblock %}
 
 {% block content %}
@@ -121,7 +121,7 @@
                 </div>
 
                 <div id="rwReader" class="rw-reader" tabindex="0" aria-label="章节正文" hidden>
-                    <pre id="rwContent" class="rw-content"></pre>
+                    <div id="rwContent" class="rw-content rw-prose"></div>
                 </div>
 
                 <div id="rwNoVersion" class="rw-empty" hidden>
@@ -259,5 +259,5 @@ window.REPORT_WORKSPACE = {{ {
     'canReview': rw_can_review
 }|tojson }};
 </script>
-<script src="{{ url_for('static', filename='js/report_workspace.js') }}?v=20261224d"></script>
+<script src="{{ url_for('static', filename='js/report_workspace.js') }}?v=20261224e"></script>
 {% endblock %}
