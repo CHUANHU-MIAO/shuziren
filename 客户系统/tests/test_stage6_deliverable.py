@@ -11,6 +11,7 @@
 """
 
 import datetime
+import json
 import secrets
 import tempfile
 import unittest
@@ -198,7 +199,24 @@ class ReportDeliverableTest(unittest.TestCase):
         document = Document(absolute)
         full_text = '\n'.join(p.text for p in document.paragraphs)
         self.assertIn('全链路生成验证报告', full_text)
-        self.assertIn('【来源引用】', full_text)
+        # 阶段7 版式整改：来源引用清单不再渲染进 Word 正文
+        self.assertNotIn('【来源引用】', full_text)
+        # 但 source_reference 仍保留在章节版本数据中供追溯
+        from web.extensions import db
+        from web.report_models import ReportSection, ReportSectionVersion
+        with self.app.app_context():
+            versions = [
+                db.session.get(ReportSectionVersion, section.current_version_id)
+                for section in ReportSection.query.filter_by(
+                    report_id=report_id).all()
+                if section.current_version_id
+            ]
+            labels = [
+                ref.get('label')
+                for version in versions
+                for ref in json.loads(version.source_reference or '[]')
+            ]
+            self.assertIn('项目基础信息表', labels)
         # 快照已创建且被成果引用
         resp = self.client.get('/api/ai/reports/%d/snapshots' % report_id)
         snapshot_ids = {s['id'] for s in resp.get_json()['data']}

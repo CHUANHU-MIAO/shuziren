@@ -2,7 +2,7 @@
 
 覆盖：
 1. 正式模板套版（§9.4）：正文节页眉含报告名、页脚含 PAGE 域、
-   标题页后含 TOC 自动目录域（instrText）与更新提示、封面中文日期
+   标题页后含 TOC 自动目录域（instrText，不含"右键更新目录"操作提示）、封面中文日期
    （对齐 seal_engine.build_cover_page：二〇二六年十二月）；
 2. 章节内容表格渲染：markdown 管道表格（含 |---| 分隔行）渲染为
    Table Grid 表格，单元格内容与表头加粗可校验；
@@ -196,7 +196,9 @@ class DeliverableOutputTest(unittest.TestCase):
         body_xml = document.element.body.xml
         self.assertIn(r'TOC \o "1-3"', body_xml)
         full_text = '\n'.join(p.text for p in document.paragraphs)
-        self.assertIn('右键更新目录', full_text)
+        # 阶段7 版式整改：保留 TOC 域，但不再输出操作提示/占位说明
+        self.assertNotIn('右键更新目录', full_text)
+        self.assertNotIn('目录为自动域', full_text)
 
         # 封面中文日期（对齐 seal_engine.build_cover_page：二〇二六年十二月）
         today = datetime.date.today()
