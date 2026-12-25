@@ -425,11 +425,64 @@
     font-family: var(--rw-font);
     font-size: 15.5px;
     line-height: 1.9;
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
-    tab-size: 2;
 }
+/* 阅读模式：清洗后的报告正文按正式文档排版（宋体正文、首行缩进、标题分级、列表/引用/表格） */
+.rw-content.rw-prose {
+    font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", "宋体", serif;
+    color: var(--rw-fg-body);
+}
+.rw-content.rw-content-empty { color: var(--rw-muted); text-align: center; }
+.rw-content.rw-prose > :first-child { margin-top: 0; }
+.rw-content .rw-md-p { margin: 0 0 10px; text-indent: 2em; text-align: justify; line-height: 1.9; }
+.rw-content .rw-md-heading {
+    margin: 22px 0 10px;
+    color: var(--rw-fg);
+    font-family: var(--rw-font);
+    font-weight: 700;
+    line-height: 1.5;
+    text-indent: 0;
+    letter-spacing: 0.01em;
+}
+.rw-content .rw-md-h1 { font-size: 20px; }
+.rw-content .rw-md-h2 { font-size: 17.5px; }
+.rw-content .rw-md-h3 { font-size: 16px; }
+.rw-content .rw-md-h4 { font-size: 15px; }
+.rw-content .rw-md-list { margin: 0 0 12px; padding-left: 2em; list-style: disc outside; }
+.rw-content .rw-md-ol { list-style: decimal outside; }
+.rw-content .rw-md-list li { margin: 2px 0; line-height: 1.9; }
+.rw-content .rw-md-quote {
+    margin: 12px 0;
+    padding: 8px 14px;
+    border-left: 3px solid var(--rw-primary);
+    background: var(--rw-bg);
+    color: var(--rw-fg-body);
+}
+.rw-content .rw-md-quote-p { margin: 0 0 6px; text-indent: 0; }
+.rw-content .rw-md-quote-p:last-child { margin-bottom: 0; }
+.rw-content .rw-md-hr { margin: 20px 0; border: 0; border-top: 1px solid var(--rw-border); }
+.rw-content .rw-md-table-wrap { max-width: 100%; margin: 14px 0 16px; overflow-x: auto; }
+.rw-content .rw-md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--rw-font);
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: var(--rw-fg-body);
+}
+.rw-content .rw-md-table th,
+.rw-content .rw-md-table td {
+    padding: 7px 10px;
+    border: 1px solid var(--rw-border-strong);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+.rw-content .rw-md-table th { background: #F1F5F9; color: var(--rw-fg); font-weight: 700; }
+.rw-content .rw-md-table tbody tr:nth-child(even) td { background: #F8FAFC; }
+.rw-content.rw-prose strong { color: var(--rw-fg); font-weight: 700; }
+.rw-content.rw-prose em { font-style: italic; }
 .rw-edit-form { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
 .rw-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .rw-edit-form .rw-inline-error { margin: 0; }

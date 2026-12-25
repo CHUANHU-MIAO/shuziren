@@ -1151,6 +1151,363 @@
         if (ta) ta.setAttribute('aria-invalid', 'true');
     }
 
+    /* ---------- 正文阅读渲染（只读展示；不修改 state.versions / 数据库原始 Markdown） ---------- */
+    var REPORT_SOURCE_MARK_RE = /【(?:已有事实|AI分析|外部资料|待确认)】/g;
+    /* 括号内“已确认/已核实”标注只去标注、保留正文句子其余内容 */
+    var REPORT_CONFIRMED_TAG_RE = /[（(【\[]\s*[^（）()【】\[\]]{0,20}(?:已确认|已核实)[^（）()【】\[\]]{0,20}\s*[）)】\]]/g;
+    /* 标题与表格单元格例外：先剥离“（待确认/待核实/待补充/已确认）”标注，保留真实数值后再剔除残余过程词 */
+    var REPORT_STATUS_TAG_RE = /[（(【\[]\s*[^（）()【】\[\]]{0,20}(?:待确认|待核实|待补充|已确认|已核实|未确认)[^（）()【】\[\]]{0,20}\s*[）)】\]]/g;
+    var REPORT_PROCESS_TOKENS = [
+        '待确认', '资料未提供', '未记载', '暂无法列示', '任务授权材料', '检索资料',
+        '核验状态', '须由项目单位提供证明材料', '需由项目单位提供'
+    ];
+    var REPORT_PENDING_HEADING_RE = /待确认事项(?:清单)?/;
+    var REPORT_EMPTY_TEXT = '（本版本暂无可展示的正文内容）';
+
+    function reportSplitSentences(text) {
+        var value = String(text === undefined || text === null ? '' : text);
+        var sentenceEnds = '。！？!?；;';
+        var trailingMarks = '。！？!?；;”’"」』';
+        var sentences = [];
+        var buf = '';
+        for (var i = 0; i < value.length; i++) {
+            var ch = value.charAt(i);
+            buf += ch;
+            if (sentenceEnds.indexOf(ch) >= 0) {
+                while (i + 1 < value.length && trailingMarks.indexOf(value.charAt(i + 1)) >= 0) {
+                    i++;
+                    buf += value.charAt(i);
+                }
+                sentences.push(buf);
+                buf = '';
+            }
+        }
+        if (buf) sentences.push(buf);
+        return sentences;
+    }
+
+    function reportHasProcessText(text) {
+        var value = String(text || '');
+        for (var i = 0; i < REPORT_PROCESS_TOKENS.length; i++) {
+            if (value.indexOf(REPORT_PROCESS_TOKENS[i]) >= 0) return true;
+        }
+        return false;
+    }
+
+    function cleanReportSentences(value) {
+        var sentences = reportSplitSentences(value);
+        var kept = [];
+        for (var i = 0; i < sentences.length; i++) {
+            if (!reportHasProcessText(sentences[i])) kept.push(sentences[i]);
+        }
+        return kept.join('').replace(/[ \t]{2,}/g, ' ').trim();
+    }
+
+    /* 正文/列表：含过程词的句子整句剔除（含“待确认”的句子不显示） */
+    function cleanReportInlineText(text) {
+        var value = String(text === undefined || text === null ? '' : text);
+        value = value.replace(REPORT_SOURCE_MARK_RE, '');
+        value = value.replace(REPORT_CONFIRMED_TAG_RE, '');
+        return cleanReportSentences(value);
+    }
+
+    /* 标题/表格单元格：先去除状态标注（避免“10000 万元（待确认）”整格丢失），再剔除残余过程句 */
+    function cleanReportTokenText(text) {
+        var value = String(text === undefined || text === null ? '' : text);
+        value = value.replace(REPORT_SOURCE_MARK_RE, '');
+        value = value.replace(REPORT_STATUS_TAG_RE, '');
+        return cleanReportSentences(value);
+    }
+
+    function normalizeReportHeading(value) {
+        return String(value === undefined || value === null ? '' : value)
+            .replace(/^[\s#*_`]+/, '')
+            .replace(/[\s#*_`]+$/, '')
+            .replace(/[\s\u3000]+/g, '')
+            .replace(/[、.．:：]/g, '')
+            .toLowerCase();
+    }
+
+    function isDuplicateSectionHeading(headingText, section) {
+        var heading = normalizeReportHeading(headingText);
+        if (!heading || !section) return false;
+        var code = normalizeReportHeading(section.section_code || '');
+        var title = normalizeReportHeading(section.section_title || '');
+        if (!code && !title) return false;
+        var combined = normalizeReportHeading((section.section_code || '') + '' + (section.section_title || ''));
+        return heading === combined || (!!title && heading === title) || (!!code && heading === code);
+    }
+
+    function splitReportTableRow(line) {
+        var text = String(line === undefined || line === null ? '' : line).trim();
+        if (text.charAt(0) === '|') text = text.slice(1);
+        if (text.charAt(text.length - 1) === '|') text = text.slice(0, -1);
+        var cells = text.split('|');
+        var out = [];
+        for (var i = 0; i < cells.length; i++) out.push(cells[i].trim());
+        return out;
+    }
+
+    function isReportTableSeparatorRow(cells) {
+        if (!cells || !cells.length) return false;
+        for (var i = 0; i < cells.length; i++) {
+            if (!/^:?-{3,}:?$/.test(cells[i])) return false;
+        }
+        return true;
+    }
+
+    /* 阅读前清洗（与 Word 正文清理同口径，仅作用于展示文本，不改原始版本内容）：
+     * 1) 剥离内部来源标记，保留正文；2) 去掉【来源引用】及其后引用条目块；
+     * 3) 去掉“待确认事项/清单”整节；4) 去括号状态标注后按句剔除过程/占位话术；
+     * 5) 跳过与当前章节编号/标题重复的 Markdown 标题。 */
+    function cleanReportMarkdown(text, section) {
+        var lines = String(text === undefined || text === null ? '' : text)
+            .replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+        var out = [];
+        var skippingPending = false;
+        var pendingLevel = 0;
+        var skippingSource = false;
+        for (var i = 0; i < lines.length; i++) {
+            var trimmed = lines[i].trim();
+            if (skippingSource) {
+                if (!trimmed) { skippingSource = false; out.push(''); continue; }
+                if (!/^#{1,6}\s+/.test(trimmed)) continue;
+                skippingSource = false;
+            }
+            if (skippingPending) {
+                var pendingHeading = /^(#{1,6})\s+/.exec(trimmed);
+                if (!pendingHeading || pendingHeading[1].length > pendingLevel) continue;
+                skippingPending = false;
+            }
+            var refIndex = trimmed.indexOf('【来源引用】');
+            if (refIndex >= 0) {
+                var beforeRef = trimmed.slice(0, refIndex).replace(/^#{1,6}\s*/, '').trim();
+                skippingSource = true;
+                if (!beforeRef) continue;
+                trimmed = beforeRef;
+            }
+            if (!trimmed) {
+                if (out.length && out[out.length - 1] !== '') out.push('');
+                continue;
+            }
+            var headingMatch = /^(#{1,6})\s+(.*)$/.exec(trimmed);
+            if (headingMatch && REPORT_PENDING_HEADING_RE.test(headingMatch[2])) {
+                skippingPending = true;
+                pendingLevel = headingMatch[1].length;
+                continue;
+            }
+            if (!headingMatch && /^(?:\*\*)?\s*待确认事项(?:清单)?\s*(?:\*\*)?\s*[:：]?\s*$/.test(trimmed)) {
+                skippingPending = true;
+                pendingLevel = 7;  /* 普通行标题：跳到下一个 Markdown 标题或结尾 */
+                continue;
+            }
+            if (headingMatch && isDuplicateSectionHeading(headingMatch[2], section)) continue;
+            if (trimmed.charAt(0) === '|') {
+                var cells = splitReportTableRow(trimmed);
+                if (isReportTableSeparatorRow(cells)) {
+                    out.push('| ' + cells.join(' | ') + ' |');
+                    continue;
+                }
+                var cleanedCells = [];
+                var anyCell = false;
+                for (var c = 0; c < cells.length; c++) {
+                    var cleanedCell = cleanReportTokenText(cells[c]);
+                    cleanedCells.push(cleanedCell);
+                    if (cleanedCell) anyCell = true;
+                }
+                if (!anyCell) continue;
+                out.push('| ' + cleanedCells.join(' | ') + ' |');
+                continue;
+            }
+            if (headingMatch) {
+                var cleanedHeading = cleanReportTokenText(trimmed);
+                if (!cleanedHeading || /^#{1,6}\s*$/.test(cleanedHeading)) continue;
+                out.push(cleanedHeading);
+                continue;
+            }
+            var cleaned = cleanReportInlineText(trimmed);
+            if (!cleaned) continue;
+            out.push(cleaned);
+        }
+        return out.join('\n');
+    }
+
+    /* 行内加粗/斜体：只用 DOM 文本节点与 strong/em 构建；不解析下划线斜体，避免误伤蛇形标识符 */
+    function appendReportInline(parent, text) {
+        var value = String(text === undefined || text === null ? '' : text);
+        var patterns = [
+            { re: /\*\*([^*]+?)\*\*/, tag: 'strong' },
+            { re: /__([^_]+?)__/, tag: 'strong' },
+            { re: /\*([^*\n]+?)\*/, tag: 'em' }
+        ];
+        var pos = 0;
+        while (pos < value.length) {
+            var best = null;
+            for (var i = 0; i < patterns.length; i++) {
+                var matcher = new RegExp(patterns[i].re.source, 'g');
+                matcher.lastIndex = pos;
+                var found = matcher.exec(value);
+                if (found && (!best || found.index < best.index)) {
+                    best = { index: found.index, length: found[0].length, inner: found[1], tag: patterns[i].tag };
+                }
+            }
+            if (!best) break;
+            if (best.index > pos) parent.appendChild(document.createTextNode(value.slice(pos, best.index)));
+            var el = document.createElement(best.tag);
+            appendReportInline(el, best.inner);
+            parent.appendChild(el);
+            pos = best.index + best.length;
+        }
+        if (pos < value.length) parent.appendChild(document.createTextNode(value.slice(pos)));
+    }
+
+    function appendReportTable(host, rowLines) {
+        var rows = [];
+        var width = 0;
+        for (var r = 0; r < rowLines.length; r++) {
+            var cells = splitReportTableRow(rowLines[r]);
+            rows.push(cells);
+            if (cells.length > width) width = cells.length;
+        }
+        if (rows.length < 2 || width < 1 || !isReportTableSeparatorRow(rows[1])) {
+            /* 非法表格语法退化为普通段落，不丢失内容（与 Word 生成一致） */
+            for (var f = 0; f < rowLines.length; f++) {
+                var fallback = make('p', 'rw-md-p');
+                appendReportInline(fallback, rowLines[f]);
+                host.appendChild(fallback);
+            }
+            return;
+        }
+        var wrap = make('div', 'rw-md-table-wrap');
+        var table = make('table', 'rw-md-table');
+        var thead = document.createElement('thead');
+        var headRow = document.createElement('tr');
+        for (var hc = 0; hc < width; hc++) {
+            var th = make('th', '');
+            th.setAttribute('scope', 'col');
+            appendReportInline(th, rows[0][hc] || '');
+            headRow.appendChild(th);
+        }
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+        var tbody = document.createElement('tbody');
+        for (var br = 2; br < rows.length; br++) {
+            var tr = document.createElement('tr');
+            for (var bc = 0; bc < width; bc++) {
+                var td = make('td', '');
+                appendReportInline(td, rows[br][bc] || '');
+                tr.appendChild(td);
+            }
+            tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        host.appendChild(wrap);
+    }
+
+    function renderReportMarkdown(host, markdown) {
+        if (!host) return 0;
+        var lines = String(markdown === undefined || markdown === null ? '' : markdown).split('\n');
+        var index = 0;
+        var listNode = null;
+        var listType = '';
+        var appended = 0;
+        function closeList() { listNode = null; listType = ''; }
+        while (index < lines.length) {
+            var trimmed = lines[index].trim();
+            if (!trimmed) { closeList(); index++; continue; }
+            if (trimmed.charAt(0) === '|') {
+                closeList();
+                var block = [];
+                while (index < lines.length && lines[index].trim().charAt(0) === '|') {
+                    block.push(lines[index].trim());
+                    index++;
+                }
+                appendReportTable(host, block);
+                appended++;
+                continue;
+            }
+            var heading = /^(#{1,6})\s+(.*)$/.exec(trimmed);
+            if (heading) {
+                closeList();
+                var headingText = heading[2].replace(/\s+#+\s*$/, '').trim();
+                var depth = Math.min(heading[1].length, 4);
+                var tag = 'h' + Math.min(heading[1].length + 2, 6);
+                var headingNode = make(tag, 'rw-md-heading rw-md-h' + depth);
+                appendReportInline(headingNode, headingText);
+                host.appendChild(headingNode);
+                appended++;
+                index++;
+                continue;
+            }
+            if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+                closeList();
+                host.appendChild(make('hr', 'rw-md-hr'));
+                appended++;
+                index++;
+                continue;
+            }
+            if (trimmed.charAt(0) === '>') {
+                closeList();
+                var quote = make('blockquote', 'rw-md-quote');
+                while (index < lines.length && lines[index].trim().charAt(0) === '>') {
+                    var quoteLine = make('p', 'rw-md-quote-p');
+                    appendReportInline(quoteLine, lines[index].trim().replace(/^>\s?/, ''));
+                    quote.appendChild(quoteLine);
+                    index++;
+                }
+                host.appendChild(quote);
+                appended++;
+                continue;
+            }
+            var unordered = /^[-*+]\s+(.+)$/.exec(trimmed);
+            if (unordered) {
+                if (listType !== 'ul') {
+                    listNode = make('ul', 'rw-md-list');
+                    host.appendChild(listNode);
+                    listType = 'ul';
+                }
+                var ulItem = make('li', '');
+                appendReportInline(ulItem, unordered[1]);
+                listNode.appendChild(ulItem);
+                appended++;
+                index++;
+                continue;
+            }
+            var ordered = /^(\d+)[.)]\s+(.+)$/.exec(trimmed) || /^(\d+)、\s*(.+)$/.exec(trimmed);
+            if (ordered) {
+                if (listType !== 'ol') {
+                    listNode = make('ol', 'rw-md-list rw-md-ol');
+                    var start = Number(ordered[1]);
+                    if (start && start !== 1) listNode.setAttribute('start', String(start));
+                    host.appendChild(listNode);
+                    listType = 'ol';
+                }
+                var olItem = make('li', '');
+                appendReportInline(olItem, ordered[2]);
+                listNode.appendChild(olItem);
+                appended++;
+                index++;
+                continue;
+            }
+            closeList();
+            var para = make('p', 'rw-md-p');
+            appendReportInline(para, trimmed);
+            host.appendChild(para);
+            appended++;
+            index++;
+        }
+        return appended;
+    }
+
+    function renderReportContent(host, content, section) {
+        if (!host) return;
+        clear(host);
+        var cleaned = cleanReportMarkdown(content, section);
+        var appended = renderReportMarkdown(host, cleaned);
+        if (!appended) host.appendChild(make('p', 'rw-content-empty', REPORT_EMPTY_TEXT));
+    }
+
     function renderSectionPane() {
         var empty = $('rwSectionEmpty');
         var pane = $('rwSectionPane');
@@ -1210,7 +1567,10 @@
             if (versionBar) versionBar.hidden = true;
             if (noVersion) noVersion.hidden = true;
             if (reader) { reader.hidden = false; reader.setAttribute('aria-busy', 'true'); }
-            if (content) content.textContent = '正在加载正文…';
+            if (content) {
+                content.className = 'rw-content rw-content-empty';
+                content.textContent = '正在加载正文…';
+            }
             return;
         }
         if (reader) reader.removeAttribute('aria-busy');
@@ -1263,7 +1623,15 @@
         if (metaEl) metaEl.textContent = metaParts.join(' · ');
         if (noVersion) noVersion.hidden = true;
         if (reader) reader.hidden = false;
-        if (content) content.textContent = (viewVersion && viewVersion.content) ? viewVersion.content : '（本版本暂无正文内容）';
+        if (content) {
+            if (viewVersion && viewVersion.content) {
+                content.className = 'rw-content rw-prose';
+                renderReportContent(content, viewVersion.content, section);
+            } else {
+                content.className = 'rw-content rw-content-empty';
+                content.textContent = '（本版本暂无正文内容）';
+            }
+        }
     }
 
     function beginEdit() {
@@ -2882,12 +3250,12 @@
             }
             if (row.word_path) {
                 actions.appendChild(button('下载 Word', 'rw-btn rw-btn-outline rw-btn-sm', function (event) {
-                    downloadFile('/api/ai/reports/' + rid + '/deliverables/' + did + '/download', 'report-' + rid + '-' + (did) + '.docx', event.currentTarget);
+                    downloadFile('/api/ai/reports/' + rid + '/deliverables/' + did + '/download', '正式成果.docx', event.currentTarget);
                 }));
             }
             if (row.pdf_path) {
                 actions.appendChild(button('下载 PDF', 'rw-btn rw-btn-outline rw-btn-sm', function (event) {
-                    downloadFile('/api/ai/reports/' + rid + '/deliverables/' + did + '/pdf/download', 'report-' + rid + '-' + did + '.pdf', event.currentTarget);
+                    downloadFile('/api/ai/reports/' + rid + '/deliverables/' + did + '/pdf/download', '正式成果.pdf', event.currentTarget);
                 }));
             }
             if (canEdit && status === '已生成') {
@@ -3279,6 +3647,8 @@
                 toast(readMsg, 'error');
                 return;
             }
+            /* 优先使用服务端 Content-Disposition 给出的文件名（新命名：YYYYMMDD-HHMM+项目+报告类型），
+             * 仅响应头缺失/无法解析时才退回兜底名，避免覆盖服务端命名。 */
             var name = fallbackName || 'download';
             var disposition = response.headers.get('Content-Disposition') || '';
             var star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
