@@ -579,3 +579,31 @@ def sync_deliverable_knowledge_api(report_id, deliverable_id):
     return jsonify({'success': True, 'queued': bool(queued),
                     'data': deliverable_service.deliverable_to_dict(deliverable)}), \
         (202 if queued else 200)
+
+
+@ai_reports_bp.route('/reports/<int:report_id>/deliverables/<int:deliverable_id>/knowledge/remove-retry',
+                     methods=['POST'])
+@login_required
+def retry_deliverable_knowledge_removal_api(report_id, deliverable_id):
+    """C13 Phase 2：管理员重试移除 Dify 派生知识库文档（仅重置待移除状态）。
+
+    - 仅管理员可触发（其它角色 403）；查看范围沿用报告访问口径；
+    - 同步开关未开启 503；成果不属于该报告 404；
+    - 仅已有 dify_sync.document_id 且状态为“移除失败/待移除”时允许：
+      “移除失败”重置为“待移除”（202 queued=true），“待移除”幂等 200 queued=false；
+    - 其它状态（已同步/已移除/已取消/无文档标识等）一律 409，不能对有效成果随意移除；
+    - 只改 generation_log.dify_sync，不直接调用 Dify、不删除业务记录/成果文件、
+      不返回密钥或内部错误全文。
+    """
+    try:
+        _report_for_user(report_id)
+        if current_user.role != 'admin':
+            raise ReportError('仅管理员可重试移除知识库派生文档', 403)
+        from web.services import deliverable_knowledge_service, deliverable_service
+        deliverable, queued = deliverable_knowledge_service.retry_deliverable_removal(
+            report_id, deliverable_id, requested_by=current_user.id)
+    except ReportError as err:
+        return _guard_error(err)
+    return jsonify({'success': True, 'queued': bool(queued),
+                    'data': deliverable_service.deliverable_to_dict(deliverable)}), \
+        (202 if queued else 200)

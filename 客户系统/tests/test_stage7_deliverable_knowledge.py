@@ -12,6 +12,8 @@ import io
 import json
 import os
 import secrets
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -36,7 +38,9 @@ ENV_DATASET_ID = 'DIFY_DELIVERABLE_DATASET_ID'
 ENV_API_KEY = 'DIFY_DELIVERABLE_DATASET_API_KEY'
 ENV_POLL = 'DIFY_DELIVERABLE_SYNC_POLL_INTERVAL_SECONDS'
 ENV_TIMEOUT = 'DIFY_DELIVERABLE_SYNC_TIMEOUT_SECONDS'
-ALL_ENV_KEYS = (ENV_ENABLED, ENV_BASE_URL, ENV_DATASET_ID, ENV_API_KEY, ENV_POLL, ENV_TIMEOUT)
+ENV_AUTO = 'DIFY_DELIVERABLE_AUTO_SYNC_ENABLED'
+ALL_ENV_KEYS = (ENV_ENABLED, ENV_AUTO, ENV_BASE_URL, ENV_DATASET_ID, ENV_API_KEY,
+                ENV_POLL, ENV_TIMEOUT)
 
 BODY_TEXT = '本成果为合成测试文档，用于验证知识库同步的正文提取、来源元数据与幂等行为。'
 WORD_FILE_TEXT = 'Word 正文：项目建设背景、需求分析与建设方案（合成测试内容，足够长度）。'
@@ -62,14 +66,17 @@ def _write_docx(path, text):
 class FakeKnowledgeClient:
     """假 Dify 知识库客户端：记录调用并返回预设结果；可注入异常。"""
 
-    def __init__(self, create_results=None, poll_results=None, default_create=None):
+    def __init__(self, create_results=None, poll_results=None, default_create=None,
+                 delete_results=None):
         self.create_results = list(create_results or [])
         self.poll_results = list(poll_results or [])
+        self.delete_results = list(delete_results or [])
         self.default_create = default_create or {
             'document_id': 'doc-1', 'batch': 'batch-1', 'indexing_status': 'completed',
         }
         self.create_calls = []
         self.poll_calls = []
+        self.delete_calls = []
         self._seq = 0
 
     def create_document_by_text(self, name, text):
@@ -93,6 +100,15 @@ class FakeKnowledgeClient:
         if not self.poll_results:
             return []
         result = self.poll_results.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    def delete_document(self, dataset_id, document_id):
+        self.delete_calls.append({'dataset_id': dataset_id, 'document_id': document_id})
+        if not self.delete_results:
+            return {'removed': True, 'already_absent': False}
+        result = self.delete_results.pop(0)
         if isinstance(result, BaseException):
             raise result
         return result
@@ -225,6 +241,11 @@ class DeliverableKnowledgeTestBase(unittest.TestCase):
             else:
                 os.environ[key] = value
 
+    def _enable_auto_env(self, **overrides):
+        """开启 Phase 2 自动生命周期：sync + auto 均为 '1'。"""
+        self._enable_env(**overrides)
+        os.environ[ENV_AUTO] = '1'
+
     def _disable_env(self):
         os.environ[ENV_ENABLED] = '0'
 
@@ -308,6 +329,20 @@ class DeliverableKnowledgeTestBase(unittest.TestCase):
     def _sync(self, report_id, deliverable_id):
         return self.client.post('/api/ai/reports/%d/deliverables/%d/knowledge/sync'
                                 % (report_id, deliverable_id))
+
+    def _archive(self, report_id, deliverable_id):
+        return self.client.patch('/api/ai/reports/%d/deliverables/%d/archive'
+                                 % (report_id, deliverable_id))
+
+    def _void(self, report_id, deliverable_id, note=None):
+        return self.client.post('/api/ai/reports/%d/deliverables/%d/void'
+                                % (report_id, deliverable_id),
+                                json={'note': note} if note else {})
+
+    def _remove_retry(self, report_id, deliverable_id):
+        return self.client.post(
+            '/api/ai/reports/%d/deliverables/%d/knowledge/remove-retry'
+            % (report_id, deliverable_id))
 
     def _snapshot(self, deliverable_id):
         from web.extensions import db
@@ -1265,6 +1300,1037 @@ class DifyKnowledgeClientContractTest(unittest.TestCase):
         self.assertLessEqual(len(cleaned), 300)
         self.assertTrue(sanitize_error('plain text') == 'plain text')
         self.assertEqual(sanitize_error(None), '')
+
+
+class DeliverableKnowledgePhase2AutoTest(DeliverableKnowledgeTestBase):
+    """C13 Phase 2：归档自动入队、废止标记移除、同步成功替代旧文档。"""
+
+    def _set_doc_sync(self, item, doc_id='doc-old', batch='batch-old', status='已同步'):
+        base = {
+            'status': status,
+            'document_id': doc_id,
+            'batch': batch,
+            'source_kind': 'word',
+            'source_file': item.word_rel,
+            'source_file_hash': item.word_hash,
+            'attempts': 1,
+        }
+        if status == '已同步':
+            base.update({'indexing_status': 'completed', 'synced_at': '2026-12-24T09:00:00Z'})
+        self._set_sync(item.id, base)
+
+    # ---------- 归档自动入队 ----------
+
+    def test_auto_archive_disabled_keeps_manual_only_behavior(self):
+        from web.ai_models import AiTask
+
+        # sync=1 但 auto 未开启（默认）：归档不自动入队，手动入口仍可用
+        self._enable_env()
+        item = self._new_deliverable(status='已生成', code='手动归档 V1.0')
+        resp = self._archive(item.report_id, item.id)
+        self.assertEqual(resp.status_code, 200)
+        snap = self._snapshot(item.id)
+        self.assertEqual(snap['status'], '已归档')
+        self.assertIsNone(snap['sync'])
+        self.assertEqual(snap['report_status'], '已完成')
+        with self.app.app_context():
+            self.assertEqual(AiTask.query.count(), 0)
+        self.assertEqual(self._run_worker(FakeKnowledgeClient()), [])
+        self.assertEqual(self._sync(item.report_id, item.id).status_code, 202)
+        snap2 = self._snapshot(item.id)
+        self.assertEqual(snap2['sync']['status'], '待同步')
+        self.assertEqual(snap2['status'], '已归档')
+
+        # auto=1 但 sync=0：同样不自动入队（必须两个开关同时为 1）
+        self._disable_env()
+        os.environ[ENV_AUTO] = '1'
+        item2 = self._new_deliverable(status='已生成', code='双开关 V1.0')
+        self.assertEqual(self._archive(item2.report_id, item2.id).status_code, 200)
+        self.assertIsNone(self._snapshot(item2.id)['sync'])
+
+    def test_auto_archive_queues_once_and_preserves_business_state(self):
+        from web.ai_models import AiTask
+
+        self._enable_auto_env()
+        item = self._new_deliverable(status='已生成', code='自动归档 V1.0')
+        with self.app.app_context():
+            tasks_before = AiTask.query.count()
+        resp = self._archive(item.report_id, item.id)
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()['data']
+        self.assertEqual(body['deliverable_status'], '已归档')
+        self.assertEqual(body['dify_sync']['status'], '待同步')
+        self.assertNotIn(FAKE_KEY, resp.get_data(as_text=True))
+        snap = self._snapshot(item.id)
+        self.assertEqual(snap['status'], '已归档')
+        sync = snap['sync']
+        self.assertEqual(sync['status'], '待同步')
+        self.assertEqual(sync['requested_by'], self.user_ids['admin'])
+        self.assertEqual(sync['source_file_hash'], item.word_hash)
+        self.assertEqual(sync['source_kind'], 'word')
+        self.assertEqual(sync['attempts'], 0)
+        # 原有日志键保留，报告/成果业务状态不变，不创建 AiTask
+        self.assertEqual(snap['log']['checks']['leaf_section_count'], 3)
+        self.assertEqual(snap['log']['report_version'], 'R1')
+        self.assertIsNotNone(snap['log']['archived_at'])
+        self.assertEqual(snap['log']['archived_by'], self.user_ids['admin'])
+        self.assertEqual(snap['report_status'], '已完成')
+        with self.app.app_context():
+            self.assertEqual(AiTask.query.count(), tasks_before)
+        # 重复归档：业务拒绝 400，不重复入队/不改写同步记录
+        raw_before = snap['raw']
+        self.assertEqual(self._archive(item.report_id, item.id).status_code, 400)
+        self.assertEqual(self._snapshot(item.id)['raw'], raw_before)
+        resp_again = self._sync(item.report_id, item.id)
+        self.assertEqual(resp_again.status_code, 200)
+        self.assertFalse(resp_again.get_json()['queued'])
+        self.assertEqual(self._snapshot(item.id)['raw'], raw_before)
+        # worker 只创建一次
+        fake = FakeKnowledgeClient()
+        self.assertEqual(self._run_worker(fake), [item.id])
+        self.assertEqual(len(fake.create_calls), 1)
+        self.assertEqual(self._snapshot(item.id)['sync']['status'], '已同步')
+        self.assertEqual(self._snapshot(item.id)['status'], '已归档')
+
+    def test_auto_archive_exception_or_missing_config_does_not_fail_archive(self):
+        from web.ai_models import AiTask
+
+        self._enable_auto_env()
+        item = self._new_deliverable(status='已生成')
+        with patch('web.services.deliverable_knowledge_service.on_deliverable_archived',
+                   side_effect=RuntimeError('自动入队异常 ' + FAKE_KEY)):
+            resp = self._archive(item.report_id, item.id)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()['data']['deliverable_status'], '已归档')
+        snap = self._snapshot(item.id)
+        self.assertEqual(snap['status'], '已归档')
+        self.assertIsNone(snap['sync'])
+        self.assertEqual(snap['report_status'], '已完成')
+        self.assertNotIn(FAKE_KEY, snap['raw'])
+        with self.app.app_context():
+            self.assertEqual(AiTask.query.count(), 0)
+        # 后续读取正常（通知异常已 rollback 自己的会话状态）
+        listing = self.client.get('/api/ai/reports/%d/deliverables' % item.report_id)
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.get_json()['data'][0]['deliverable_status'], '已归档')
+        # auto+sync 开启但配置缺失：归档仍成功，仅不产生同步记录
+        os.environ.pop(ENV_API_KEY, None)
+        item2 = self._new_deliverable(status='已生成')
+        resp2 = self._archive(item2.report_id, item2.id)
+        self.assertEqual(resp2.status_code, 200)
+        snap2 = self._snapshot(item2.id)
+        self.assertEqual(snap2['status'], '已归档')
+        self.assertIsNone(snap2['sync'])
+        with self.app.app_context():
+            self.assertEqual(AiTask.query.count(), 0)
+
+    # ---------- 废止标记移除 ----------
+
+    def test_auto_void_marks_existing_document_pending_then_worker_removes(self):
+        from web.ai_models import AiTask
+
+        self._enable_auto_env()
+        item = self._new_deliverable(status='已归档')
+        self._set_doc_sync(item, doc_id='doc-void-1', batch='batch-void-1')
+        resp = self._void(item.report_id, item.id, note='测试废止')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()['data']
+        self.assertEqual(body['deliverable_status'], '已废止')
+        self.assertEqual(body['dify_sync']['status'], '待移除')
+        snap = self._snapshot(item.id)
+        self.assertEqual(snap['status'], '已废止')
+        sync = snap['sync']
+        self.assertEqual(sync['status'], '待移除')
+        self.assertEqual(sync['document_id'], 'doc-void-1')
+        self.assertEqual(sync['batch'], 'batch-void-1')
+        self.assertEqual(sync['removal_reason'], 'DELIVERABLE_VOIDED')
+        self.assertEqual(sync['removal_requested_by'], self.user_ids['admin'])
+        self.assertIsNotNone(sync['removal_requested_at'])
+        self.assertIsNone(sync['removed_at'])
+        self.assertEqual(snap['log']['void']['note'], '测试废止')
+        self.assertEqual(snap['log']['report_version'], 'R1')
+        self.assertEqual(snap['log']['checks']['leaf_section_count'], 3)
+        self.assertEqual(snap['word_path'], item.word_rel)
+        self.assertTrue(os.path.isfile(item.word_abs))
+        self.assertEqual(snap['report_status'], '已完成')
+        # 废止只标记，不调用 Dify；worker 才 DELETE 派生文档
+        fake = FakeKnowledgeClient()
+        self.assertEqual(self._run_worker(fake), [item.id])
+        self.assertEqual(fake.delete_calls, [
+            {'dataset_id': DATASET_ID, 'document_id': 'doc-void-1'}])
+        self.assertEqual(fake.create_calls, [])
+        snap2 = self._snapshot(item.id)
+        sync2 = snap2['sync']
+        self.assertEqual(sync2['status'], '已移除')
+        self.assertEqual(sync2['document_id'], 'doc-void-1')
+        self.assertEqual(sync2['remove_attempts'], 1)
+        self.assertIsNotNone(sync2['removed_at'])
+        self.assertIsNone(sync2['last_error'])
+        self.assertEqual(sync2['remove_result'], 'deleted')
+        self.assertEqual(snap2['status'], '已废止')
+        self.assertTrue(os.path.isfile(item.word_abs))
+        self.assertEqual(snap2['report_status'], '已完成')
+        with self.app.app_context():
+            self.assertEqual(AiTask.query.count(), 0)
+        # 幂等：再次 worker 不重复删、不重建、不恢复
+        self.assertEqual(self._run_worker(fake), [])
+        self.assertEqual(len(fake.delete_calls), 1)
+        self.assertEqual(len(fake.create_calls), 0)
+        self.assertEqual(self._snapshot(item.id)['sync']['status'], '已移除')
+
+    def test_auto_void_delete_not_found_treated_as_removed(self):
+        self._enable_auto_env()
+        item = self._new_deliverable()
+        self._set_doc_sync(item, doc_id='doc-missing', batch='batch-missing')
+        self._void(item.report_id, item.id)
+        fake = FakeKnowledgeClient(delete_results=[
+            {'removed': True, 'already_absent': True}])
+        self.assertEqual(self._run_worker(fake), [item.id])
+        sync = self._snapshot(item.id)['sync']
+        self.assertEqual(sync['status'], '已移除')
+        self.assertEqual(sync['remove_result'], 'not_found_treated_as_removed')
+        self.assertIsNotNone(sync['removed_at'])
+        self.assertEqual(sync['remove_attempts'], 1)
+        self.assertIsNone(sync['last_error'])
+        self.assertEqual(sync['document_id'], 'doc-missing')
+        self.assertEqual(self._run_worker(fake), [])
+        self.assertEqual(len(fake.delete_calls), 1)
+
+    def test_auto_void_cancels_pending_or_syncing_without_document(self):
+        from web.services import deliverable_knowledge_service as service
+
+        self._enable_auto_env()
+        pending = self._new_deliverable()
+        syncing = self._new_deliverable()
+        self._set_sync(pending.id, {'status': '待同步', 'attempts': 0})
+        self._set_sync(syncing.id, {'status': '同步中', 'attempts': 1})
+        for item, label in ((pending, '待同步'), (syncing, '同步中')):
+            resp = self._void(item.report_id, item.id)
+            self.assertEqual(resp.status_code, 200, label)
+            snap = self._snapshot(item.id)
+            sync = snap['sync']
+            self.assertEqual(sync['status'], '已取消', label)
+            self.assertEqual(sync['cancel_reason'], 'DELIVERABLE_VOIDED')
+            self.assertIsNotNone(sync['cancelled_at'])
+            self.assertIsNone(sync.get('document_id'))
+            self.assertEqual(snap['status'], '已废止')
+        fake = FakeKnowledgeClient()
+        self.assertEqual(self._run_worker(fake), [])
+        self.assertEqual(fake.delete_calls, [])
+        self.assertEqual(fake.create_calls, [])
+        # 已废止不得再手动/自动同步
+        self.assertEqual(self._sync(pending.report_id, pending.id).status_code, 409)
+        with self.app.app_context():
+            self.assertIsNone(service.on_deliverable_archived(pending.id))
+        self.assertEqual(self._snapshot(pending.id)['sync']['status'], '已取消')
+
+    def test_auto_void_marks_any_status_with_document_pending_but_not_removed(self):
+        self._enable_auto_env()
+        cases = (
+            ('失败', {'status': '失败', 'document_id': 'doc-f', 'batch': 'b-f',
+                      'error_code': 'INDEXING_ERROR', 'last_error': '旧索引失败'}),
+            ('索引中', {'status': '索引中', 'document_id': 'doc-i', 'batch': 'b-i'}),
+            ('同步中', {'status': '同步中', 'document_id': 'doc-s', 'batch': 'b-s'}),
+            ('已同步', {'status': '已同步', 'document_id': 'doc-done', 'batch': 'b-done'}),
+        )
+        for label, source_sync in cases:
+            item = self._new_deliverable()
+            self._set_sync(item.id, dict(source_sync))
+            self.assertEqual(self._void(item.report_id, item.id).status_code, 200, label)
+            sync = self._snapshot(item.id)['sync']
+            self.assertEqual(sync['status'], '待移除', label)
+            self.assertEqual(sync['document_id'], source_sync['document_id'], label)
+            self.assertEqual(sync['batch'], source_sync['batch'], label)
+            self.assertEqual(sync['removal_reason'], 'DELIVERABLE_VOIDED', label)
+            self.assertEqual(self._snapshot(item.id)['status'], '已废止', label)
+        # 已在移除流程中/移除失败/已移除：不重复改写
+        already = [
+            {'status': '待移除', 'document_id': 'doc-p', 'batch': 'b-p'},
+            {'status': '移除中', 'document_id': 'doc-r', 'batch': 'b-r', 'remove_attempts': 1},
+            {'status': '移除失败', 'document_id': 'doc-rf', 'batch': 'b-rf',
+             'remove_error_code': 'DIFY_REMOVE_FAILED', 'last_error': '失败', 'remove_attempts': 1},
+            {'status': '已移除', 'document_id': 'doc-rm', 'batch': 'b-rm',
+             'removed_at': '2026-12-24T10:00:00Z', 'remove_attempts': 1},
+        ]
+        for source_sync in already:
+            item = self._new_deliverable()
+            self._set_sync(item.id, dict(source_sync))
+            self.assertEqual(self._void(item.report_id, item.id).status_code, 200)
+            sync = self._snapshot(item.id)['sync']
+            self.assertEqual(sync, source_sync)
+
+    def test_void_without_auto_switch_keeps_phase1_behavior(self):
+        self._enable_env()  # sync=1, auto 未开启
+        item = self._new_deliverable()
+        self._set_doc_sync(item, doc_id='doc-keep', batch='batch-keep')
+        resp = self._void(item.report_id, item.id)
+        self.assertEqual(resp.status_code, 200)
+        snap = self._snapshot(item.id)
+        self.assertEqual(snap['status'], '已废止')
+        self.assertEqual(snap['sync']['status'], '已同步')
+        self.assertEqual(snap['sync']['document_id'], 'doc-keep')
+        fake = FakeKnowledgeClient()
+        self.assertEqual(self._run_worker(fake), [])
+        self.assertEqual(fake.delete_calls, [])
+        self.assertEqual(fake.create_calls, [])
+        # 无 document_id 的待同步在 auto 关闭时也保持原状（不自动取消）
+        pending = self._new_deliverable()
+        self._set_sync(pending.id, {'status': '待同步', 'attempts': 0})
+        self.assertEqual(self._void(pending.report_id, pending.id).status_code, 200)
+        self.assertEqual(self._snapshot(pending.id)['sync']['status'], '待同步')
+
+    def test_auto_void_exception_or_dify_unavailable_does_not_fail_void(self):
+        self._enable_auto_env()
+        item = self._new_deliverable()
+        self._set_doc_sync(item, doc_id='doc-iso', batch='batch-iso')
+        with patch('web.services.deliverable_knowledge_service.on_deliverable_voided',
+                   side_effect=RuntimeError('废止通知异常 ' + FAKE_KEY)), \
+                patch('web.services.deliverable_knowledge_service.build_client_from_env',
+                      side_effect=AssertionError('废止不应调用 Dify')):
+            resp = self._void(item.report_id, item.id)
+        self.assertEqual(resp.status_code, 200)
+        snap = self._snapshot(item.id)
+        self.assertEqual(snap['status'], '已废止')
+        self.assertEqual(snap['sync']['status'], '已同步')
+        self.assertEqual(snap['sync']['document_id'], 'doc-iso')
+        self.assertTrue(os.path.isfile(item.word_abs))
+        self.assertNotIn(FAKE_KEY, snap['raw'])
+
+    def test_void_during_inflight_create_marks_new_document_pending_then_removed(self):
+        from web.services import deliverable_service
+
+        self._enable_auto_env()
+        item = self._new_deliverable()
+        self.assertEqual(self._sync(item.report_id, item.id).status_code, 202)
+        outer = self
+
+        class VoidDuringCreateClient(FakeKnowledgeClient):
+            def create_document_by_text(self, name, text):
+                result = super().create_document_by_text(name, text)
+                deliverable_service.void_deliverable(
+                    item.report_id, item.id, voided_by=outer.user_ids['admin'])
+                return result
+
+        fake = VoidDuringCreateClient()
+        self.assertEqual(self._run_worker(fake), [item.id])
+        snap = self._snapshot(item.id)
+        self.assertEqual(snap['status'], '已废止')
+        sync = snap['sync']
+        self.assertEqual(sync['status'], '待移除')
+        self.assertEqual(sync['document_id'], 'doc-1')
+        self.assertEqual(sync['removal_reason'], 'DELIVERABLE_VOIDED')
+        self.assertIsNone(sync.get('synced_at'))
+        self.assertEqual(fake.delete_calls, [])
+        self.assertEqual(len(fake.create_calls), 1)
+        # 下一轮 worker 删除在途创建出的派生文档
+        self.assertEqual(self._run_worker(fake), [item.id])
+        self.assertEqual(fake.delete_calls, [
+            {'dataset_id': DATASET_ID, 'document_id': 'doc-1'}])
+        self.assertEqual(self._snapshot(item.id)['sync']['status'], '已移除')
+        self.assertEqual(self._snapshot(item.id)['status'], '已废止')
+        self.assertTrue(os.path.isfile(item.word_abs))
+
+    # ---------- 同步成功替代同报告旧文档 ----------
+
+    def test_new_synced_replaces_same_report_old_documents_only(self):
+        from web.ai_models import AiTask
+
+        self._enable_auto_env()
+        report_a = self._new_report('C13替代测试报告A')
+        old_synced = self._new_deliverable(report_id=report_a, code='旧版已同步 V1.0')
+        self._set_doc_sync(old_synced, doc_id='doc-old-synced', batch='b-old-1')
+        old_failed_doc = self._new_deliverable(report_id=report_a, code='旧版失败有文档 V1.0')
+        self._set_sync(old_failed_doc.id, {
+            'status': '失败', 'document_id': 'doc-old-failed', 'batch': 'b-old-2',
+            'error_code': 'INDEXING_ERROR', 'last_error': '旧索引失败', 'retryable': False})
+        old_failed_no_doc = self._new_deliverable(report_id=report_a, code='旧版失败无文档 V1.0')
+        self._set_sync(old_failed_no_doc.id, {
+            'status': '失败', 'error_code': 'EMPTY_TEXT', 'last_error': '空文本', 'retryable': True})
+        old_removed = self._new_deliverable(report_id=report_a, code='旧版已移除 V1.0')
+        self._set_sync(old_removed.id, {
+            'status': '已移除', 'document_id': 'doc-old-removed', 'batch': 'b-old-3',
+            'removed_at': '2026-12-24T09:00:00Z', 'remove_attempts': 1})
+        old_synced_no_doc = self._new_deliverable(report_id=report_a, code='无文档标识记录')
+        self._set_sync(old_synced_no_doc.id, {'status': '已同步'})
+        probe_row = self._new_deliverable(report_id=report_a, code='同报告无同步记录文档')
+        report_b = self._new_report('C13替代测试报告B')
+        other_report_doc = self._new_deliverable(report_id=report_b, code='其它报告已同步')
+        self._set_doc_sync(other_report_doc, doc_id='doc-other-report', batch='b-other')
+        new_item = self._new_deliverable(report_id=report_a, code='新版修订 V2.0')
+
+        untouched = (old_failed_no_doc, old_synced_no_doc, probe_row, other_report_doc)
+        before_untouched = {x.id: self._snapshot(x.id)['raw'] for x in untouched}
+        before_removed_raw = self._snapshot(old_removed.id)['raw']
+        self.assertEqual(self._sync(report_a, new_item.id).status_code, 202)
+        fake = FakeKnowledgeClient(default_create={
+            'document_id': 'doc-new', 'batch': 'batch-new', 'indexing_status': 'completed'})
+        self.assertEqual(self._run_worker(fake), [new_item.id])
+        self.assertEqual(len(fake.create_calls), 1)
+        self.assertEqual(self._snapshot(new_item.id)['sync']['status'], '已同步')
+
+        for old, doc_id, batch in (
+                (old_synced, 'doc-old-synced', 'b-old-1'),
+                (old_failed_doc, 'doc-old-failed', 'b-old-2')):
+            snap = self._snapshot(old.id)
+            sync = snap['sync']
+            self.assertEqual(sync['status'], '待移除')
+            self.assertEqual(sync['document_id'], doc_id)
+            self.assertEqual(sync['batch'], batch)
+            self.assertEqual(sync['removal_reason'], 'SUPERSEDED_BY_NEWER_DELIVERABLE')
+            self.assertEqual(sync['superseded_by'], new_item.id)
+            self.assertIsNotNone(sync['removal_requested_at'])
+            self.assertEqual(snap['status'], '已归档')
+            self.assertEqual(snap['word_path'], old.word_rel)
+            self.assertTrue(os.path.isfile(old.word_abs))
+            self.assertEqual(snap['log']['report_version'], 'R1')
+            self.assertEqual(snap['report_status'], '已完成')
+        # 未同步旧记录/无 document_id 记录/同报告无同步记录/其它报告：原文完全不变
+        self.assertEqual(self._snapshot(old_removed.id)['raw'], before_removed_raw)
+        for did, raw in before_untouched.items():
+            self.assertEqual(self._snapshot(did)['raw'], raw)
+        # 下一轮 worker 移除旧派生文档（不含已移除、无文档、探针、其它报告）
+        self.assertEqual(self._run_worker(fake), [old_synced.id, old_failed_doc.id])
+        self.assertEqual(fake.delete_calls, [
+            {'dataset_id': DATASET_ID, 'document_id': 'doc-old-synced'},
+            {'dataset_id': DATASET_ID, 'document_id': 'doc-old-failed'},
+        ])
+        for old in (old_synced, old_failed_doc):
+            snap = self._snapshot(old.id)
+            self.assertEqual(snap['sync']['status'], '已移除')
+            self.assertIsNotNone(snap['sync']['removed_at'])
+            self.assertEqual(snap['status'], '已归档')
+            self.assertTrue(os.path.isfile(old.word_abs))
+        self.assertEqual(self._snapshot(other_report_doc.id)['sync']['status'], '已同步')
+        self.assertTrue(os.path.isfile(other_report_doc.word_abs))
+        self.assertEqual(len(fake.create_calls), 1)
+        self.assertEqual(self._run_worker(fake), [])
+        with self.app.app_context():
+            self.assertEqual(AiTask.query.count(), 0)
+
+    def test_new_synced_via_polling_also_replaces_old_documents(self):
+        self._enable_auto_env()
+        report_id = self._new_report('C13替代轮询报告')
+        old = self._new_deliverable(report_id=report_id, code='旧版 V1.0')
+        self._set_doc_sync(old, doc_id='doc-old-poll', batch='b-old-poll')
+        new = self._new_deliverable(report_id=report_id, code='新版 V2.0')
+        self.assertEqual(self._sync(report_id, new.id).status_code, 202)
+        fake = FakeKnowledgeClient(
+            create_results=[_indexing_create(doc_id='doc-new-poll', batch='batch-new-poll')],
+            poll_results=[[{'id': 'doc-new-poll', 'indexing_status': 'completed'}]])
+        self.assertEqual(self._run_worker(fake), [new.id])
+        self.assertEqual(self._snapshot(new.id)['sync']['status'], '索引中')
+        # 新成果尚未同步完成：旧文档不变
+        self.assertEqual(self._snapshot(old.id)['sync']['status'], '已同步')
+        self.assertEqual(self._run_worker(fake), [new.id])
+        snap_new = self._snapshot(new.id)
+        self.assertEqual(snap_new['sync']['status'], '已同步')
+        snap_old = self._snapshot(old.id)
+        self.assertEqual(snap_old['sync']['status'], '待移除')
+        self.assertEqual(snap_old['sync']['removal_reason'], 'SUPERSEDED_BY_NEWER_DELIVERABLE')
+        self.assertEqual(snap_old['sync']['superseded_by'], new.id)
+        self.assertEqual(snap_old['status'], '已归档')
+        self.assertEqual(fake.delete_calls, [])
+
+    def test_replacement_disabled_when_auto_switch_off(self):
+        self._enable_env()  # sync=1, auto 未开启
+        report_id = self._new_report('C13替代关闭报告')
+        old = self._new_deliverable(report_id=report_id, code='旧版 V1.0')
+        self._set_doc_sync(old, doc_id='doc-old-off', batch='b-old-off')
+        old_raw = self._snapshot(old.id)['raw']
+        new = self._new_deliverable(report_id=report_id, code='新版 V2.0')
+        self.assertEqual(self._sync(report_id, new.id).status_code, 202)
+        fake = FakeKnowledgeClient()
+        self.assertEqual(self._run_worker(fake), [new.id])
+        self.assertEqual(self._snapshot(new.id)['sync']['status'], '已同步')
+        self.assertEqual(self._snapshot(old.id)['raw'], old_raw)
+        self.assertEqual(fake.delete_calls, [])
+
+
+class DeliverableKnowledgePhase2RemovalTest(DeliverableKnowledgeTestBase):
+    """C13 Phase 2：移除失败/手动重试/权限/幂等/恢复与候选顺序。"""
+
+    def test_remove_failure_sanitized_not_auto_retried_and_manual_retry_requeues(self):
+        from web.services.dify_knowledge_client import DifyKnowledgeError
+
+        self._enable_auto_env()
+        item = self._new_deliverable()
+        self._set_sync(item.id, {
+            'status': '已同步', 'document_id': 'doc-rm-fail', 'batch': 'b-rm',
+            'indexing_status': 'completed', 'source_file': item.word_rel,
+            'source_file_hash': item.word_hash, 'attempts': 1})
+        self.assertEqual(self._void(item.report_id, item.id).status_code, 200)
+        fake = FakeKnowledgeClient(delete_results=[
+            DifyKnowledgeError('Dify 拒绝移除知识库文档（HTTP 403）泄漏 ' + FAKE_KEY,
+                               code='DIFY_REMOVE_AUTH_FAILED', http_status=403,
+                               retryable=True),
+            {'removed': True, 'already_absent': False},
+        ])
+        self.assertEqual(self._run_worker(fake), [item.id])
+        snap = self._snapshot(item.id)
+        sync = snap['sync']
+        self.assertEqual(sync['status'], '移除失败')
+        self.assertEqual(sync['remove_error_code'], 'DIFY_REMOVE_AUTH_FAILED')
+        self.assertEqual(sync['remove_attempts'], 1)
+        self.assertTrue(sync['remove_retryable'])
+        self.assertEqual(sync['remove_http_status'], 403)
+        self.assertIsNone(sync['removed_at'])
+        self.assertIsNotNone(sync['remove_failed_at'])
+        self.assertIsNone(sync['next_retry_at'])
+        self.assertIn('HTTP 403', sync['last_error'])
+        self.assertNotIn(FAKE_KEY, sync['last_error'])
+        self.assertLessEqual(len(sync['last_error']), 300)
+        self.assertEqual(sync['document_id'], 'doc-rm-fail')
+        self.assertEqual(sync['batch'], 'b-rm')
+        self.assertNotIn(FAKE_KEY, snap['raw'])
+        self.assertEqual(len(fake.delete_calls), 1)
+        # worker 不自动重试移除失败
+        self.assertEqual(self._run_worker(fake), [])
+        self.assertEqual(len(fake.delete_calls), 1)
+        # 非管理员不可重试
+        for username in ('c13p1-owner', 'c13p1-other', 'c13p1-visitor'):
+            self._login(username)
+            resp = self._remove_retry(item.report_id, item.id)
+            self.assertEqual(resp.status_code, 403, username)
+            self.assertIn('仅管理员', resp.get_json()['error'])
+            self.assertEqual(self._snapshot(item.id)['sync']['status'], '移除失败')
+        self._login('c13p1-admin')
+        # 管理员重试：仅重置待移除，不触达 Dify
+        resp = self._remove_retry(item.report_id, item.id)
+        self.assertEqual(resp.status_code, 202)
+        body = resp.get_json()
+        self.assertTrue(body['success'])
+        self.assertTrue(body['queued'])
+        self.assertEqual(body['data']['dify_sync']['status'], '待移除')
+        self.assertNotIn(FAKE_KEY, resp.get_data(as_text=True))
+        sync2 = self._snapshot(item.id)['sync']
+        self.assertEqual(sync2['status'], '待移除')
+        self.assertEqual(sync2['document_id'], 'doc-rm-fail')
+        self.assertEqual(sync2['batch'], 'b-rm')
+        self.assertEqual(sync2['remove_attempts'], 1)
+        self.assertIsNone(sync2['remove_error_code'])
+        self.assertIsNone(sync2['last_error'])
+        self.assertEqual(sync2['removal_retry_requested_by'], self.user_ids['admin'])
+        self.assertEqual(len(fake.delete_calls), 1)
+        # worker 再次移除成功
+        self.assertEqual(self._run_worker(fake), [item.id])
+        sync3 = self._snapshot(item.id)['sync']
+        self.assertEqual(sync3['status'], '已移除')
+        self.assertEqual(sync3['remove_attempts'], 2)
+        self.assertIsNotNone(sync3['removed_at'])
+        self.assertEqual(len(fake.delete_calls), 2)
+        self.assertEqual(fake.delete_calls[1],
+                         {'dataset_id': DATASET_ID, 'document_id': 'doc-rm-fail'})
+        # 已移除再次重试 → 409；worker no-op
+        self.assertEqual(self._remove_retry(item.report_id, item.id).status_code, 409)
+        self.assertEqual(self._run_worker(fake), [])
+        # 通用异常同样脱敏记移除失败（不自动重试）
+        item2 = self._new_deliverable()
+        self._set_sync(item2.id, {'status': '已同步', 'document_id': 'doc-rm-exc',
+                                  'batch': 'b-exc', 'source_file': item2.word_rel,
+                                  'source_file_hash': item2.word_hash})
+        self.assertEqual(self._void(item2.report_id, item2.id).status_code, 200)
+        fake2 = FakeKnowledgeClient(delete_results=[RuntimeError('boom ' + FAKE_KEY)])
+        self.assertEqual(self._run_worker(fake2), [item2.id])
+        sync4 = self._snapshot(item2.id)['sync']
+        self.assertEqual(sync4['status'], '移除失败')
+        self.assertEqual(sync4['remove_error_code'], 'DIFY_REMOVE_FAILED')
+        self.assertEqual(sync4['remove_attempts'], 1)
+        self.assertIn('RuntimeError', sync4['last_error'])
+        self.assertNotIn(FAKE_KEY, sync4['last_error'])
+        self.assertNotIn(FAKE_KEY, self._snapshot(item2.id)['raw'])
+        self.assertEqual(self._run_worker(fake2), [])
+        self.assertEqual(len(fake2.delete_calls), 1)
+
+    def test_remove_retry_api_permissions_states_and_foreign_ids(self):
+        self._enable_auto_env()
+        active = self._new_deliverable()
+        self._set_sync(active.id, {'status': '已同步', 'document_id': 'doc-active',
+                                   'batch': 'b-active'})
+        # 已归档有效且已同步：不能随意移除/重试 → 409
+        resp = self._remove_retry(active.report_id, active.id)
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn('仅', resp.get_json()['error'])
+        self.assertEqual(self._snapshot(active.id)['sync']['status'], '已同步')
+        # 待移除：管理员 no-op 200 queued=false，不写库
+        pending = self._new_deliverable()
+        self._set_sync(pending.id, {'status': '待移除', 'document_id': 'doc-p',
+                                    'batch': 'b-p'})
+        raw_before = self._snapshot(pending.id)['raw']
+        resp = self._remove_retry(pending.report_id, pending.id)
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(resp.get_json()['queued'])
+        self.assertEqual(self._snapshot(pending.id)['raw'], raw_before)
+        # 移除失败：202 重置待移除
+        failed = self._new_deliverable()
+        self._set_sync(failed.id, {'status': '移除失败', 'document_id': 'doc-f',
+                                   'batch': 'b-f', 'remove_error_code': 'DIFY_REMOVE_FAILED',
+                                   'last_error': '失败', 'remove_attempts': 1})
+        resp = self._remove_retry(failed.report_id, failed.id)
+        self.assertEqual(resp.status_code, 202)
+        self.assertTrue(resp.get_json()['queued'])
+        self.assertEqual(self._snapshot(failed.id)['sync']['status'], '待移除')
+        # 无 document_id 的移除失败 → 409
+        no_doc = self._new_deliverable()
+        self._set_sync(no_doc.id, {'status': '移除失败', 'last_error': '失败'})
+        self.assertEqual(self._remove_retry(no_doc.report_id, no_doc.id).status_code, 409)
+        # 其它状态一律 409 且不改状态
+        for status, sync in (
+                ('已移除', {'status': '已移除', 'document_id': 'doc-done', 'batch': 'b',
+                            'removed_at': '2026-12-24T10:00:00Z'}),
+                ('已取消', {'status': '已取消', 'cancelled_at': '2026-12-24T10:00:00Z'}),
+                ('已同步', {'status': '已同步', 'document_id': 'doc-s', 'batch': 'b'})):
+            row = self._new_deliverable()
+            self._set_sync(row.id, sync)
+            self.assertEqual(self._remove_retry(row.report_id, row.id).status_code, 409, status)
+            self.assertEqual(self._snapshot(row.id)['sync']['status'], status, status)
+        # 不属于该报告 / 不存在 → 404
+        other = self._new_deliverable()
+        self.assertEqual(self._remove_retry(failed.report_id, other.id).status_code, 404)
+        self.assertEqual(self._remove_retry(failed.report_id, 999999).status_code, 404)
+        # 非管理员对“待移除”也 403 且不改库
+        self._login('c13p1-owner')
+        raw_pending = self._snapshot(pending.id)['raw']
+        self.assertEqual(self._remove_retry(pending.report_id, pending.id).status_code, 403)
+        self.assertEqual(self._snapshot(pending.id)['raw'], raw_pending)
+        self._login('c13p1-admin')
+        # 开关关闭 → 503
+        self._disable_env()
+        resp = self._remove_retry(pending.report_id, pending.id)
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn('未开启', resp.get_json()['error'])
+        self.assertNotIn(FAKE_KEY, resp.get_data(as_text=True))
+
+    def test_removed_or_cancelled_never_recreated_and_archive_hook_rejects(self):
+        from web.services import deliverable_knowledge_service as service
+        from web.services.report_service import ReportError
+
+        self._enable_auto_env()
+        cases = (
+            ('待移除', {'status': '待移除', 'document_id': 'doc-p', 'batch': 'b-p'}),
+            ('移除中', {'status': '移除中', 'document_id': 'doc-r', 'batch': 'b-r',
+                        'remove_attempts': 1}),
+            ('移除失败', {'status': '移除失败', 'document_id': 'doc-rf', 'batch': 'b-rf',
+                          'remove_error_code': 'DIFY_REMOVE_FAILED', 'last_error': '失败',
+                          'remove_attempts': 1}),
+            ('已移除', {'status': '已移除', 'document_id': 'doc-done', 'batch': 'b-done',
+                        'removed_at': '2026-12-24T10:00:00Z', 'remove_attempts': 1}),
+            ('已取消', {'status': '已取消', 'cancelled_at': '2026-12-24T10:00:00Z'}),
+        )
+        items = {}
+        for status, sync in cases:
+            item = self._new_deliverable()
+            self._set_sync(item.id, dict(sync))
+            raw = self._snapshot(item.id)['raw']
+            resp = self._sync(item.report_id, item.id)
+            self.assertEqual(resp.status_code, 409, status)
+            self.assertEqual(self._snapshot(item.id)['raw'], raw, status)
+            with self.app.app_context():
+                with self.assertRaises(ReportError) as ctx:
+                    service.on_deliverable_archived(item.id, requested_by=self.user_ids['admin'])
+            self.assertEqual(ctx.exception.status, 409, status)
+            self.assertEqual(self._snapshot(item.id)['raw'], raw, status)
+            items[status] = item
+        # worker 仅处理 待移除；不重新创建、不自动重试移除失败/移除中/已移除/已取消
+        fake = FakeKnowledgeClient()
+        self.assertEqual(self._run_worker(fake), [items['待移除'].id])
+        self.assertEqual(fake.create_calls, [])
+        self.assertEqual(fake.delete_calls, [
+            {'dataset_id': DATASET_ID, 'document_id': 'doc-p'}])
+        for status in ('移除失败', '移除中', '已移除', '已取消'):
+            self.assertEqual(self._snapshot(items[status].id)['sync']['status'], status)
+        self.assertEqual(self._run_worker(fake), [])
+
+    def test_recover_removing_to_pending_only_and_removed_not_restored(self):
+        self._enable_auto_env()
+        removing = self._new_deliverable()
+        self._set_sync(removing.id, {
+            'status': '移除中', 'document_id': 'doc-rem1', 'batch': 'b1',
+            'remove_attempts': 1, 'removal_reason': 'DELIVERABLE_VOIDED'})
+        syncing = self._new_deliverable()
+        self._set_sync(syncing.id, {
+            'status': '同步中', 'attempts': 1, 'source_kind': 'word',
+            'source_file': syncing.word_rel, 'source_file_hash': syncing.word_hash})
+        removed = self._new_deliverable()
+        self._set_sync(removed.id, {
+            'status': '已移除', 'document_id': 'doc-done', 'batch': 'b',
+            'removed_at': '2026-12-24T10:00:00Z', 'remove_attempts': 1})
+        failed_remove = self._new_deliverable()
+        self._set_sync(failed_remove.id, {
+            'status': '移除失败', 'document_id': 'doc-rf', 'batch': 'b',
+            'remove_error_code': 'DIFY_REMOVE_FAILED', 'last_error': '失败',
+            'remove_attempts': 1})
+        pending_remove = self._new_deliverable()
+        self._set_sync(pending_remove.id, {
+            'status': '待移除', 'document_id': 'doc-p', 'batch': 'b'})
+        untouched = {x.id: self._snapshot(x.id)['raw']
+                     for x in (removed, failed_remove, pending_remove)}
+        self.assertEqual(self._recover(), 2)
+        rec = self._snapshot(removing.id)['sync']
+        self.assertEqual(rec['status'], '待移除')
+        self.assertEqual(rec['recovered_from'], '移除中')
+        self.assertEqual(rec['recovery_count'], 1)
+        self.assertIsNotNone(rec['recovered_at'])
+        self.assertEqual(rec['document_id'], 'doc-rem1')
+        self.assertEqual(rec['remove_attempts'], 1)
+        rec2 = self._snapshot(syncing.id)['sync']
+        self.assertEqual(rec2['status'], '待同步')
+        self.assertEqual(rec2['recovered_from'], '同步中')
+        self.assertEqual(rec2['attempts'], 1)
+        for did, raw in untouched.items():
+            self.assertEqual(self._snapshot(did)['raw'], raw)
+        self.assertEqual(self._recover(), 0)
+        # 恢复后的待移除可由 worker 正常删除
+        fake = FakeKnowledgeClient()
+        self.assertEqual(self._run_worker(fake), [removing.id, pending_remove.id, syncing.id])
+        self.assertEqual([c['document_id'] for c in fake.delete_calls],
+                         ['doc-rem1', 'doc-p'])
+        self.assertEqual(self._snapshot(removing.id)['sync']['status'], '已移除')
+        self.assertEqual(self._snapshot(pending_remove.id)['sync']['status'], '已移除')
+        self.assertEqual(self._snapshot(syncing.id)['sync']['status'], '已同步')
+
+    def test_worker_processes_removals_before_pending_sync_and_handles_no_doc_removal(self):
+        self._enable_auto_env()
+        pending_sync = self._new_deliverable()
+        self.assertEqual(self._sync(pending_sync.report_id, pending_sync.id).status_code, 202)
+        removal_pending = self._new_deliverable()
+        self._set_sync(removal_pending.id, {
+            'status': '待移除', 'document_id': 'doc-remove-first', 'batch': 'b'})
+        no_doc_pending = self._new_deliverable()
+        self._set_sync(no_doc_pending.id, {'status': '待移除'})
+        fake = FakeKnowledgeClient()
+        processed = self._run_worker(fake)
+        # 先移除（按 id 升序），再新建/轮询
+        self.assertEqual(processed,
+                         [removal_pending.id, no_doc_pending.id, pending_sync.id])
+        self.assertEqual([c['document_id'] for c in fake.delete_calls],
+                         ['doc-remove-first'])
+        self.assertEqual(len(fake.create_calls), 1)
+        self.assertEqual(self._snapshot(removal_pending.id)['sync']['status'], '已移除')
+        no_doc = self._snapshot(no_doc_pending.id)['sync']
+        self.assertEqual(no_doc['status'], '已移除')
+        self.assertEqual(no_doc.get('remove_note'), 'NO_DOCUMENT_ID')
+        self.assertIsNotNone(no_doc['removed_at'])
+        self.assertEqual(self._snapshot(pending_sync.id)['sync']['status'], '已同步')
+
+
+class DeliverableKnowledgePhase2BackfillTest(DeliverableKnowledgeTestBase):
+    """C13 Phase 2：历史回填服务（dry-run/apply/跳过/幂等/过滤）。"""
+
+    def _backfill(self, **kwargs):
+        from web.services import deliverable_knowledge_service as service
+
+        with self.app.app_context():
+            return service.backfill_queue(**kwargs)
+
+    def _build_mix(self):
+        cases = {}
+
+        def add(key, sync=None, **kwargs):
+            item = self._new_deliverable(**kwargs)
+            if sync is not None:
+                self._set_sync(item.id, sync)
+            cases[key] = item
+            return item
+
+        add('no_record')
+        add('failed_retry', sync={
+            'status': '失败', 'error_code': 'DIFY_REQUEST_REJECTED', 'last_error': '拒绝',
+            'retryable': True, 'attempts': 1, 'document_id': None})
+        add('failed_repoll', sync={
+            'status': '失败', 'error_code': 'INDEXING_ERROR', 'last_error': '旧索引失败',
+            'retryable': False, 'attempts': 1, 'document_id': 'doc-repoll', 'batch': 'b-repoll'})
+        add('synced', sync={'status': '已同步', 'document_id': 'doc-s', 'batch': 'b-s',
+                            'source_file_hash': 'x'})
+        add('in_progress', sync={'status': '待同步', 'attempts': 0})
+        add('unknown_outcome', sync={
+            'status': '失败', 'error_code': 'DIFY_CREATE_OUTCOME_UNKNOWN',
+            'create_outcome_unknown': True, 'retryable': False, 'attempts': 1})
+        add('source_mismatch', sync={
+            'status': '失败', 'error_code': 'SOURCE_CHANGED', 'document_id': 'doc-m',
+            'batch': 'b-m', 'retryable': False})
+        add('remove_failed', sync={
+            'status': '移除失败', 'document_id': 'doc-rf', 'batch': 'b-rf',
+            'remove_error_code': 'DIFY_REMOVE_FAILED', 'last_error': '移除失败'})
+        add('removed', sync={
+            'status': '已移除', 'document_id': 'doc-r', 'batch': 'b-r',
+            'removed_at': '2026-12-24T10:00:00Z'})
+        add('cancelled', sync={'status': '已取消', 'cancelled_at': '2026-12-24T10:00:00Z'})
+        add('voided', status='已废止')
+        add('generated', status='已生成')
+        missing = add('missing_source')
+        os.remove(missing.word_abs)
+        return cases
+
+    def test_backfill_dry_run_scans_without_writes_or_network(self):
+        from web.services import deliverable_knowledge_service as service
+
+        # setUp 已清空全部 DIFY_* 环境变量：dry-run 不要求开关/配置
+        cases = self._build_mix()
+        raw_before = {key: self._snapshot(item.id)['raw'] for key, item in cases.items()}
+        summary = self._backfill(apply=False)
+        self.assertFalse(summary['apply'])
+        self.assertEqual(summary['scanned'], len(cases))
+        self.assertEqual(summary['queued'], 0)
+        self.assertEqual(summary['would_queue'], 3)
+        self.assertEqual(summary['skipped'], len(cases) - 3)
+        self.assertEqual(summary['queued_ids'], [])
+        by_id = {it['deliverable_id']: it for it in summary['items']}
+        expected = {
+            'no_record': ('queue', 'no_record'),
+            'failed_retry': ('queue', 'failed_retry'),
+            'failed_repoll': ('queue', 'failed_document_repoll'),
+            'synced': ('skip', 'already_synced'),
+            'in_progress': ('skip', 'in_progress'),
+            'unknown_outcome': ('skip', 'not_retryable'),
+            'source_mismatch': ('skip', 'source_mismatch'),
+            'remove_failed': ('skip', 'removal_or_cancelled'),
+            'removed': ('skip', 'removal_or_cancelled'),
+            'cancelled': ('skip', 'removal_or_cancelled'),
+            'voided': ('skip', 'voided'),
+            'generated': ('skip', 'not_archived'),
+            'missing_source': ('skip', 'missing_source'),
+        }
+        for key, (action, reason) in expected.items():
+            item = by_id[cases[key].id]
+            self.assertEqual((item['action'], item['reason']), (action, reason), key)
+        for key, item in cases.items():
+            self.assertEqual(self._snapshot(item.id)['raw'], raw_before[key], key)
+
+    def test_backfill_apply_requires_sync_switch_and_config(self):
+        from web.services import deliverable_knowledge_service as service
+        from web.services.deliverable_knowledge_service import SyncConfigError
+
+        item = self._new_deliverable()
+        with self.assertRaises(SyncConfigError):
+            self._backfill(apply=True)
+        self.assertIsNone(self._snapshot(item.id)['sync'])
+        # sync 开启但配置缺失（无 Key）→ 拒绝，不写库
+        self._enable_env(**{ENV_API_KEY: None})
+        with self.assertRaises(SyncConfigError):
+            self._backfill(apply=True)
+        self.assertIsNone(self._snapshot(item.id)['sync'])
+        # 只开 sync、不开启 auto：显式回填可用（不受 auto 开关限制）
+        self._enable_env()
+        self.assertNotIn(ENV_AUTO, os.environ)
+        summary = self._backfill(apply=True, requested_by=self.user_ids['admin'])
+        self.assertTrue(summary['apply'])
+        self.assertEqual(summary['queued'], 1)
+        self.assertEqual(summary['queued_ids'], [item.id])
+        sync = self._snapshot(item.id)['sync']
+        self.assertEqual(sync['status'], '待同步')
+        self.assertEqual(sync['requested_by'], self.user_ids['admin'])
+        self.assertEqual(sync['source_file_hash'], item.word_hash)
+        self.assertEqual(self._snapshot(item.id)['status'], '已归档')
+        self.assertEqual(self._snapshot(item.id)['report_status'], '已完成')
+
+    def test_backfill_apply_only_eligible_and_is_idempotent(self):
+        from web.ai_models import AiTask
+        from web.services import deliverable_knowledge_service as service
+
+        cases = self._build_mix()
+        raw_before = {key: self._snapshot(item.id)['raw'] for key, item in cases.items()}
+        self._enable_env()  # sync=1, auto 未开启
+        summary = self._backfill(apply=True)
+        self.assertEqual(summary['scanned'], len(cases))
+        self.assertEqual(summary['queued'], 3)
+        self.assertEqual(summary['would_queue'], 3)
+        self.assertEqual(summary['skipped'], len(cases) - 3)
+        self.assertEqual(summary['queued_ids'],
+                         [cases['no_record'].id, cases['failed_retry'].id,
+                          cases['failed_repoll'].id])
+        no_record = self._snapshot(cases['no_record'].id)['sync']
+        self.assertEqual(no_record['status'], '待同步')
+        self.assertEqual(self._snapshot(cases['no_record'].id)['status'], '已归档')
+        retry = self._snapshot(cases['failed_retry'].id)['sync']
+        self.assertEqual(retry['status'], '待同步')
+        self.assertEqual(retry['attempts'], 1)
+        self.assertIsNone(retry['error_code'])
+        self.assertEqual(retry['source_file_hash'], cases['failed_retry'].word_hash)
+        repoll = self._snapshot(cases['failed_repoll'].id)['sync']
+        self.assertEqual(repoll['status'], '索引中')
+        self.assertEqual(repoll['document_id'], 'doc-repoll')
+        self.assertEqual(repoll['batch'], 'b-repoll')
+        self.assertIsNone(repoll['last_error'])
+        self.assertIsNone(repoll['error_code'])
+        # 非候选记录原文完全不变
+        for key, item in cases.items():
+            if key in ('no_record', 'failed_retry', 'failed_repoll'):
+                continue
+            self.assertEqual(self._snapshot(item.id)['raw'], raw_before[key], key)
+        with self.app.app_context():
+            self.assertEqual(AiTask.query.count(), 0)
+        # 幂等：再次 apply 无新增入队、全部跳过、不改写
+        raw_after = {key: self._snapshot(item.id)['raw'] for key, item in cases.items()}
+        summary2 = self._backfill(apply=True)
+        self.assertEqual(summary2['queued'], 0)
+        self.assertEqual(summary2['would_queue'], 0)
+        self.assertEqual(summary2['skipped'], len(cases))
+        self.assertEqual(summary2['queued_ids'], [])
+        by_id2 = {it['deliverable_id']: it for it in summary2['items']}
+        for key in ('no_record', 'failed_retry', 'failed_repoll'):
+            self.assertEqual(by_id2[cases[key].id]['reason'], 'in_progress', key)
+        for key, item in cases.items():
+            self.assertEqual(self._snapshot(item.id)['raw'], raw_after[key], key)
+        # 已废止/已生成业务状态与文件不受回填影响
+        self.assertEqual(self._snapshot(cases['voided'].id)['status'], '已废止')
+        self.assertEqual(self._snapshot(cases['generated'].id)['status'], '已生成')
+        self.assertTrue(os.path.isfile(cases['no_record'].word_abs))
+        self.assertTrue(os.path.isfile(cases['voided'].word_abs))
+
+    def test_backfill_respects_report_and_project_filters(self):
+        from web.services import deliverable_knowledge_service as service
+
+        self._enable_env()
+        report_a = self._new_report('回填过滤A')
+        report_b = self._new_report('回填过滤B')
+        item_a = self._new_deliverable(report_id=report_a)
+        item_b = self._new_deliverable(report_id=report_b)
+        dry = self._backfill(apply=False, report_id=report_a)
+        self.assertEqual(dry['scanned'], 1)
+        self.assertEqual(dry['would_queue'], 1)
+        self.assertEqual([it['deliverable_id'] for it in dry['items']], [item_a.id])
+        applied_b = self._backfill(apply=True, report_id=report_b)
+        self.assertEqual(applied_b['queued'], 1)
+        self.assertEqual(applied_b['queued_ids'], [item_b.id])
+        self.assertIsNone(self._snapshot(item_a.id)['sync'])
+        self.assertEqual(self._snapshot(item_b.id)['sync']['status'], '待同步')
+        applied_p = self._backfill(apply=True, project_id=self.project_id)
+        self.assertEqual(applied_p['scanned'], 2)
+        self.assertEqual(applied_p['queued'], 1)
+        self.assertEqual(applied_p['queued_ids'], [item_a.id])
+
+
+class DeliverableKnowledgePhase2UiCliTest(unittest.TestCase):
+    """C13 Phase 2：工作区静态资产断言 + CLI --help 轻量验证（不联网/不读真实密钥）。"""
+
+    def test_workspace_assets_expose_removal_states_and_admin_retry_button(self):
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base, 'web', 'static', 'js', 'report_workspace.js'),
+                  'r', encoding='utf-8') as handle:
+            js = handle.read()
+        with open(os.path.join(base, 'web', 'templates', 'report_workspace.html'),
+                  'r', encoding='utf-8') as handle:
+            html = handle.read()
+        for token in ('待移除', '移除中', '已移除', '移除失败', '重试移除知识库文档',
+                      '/knowledge/remove-retry', 'retryRemoveDeliverable',
+                      'rw-remove-retry-btn'):
+            self.assertIn(token, js)
+        self.assertIn("report_workspace.js') }}?v=20261224d", html)
+        self.assertIn("report_workspace.css') }}?v=20261224d", html)
+        for forbidden in ('innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write'):
+            self.assertNotIn(forbidden, js)
+        self.assertNotRegex(html, r'\son(click|change|submit|input)=')
+        self.assertNotRegex(html, r'\b(alert|prompt|confirm)\s*\(')
+
+    def test_backfill_cli_help_without_services_or_secrets(self):
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        script = os.path.join(base, 'scripts', 'c13_backfill_deliverable_knowledge.py')
+        env = dict(os.environ)
+        for key in ALL_ENV_KEYS:
+            env.pop(key, None)
+        completed = subprocess.run(
+            [sys.executable, script, '--help'], capture_output=True, text=True,
+            timeout=30, cwd=base, env=env)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        output = completed.stdout
+        for token in ('--dry-run', '--apply', '--project-id', '--report-id'):
+            self.assertIn(token, output)
+        self.assertNotIn(FAKE_KEY, output)
+        self.assertNotIn(FAKE_KEY, completed.stderr)
+
+
+class DifyKnowledgeDeleteClientContractTest(unittest.TestCase):
+    """C13 Phase 2：Dify DELETE 文档契约（204/404 成功、401/403/5xx/超时失败、脱敏）。"""
+
+    class _FakeResponse:
+        def __init__(self, status=204, raw=b''):
+            self.status = status
+            self._raw = raw
+
+        def read(self):
+            return self._raw
+
+        def getcode(self):
+            return self.status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def test_delete_contract_success_404_and_error_mapping(self):
+        from web.services import dify_knowledge_client as module
+        from web.services.dify_knowledge_client import DifyKnowledgeClient, DifyKnowledgeError
+
+        key = 'unit-key-' + secrets.token_hex(8)
+        client = DifyKnowledgeClient('http://dify.example/v1', 'ds-42', key, timeout=7)
+        captured = []
+
+        def fake_urlopen(request, timeout=None):
+            captured.append({
+                'url': request.full_url, 'method': request.get_method(),
+                'headers': dict(request.header_items()), 'body': request.data,
+                'timeout': timeout})
+            return self._FakeResponse(204)
+
+        with patch.object(module.urllib.request, 'urlopen', side_effect=fake_urlopen):
+            result = client.delete_document('ds-42', 'doc-1 /x')
+        self.assertEqual(result, {'removed': True, 'already_absent': False})
+        call = captured[0]
+        self.assertEqual(call['method'], 'DELETE')
+        self.assertEqual(call['url'],
+                         'http://dify.example/v1/datasets/ds-42/documents/doc-1%20%2Fx')
+        headers = {k.lower(): v for k, v in call['headers'].items()}
+        self.assertEqual(headers.get('authorization'), 'Bearer ' + key)
+        self.assertIsNone(call['body'])
+        self.assertEqual(call['timeout'], 7.0)
+        # 404：文档已不存在，仍按成功返回
+        secret_body = ('response body ' + key).encode('utf-8')
+        not_found = urllib.error.HTTPError(
+            'http://dify.example/x', 404, 'Not Found', {}, io.BytesIO(secret_body))
+        with patch.object(module.urllib.request, 'urlopen', side_effect=not_found):
+            result = client.delete_document('ds-42', 'doc-missing')
+        self.assertEqual(result, {'removed': True, 'already_absent': True})
+        # 错误映射：可重试标记 + 不泄漏 Key/响应体
+        cases = [
+            (urllib.error.HTTPError('http://x', 401, 'Unauthorized', {},
+                                    io.BytesIO(secret_body)),
+             'DIFY_REMOVE_AUTH_FAILED', 401),
+            (urllib.error.HTTPError('http://x', 403, 'Forbidden', {},
+                                    io.BytesIO(secret_body)),
+             'DIFY_REMOVE_AUTH_FAILED', 403),
+            (urllib.error.HTTPError('http://x', 429, 'Too Many', {},
+                                    io.BytesIO(secret_body)),
+             'DIFY_REMOVE_REJECTED', 429),
+            (urllib.error.HTTPError('http://x', 500, 'Server Error', {},
+                                    io.BytesIO(secret_body)),
+             'DIFY_REMOVE_FAILED', 500),
+            (urllib.error.HTTPError('http://x', 503, 'Unavailable', {},
+                                    io.BytesIO(secret_body)),
+             'DIFY_REMOVE_FAILED', 503),
+            (urllib.error.URLError('dns fail ' + key), 'DIFY_REMOVE_NETWORK_ERROR', None),
+            (TimeoutError('timed out ' + key), 'DIFY_REMOVE_NETWORK_ERROR', None),
+        ]
+        for error, expected_code, expected_status in cases:
+            with patch.object(module.urllib.request, 'urlopen', side_effect=error):
+                with self.assertRaises(DifyKnowledgeError) as ctx:
+                    client.delete_document('ds-42', 'doc-1')
+            exc = ctx.exception
+            self.assertEqual(exc.code, expected_code)
+            self.assertEqual(exc.http_status, expected_status)
+            self.assertTrue(exc.retryable)
+            self.assertNotIn(key, str(exc))
+            self.assertNotIn(key, exc.message)
+            self.assertNotIn('response body', exc.message)
+        self.assertNotIn(key, repr(client))
+        self.assertNotIn(key, str(client))
+        # 缺少 dataset/document 标识：明确失败且不触达网络
+        with patch.object(module.urllib.request, 'urlopen',
+                          side_effect=AssertionError('不应发起请求')):
+            with self.assertRaises(DifyKnowledgeError) as ctx:
+                client.delete_document('', 'doc-1')
+        self.assertEqual(ctx.exception.code, 'DIFY_RESPONSE_INVALID')
 
 
 if __name__ == '__main__':

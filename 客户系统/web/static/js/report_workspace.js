@@ -12,6 +12,7 @@
     var canReview = !!cfg.canReview;
     var isAdmin = cfg.role === 'admin';
     var syncInFlight = {};
+    var removeRetryInFlight = {};
     var initialReportId = (cfg.initialReportId !== undefined && cfg.initialReportId !== null) ? Number(cfg.initialReportId) : null;
 
     /* ---------- 温和兜底：合并后 window.UI 由 base.html 提供 ---------- */
@@ -2821,7 +2822,8 @@
         rows.forEach(function (row) {
             host.appendChild(buildDeliverableCard(row));
             var sy = row && row.dify_sync;
-            if (sy && (sy.status === '待同步' || sy.status === '同步中' || sy.status === '索引中')) syncPending = true;
+            if (sy && (sy.status === '待同步' || sy.status === '同步中' || sy.status === '索引中'
+                    || sy.status === '待移除' || sy.status === '移除中')) syncPending = true;
         });
         if (syncPending) scheduleSyncRefresh(Number(state.report.id));
     }
@@ -2859,9 +2861,15 @@
             var syncMeta = '知识库同步：' + syncStatus;
             if (syncStatus === '已同步' && sync.synced_at) syncMeta += ' · ' + fmtTime(sync.synced_at);
             else if (syncStatus === '同步中' || syncStatus === '索引中') syncMeta += ' · 后台处理中，稍后自动刷新';
+            else if (syncStatus === '待移除' || syncStatus === '移除中') syncMeta += ' · 后台处理中，稍后自动刷新';
+            else if (syncStatus === '已移除') {
+                if (sync.removed_at) syncMeta += ' · ' + fmtTime(sync.removed_at);
+                if (sync.remove_result === 'not_found_treated_as_removed') syncMeta += ' · 知识库侧已不存在';
+            }
             card.appendChild(make('p', 'rw-card-meta rw-sync-status', syncMeta));
-            if (syncStatus === '失败' && sync.last_error) {
-                card.appendChild(make('p', 'rw-card-note rw-sync-error', '同步失败：' + sync.last_error));
+            if ((syncStatus === '失败' || syncStatus === '移除失败') && sync.last_error) {
+                card.appendChild(make('p', 'rw-card-note rw-sync-error',
+                    (syncStatus === '移除失败' ? '移除失败：' : '同步失败：') + sync.last_error));
             }
         }
 
@@ -2907,6 +2915,12 @@
                 }
                 actions.appendChild(syncBtn);
             }
+        }
+        /* C13 Phase 2：管理员可对已标记“待移除/移除失败”的派生文档重试移除（不会重建文档） */
+        if (isAdmin && sync && sync.document_id && (syncStatus === '待移除' || syncStatus === '移除失败')) {
+            actions.appendChild(button('重试移除知识库文档', 'rw-btn rw-btn-outline rw-btn-sm rw-remove-retry-btn', function (event) {
+                retryRemoveDeliverable(rid, did, row.deliverable_code, event.currentTarget);
+            }));
         }
         if (actions.children.length) card.appendChild(actions);
         return card;
@@ -3178,6 +3192,36 @@
             });
         } finally {
             delete syncInFlight[key];
+        }
+    }
+
+    async function retryRemoveDeliverable(rid, did, code, btn) {
+        if (!isAdmin) return;
+        var key = rid + ':' + did;
+        if (removeRetryInFlight[key]) return;
+        removeRetryInFlight[key] = true;
+        try {
+            await withBusy(btn, async function () {
+                setDeliverableMessage('正在提交知识库派生文档移除重试…', 'info');
+                var res = await api('POST', '/api/ai/reports/' + rid + '/deliverables/' + did + '/knowledge/remove-retry', {});
+                if (!state.report || Number(state.report.id) !== rid) return;
+                if (res.ok && res.data && res.data.success) {
+                    var msg = res.data.queued === false
+                        ? '该成果的知识库派生文档已在待移除队列中，无需重复提交。'
+                        : '已提交知识库派生文档移除重试（' + (code || '正式成果') + '），后台将异步处理并刷新状态。';
+                    setDeliverableMessage(msg, 'success');
+                    toast(msg, 'success');
+                    await loadDeliverables(rid);
+                    scheduleSyncRefresh(rid);
+                    return;
+                }
+                var err = errorMessage(res, '重试移除知识库派生文档失败');
+                setDeliverableMessage(err, 'error');
+                toast(err, 'error');
+                await loadDeliverables(rid);
+            });
+        } finally {
+            delete removeRetryInFlight[key];
         }
     }
 
