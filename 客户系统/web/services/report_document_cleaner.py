@@ -46,6 +46,10 @@ _PROCESS_PHRASES = (
     '来源引用',
 )
 
+# “待建设单位确认/待项目单位明确/待主管部门核实”等未定事项表达（不仅限“待确认”连写）
+_PENDING_ACTION_RE = re.compile(
+    r'待[^，。；、！？!?,\s]{0,12}(?:确认|核实|明确|补充|定稿)')
+
 # 普通行标题前的编号：一、 / （一） / 1. / 1.2.3 / ① / 第一章 等
 _NUMBER_PREFIX_RE = re.compile(
     r'^(?:第[一二三四五六七八九十百零〇\d]+[章节部分篇]\s*'
@@ -68,7 +72,9 @@ def strip_source_marks(text):
 
 def contains_process_phrase(text):
     """文本是否含 AI 过程/占位话术。"""
-    return any(phrase in (text or '') for phrase in _PROCESS_PHRASES)
+    value = text or ''
+    return any(phrase in value for phrase in _PROCESS_PHRASES) or bool(
+        _PENDING_ACTION_RE.search(value))
 
 
 def clean_process_sentences(text):

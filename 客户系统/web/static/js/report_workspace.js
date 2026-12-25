@@ -1161,6 +1161,8 @@
         '待确认', '资料未提供', '未记载', '暂无法列示', '任务授权材料', '检索资料',
         '核验状态', '须由项目单位提供证明材料', '需由项目单位提供'
     ];
+    /* “待建设单位确认/待项目单位明确/待主管部门核实”等未定事项表达 */
+    var REPORT_PENDING_ACTION_RE = /待[^，。；、！？!?,\s]{0,12}(?:确认|核实|明确|补充|定稿)/;
     var REPORT_PENDING_HEADING_RE = /待确认事项(?:清单)?/;
     var REPORT_EMPTY_TEXT = '（本版本暂无可展示的正文内容）';
 
@@ -1191,7 +1193,7 @@
         for (var i = 0; i < REPORT_PROCESS_TOKENS.length; i++) {
             if (value.indexOf(REPORT_PROCESS_TOKENS[i]) >= 0) return true;
         }
-        return false;
+        return REPORT_PENDING_ACTION_RE.test(value);
     }
 
     function cleanReportSentences(value) {
