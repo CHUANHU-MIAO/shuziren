@@ -32,6 +32,7 @@
 
 import datetime
 import json
+import logging
 import os
 import re
 from types import SimpleNamespace
@@ -57,8 +58,28 @@ from web.services.report_service import (
     get_report_or_error,
 )
 
+_logger = logging.getLogger(__name__)
+
 # 成果文件存储根目录：客户系统/instance/deliverables/<report_id>/<文件名>
 DELIVERABLE_STORAGE_DIRNAME = 'deliverables'
+
+
+def _notify_knowledge_after_commit(action, callback):
+    """C13 Phase 2：业务 commit 后通知知识库派生副本生命周期。
+
+    自动入队/移除标记/替代标记均只写 generation_log.dify_sync；任何异常只记日志
+    并 rollback 通知本身的事务，绝不影响已提交的归档/废止结果（不回滚业务）。
+    """
+    try:
+        action()
+    except Exception as error:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        _logger.warning(
+            '正式成果知识库自动处理异常（%s，%s）：仅记录日志，不影响已提交的业务结果',
+            callback, type(error).__name__)
 
 
 def _storage_root():
@@ -163,6 +184,14 @@ def void_deliverable(report_id, deliverable_id, voided_by=None, note=None):
     deliverable.deliverable_status = DELIVERABLE_STATUSES[2]  # 已废止
     deliverable.generation_log = json.dumps(log, ensure_ascii=False)
     db.session.commit()
+    deliverable_id = deliverable.id
+
+    def _notify_voided():
+        from web.services import deliverable_knowledge_service
+        deliverable_knowledge_service.on_deliverable_voided(
+            deliverable_id, requested_by=voided_by)
+
+    _notify_knowledge_after_commit(_notify_voided, 'void')
     return deliverable
 
 
@@ -695,4 +724,12 @@ def archive_deliverable(report_id, deliverable_id, operated_by=None):
     log['archived_by'] = operated_by
     deliverable.generation_log = json.dumps(log, ensure_ascii=False)
     db.session.commit()
+    deliverable_id = deliverable.id
+
+    def _notify_archived():
+        from web.services import deliverable_knowledge_service
+        deliverable_knowledge_service.on_deliverable_archived(
+            deliverable_id, requested_by=operated_by)
+
+    _notify_knowledge_after_commit(_notify_archived, 'archive')
     return deliverable

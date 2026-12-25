@@ -2,7 +2,7 @@
 
 覆盖：
 1. 模板：持久依赖面板锚点位于 #rwReviewBody 之后、#rwPanelReview 之内；CSS/JS 缓存版本升为
-   ?v=20261224c；模板无内联样式/事件，脚本仅既有配置数据块与外部 JS；
+?v=20261224d；模板无内联样式/事件，脚本仅既有配置数据块与外部 JS；
 2. JS 静态契约：GET /api/ai/sections/<sid>/dependencies、POST /api/ai/dependencies/<id>/resolve、
    五个可提交处理结果与只读口径（管理员/项目创建者）、textContent/addEventListener、
    无 innerHTML/原生 alert/confirm/prompt；loadSection 触发依赖加载、clearSectionPane 清空并作废
@@ -31,7 +31,7 @@ TEMPLATE_PATH = os.path.join(WEB_DIR, 'templates', 'report_workspace.html')
 JS_PATH = os.path.join(WEB_DIR, 'static', 'js', 'report_workspace.js')
 CSS_PATH = os.path.join(WEB_DIR, 'static', 'css', 'report_workspace.css')
 
-ASSET_VERSION = '?v=20261224c'
+ASSET_VERSION = '?v=20261224d'
 DEPENDENCY_STATUSES = ('无影响', '确认受影响', '待重新计算', '待重新编制', '已重新审核')
 
 
@@ -436,7 +436,7 @@ class DependencyUiApiTest(unittest.TestCase):
         html = resp.get_data(as_text=True)
         for anchor in (
             'id="rwDependenciesPanel"', 'id="rwDependencies"', 'id="rwDepSummary"', 'id="rwDepMsg"',
-            'report_workspace.css?v=20261224c', 'report_workspace.js?v=20261224c',
+            'report_workspace.css?v=20261224d', 'report_workspace.js?v=20261224d',
         ):
             self.assertIn(anchor, html, '工作区页面缺少：%s' % anchor)
         self.assertLess(html.index('id="rwReviewBody"'), html.index('id="rwDependenciesPanel"'))

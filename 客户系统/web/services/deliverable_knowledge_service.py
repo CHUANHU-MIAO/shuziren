@@ -1,13 +1,20 @@
-"""C13 Phase 1：管理员手动将已归档正式成果同步到 Dify 专用知识库。
+"""C13 Phase 1/2：正式成果同步到 Dify 专用知识库的派生副本生命周期。
 
 范围与边界（见任务说明，不扩大）：
 - 只同步 ``deliverable_status == '已归档'`` 的正式成果；已生成/已废止拒绝；
-- 只由管理员手动入队；独立 worker（``ai_task_worker.py`` 内的
-  ``DeliverableKnowledgeScheduler``）串行异步执行，不阻塞 HTTP，不自动监听归档、
-  不自动全量回填、不创建 AiTask、不改成果/报告状态；
+- 管理员手动入队始终可用；Phase 2 新增开关 ``DIFY_DELIVERABLE_AUTO_SYNC_ENABLED=1``
+  （默认 0）后：归档成功 commit 后自动入队、废止成功 commit 后把已有派生文档
+  标记待移除、某成果同步到已同步后把同报告其它成果的旧派生文档标记待移除；
+  自动动作均在业务 commit 之后、异常被隔离（只记日志/rollback），不影响归档/废止，
+  不创建 AiTask、不改成果/报告状态；
+- 独立 worker（``ai_task_worker.py`` 内的 ``DeliverableKnowledgeScheduler``）
+  串行异步执行，不阻塞 HTTP；
 - 状态只写 ``ReportDeliverable.generation_log`` JSON 的新键 ``dify_sync``，
   不新增表/列/迁移，改写时保留原有其它键（void、archived_at、checks 等）；
-- Dify 只是派生副本，业务系统主存；不删除/更新 Dify 既有文档（Phase 1 不做）；
+- Dify 只是派生副本，业务系统主存；Phase 2 仅可 DELETE 有
+  ``dify_sync.document_id`` 的 ReportDeliverable 派生文档（已废止/被新成果替代），
+  **绝不删除/修改业务数据库记录、成果文件、报告/章节状态**，也不处理无
+  ``dify_sync`` 记录的文档（如合成探针）；不使用 Dify 更新文档接口；
 - 文本来源：先 Word ``word_path``，不存在/解析不可用/文本不可用时回退 PDF
   ``pdf_path``；均相对 ``instance/deliverables/``（复用
   ``deliverable_service._storage_root()``）；提取复用 ``document_parser.parse_file``；
@@ -32,6 +39,13 @@
     已同步 --(再次入队/worker)--> no-op（no-op 条件：source_file_hash 未变化）
     已同步 --(源文件 hash 变化/缺失)--> 失败 SOURCE_CHANGED/SOURCE_FILE_MISSING（不重新上传）
     任意状态 --(成果已废止/已生成，worker 处理前校验)--> 失败 DELIVERABLE_NOT_ARCHIVED（不调用 Dify）
+    待同步/同步中/索引中（无 document_id）--(废止 commit 后 auto 开关开启)--> 已取消
+    任意含 document_id 状态 --(废止 commit 后 auto 开关开启)--> 待移除
+    已同步 --(同报告另一成果同步到已同步，auto 开启)--> 待移除（旧派生文档被最新归档替代）
+    待移除 --(worker 认领)--> 移除中 --(DELETE 2xx/404)--> 已移除
+                                      |--(401/403/5xx/超时等)--> 移除失败
+    移除失败 --(管理员重试移除端点)--> 待移除（不自动重试，避免无限循环）
+    切换后保留 document_id/batch 等原键；已移除/已取消 不会再次创建文档（入队 409）
 
 幂等与并发：
 - 入队幂等：待同步/同步中/索引中再次入队为 no-op；已同步且源文件 hash 相同为 no-op；
@@ -48,8 +62,8 @@
 - last_error 统一脱敏（替换 Key、Bearer 串、Dify Key 形态）并截断 ≤300 字；
 - 日志不打印真实文档内容/请求体/响应体原文。
 
-Phase 1 局限（后续迭代）：不删除已废止成果的 Dify 文档；不做后端受控检索；
-不改 Dify 工作流；不脱敏；不做自动同步/自动重试；create 结果未知时需管理员在
+Phase 2 仍保留的边界：不做后端受控检索；不改 Dify 工作流；不做自动重试
+（失败/移除失败均只记状态，由管理员手动重试）；create 结果未知时需管理员在
 Dify 核对；POST 入队只在 HTTP 请求内做轻量校验与文件哈希，不解析文档正文。
 """
 
@@ -72,12 +86,27 @@ SYNC_STATUS_SYNCED = '已同步'
 SYNC_STATUS_FAILED = '失败'
 SYNC_STATUSES = (SYNC_STATUS_PENDING, SYNC_STATUS_SYNCING, SYNC_STATUS_INDEXING,
                  SYNC_STATUS_SYNCED, SYNC_STATUS_FAILED)
+# Phase 2：派生文档移除状态（已废止 / 被同报告最新归档成果替代）
+SYNC_STATUS_REMOVE_PENDING = '待移除'
+SYNC_STATUS_REMOVING = '移除中'
+SYNC_STATUS_REMOVED = '已移除'
+SYNC_STATUS_REMOVE_FAILED = '移除失败'
+# 无文档可删时取消（废止时尚未取得 document_id）
+SYNC_STATUS_CANCELLED = '已取消'
+REMOVAL_STATUSES = (SYNC_STATUS_REMOVE_PENDING, SYNC_STATUS_REMOVING,
+                    SYNC_STATUS_REMOVED, SYNC_STATUS_REMOVE_FAILED)
+# 不再允许重新同步/重新创建的状态
+TERMINAL_NO_RECREATE_STATUSES = (SYNC_STATUS_REMOVE_PENDING, SYNC_STATUS_REMOVING,
+                                 SYNC_STATUS_REMOVED, SYNC_STATUS_REMOVE_FAILED,
+                                 SYNC_STATUS_CANCELLED)
 SOURCE_MISMATCH_CODES = ('SOURCE_CHANGED', 'SOURCE_FILE_MISSING')
 
 DELIVERABLE_ARCHIVED = '已归档'
 
 # ---- 环境变量名（只读服务端环境变量；值不落库/日志/响应） ----
 ENV_SYNC_ENABLED = 'DIFY_DELIVERABLE_SYNC_ENABLED'
+# Phase 2：自动同步/废止移除/替代标记总开关（默认关闭；仍要求 ENV_SYNC_ENABLED=1）
+ENV_AUTO_SYNC_ENABLED = 'DIFY_DELIVERABLE_AUTO_SYNC_ENABLED'
 ENV_BASE_URL = 'DIFY_BASE_URL'
 ENV_DATASET_ID = 'DIFY_DELIVERABLE_DATASET_ID'
 ENV_API_KEY = 'DIFY_DELIVERABLE_DATASET_API_KEY'
@@ -126,6 +155,12 @@ def _env_value(name):
 def is_sync_enabled():
     """仅当 DIFY_DELIVERABLE_SYNC_ENABLED 严格为 '1' 时开启；默认关闭。"""
     return _env_value(ENV_SYNC_ENABLED) == '1'
+
+
+def is_auto_sync_enabled():
+    """自动生命周期开关：须同时 DIFY_DELIVERABLE_SYNC_ENABLED=1 且
+    DIFY_DELIVERABLE_AUTO_SYNC_ENABLED=1（默认关闭，保持 Phase 1 手动行为）。"""
+    return is_sync_enabled() and _env_value(ENV_AUTO_SYNC_ENABLED) == '1'
 
 
 def poll_interval_seconds():
@@ -447,6 +482,12 @@ def queue_deliverable_sync(report_id, deliverable_id, requested_by=None):
         now = _utc_now()
         status = sync.get('status')
 
+        if status in TERMINAL_NO_RECREATE_STATUSES:
+            # 已移除/已取消/待移除/移除中/移除失败：不重新创建、不重新同步（人工核查）。
+            outcome.update(action='blocked', queued=False,
+                           message=_terminal_no_recreate_message(status))
+            return None
+
         if status == SYNC_STATUS_SYNCED:
             ok, code, message, observed = _verify_synced_source(sync)
             if ok:
@@ -530,9 +571,157 @@ def queue_deliverable_sync(report_id, deliverable_id, requested_by=None):
     db.session.expire_all()
     deliverable = db.session.get(ReportDeliverable, deliverable_id)
     action = outcome.get('action')
-    if action in ('mismatch', 'unpollable', 'missing_source'):
+    if action in ('mismatch', 'unpollable', 'missing_source', 'blocked'):
         raise ReportError(outcome.get('message') or '无法同步该成果到知识库', 409)
     return deliverable, bool(outcome.get('queued'))
+
+
+def _terminal_no_recreate_message(status):
+    if status == SYNC_STATUS_REMOVED:
+        return '该成果的知识库派生文档已移除，不会重新创建；如需恢复请人工核查'
+    if status == SYNC_STATUS_REMOVE_FAILED:
+        return '该成果的知识库派生文档移除失败，请先由管理员重试移除，不能重新同步'
+    if status in (SYNC_STATUS_REMOVE_PENDING, SYNC_STATUS_REMOVING):
+        return '该成果的知识库派生文档正待移除/移除中，不能重新同步'
+    return '该成果的知识库同步已取消，不能重新同步'
+
+
+# ---- Phase 2：自动生命周期入口（业务 commit 后调用；异常由调用方隔离） ----
+
+def on_deliverable_archived(deliverable_id, requested_by=None):
+    """归档 commit 成功后自动入队（仅 DIFY_DELIVERABLE_SYNC_ENABLED=1 且
+    DIFY_DELIVERABLE_AUTO_SYNC_ENABLED=1 且成果仍为已归档时）。
+
+    返回 ``(deliverable, queued)`` 或 None；异常向上抛出，由
+    ``deliverable_service.archive_deliverable`` 记日志/rollback，不影响已提交归档。
+    """
+    if not is_auto_sync_enabled():
+        return None
+    from web.extensions import db
+    from web.report_models import ReportDeliverable
+
+    db.session.expire_all()
+    row = db.session.get(ReportDeliverable, deliverable_id)
+    if row is None or row.deliverable_status != DELIVERABLE_ARCHIVED:
+        return None
+    return queue_deliverable_sync(row.report_id, row.id, requested_by=requested_by)
+
+
+def on_deliverable_voided(deliverable_id, requested_by=None):
+    """废止 commit 成功后标记派生文档移除（仅 auto 开关开启，不调用 Dify）。
+
+    - 有 document_id：任意未移除状态 -> 待移除（保留 document_id/batch 等）；
+      已在 待移除/移除中/移除失败/已移除 的不重复改写；
+    - 无 document_id 且 待同步/同步中/索引中 -> 已取消（无 Dify 文档可删）；
+    - 不改成果/报告其它字段、不删除任何业务记录/文件、不建 AiTask。
+    """
+    if not is_auto_sync_enabled():
+        return None
+    from web.report_models import ReportDeliverable
+
+    outcome = {}
+    def _mutate(sync, row):
+        outcome.clear()
+        if row.deliverable_status != '已废止':
+            outcome.update(action='not_voided')
+            return None
+        status = sync.get('status')
+        if not status or status == SYNC_STATUS_REMOVED:
+            outcome.update(action='noop')
+            return None
+        now = _utc_now()
+        document_id = sync.get('document_id')
+        if document_id:
+            if status in REMOVAL_STATUSES:
+                outcome.update(action='noop')
+                return None
+            sync.update({
+                'status': SYNC_STATUS_REMOVE_PENDING,
+                'removed_at': None,
+                'removal_requested_at': now,
+                'removal_reason': 'DELIVERABLE_VOIDED',
+                'removal_requested_by': requested_by,
+                'updated_at': now,
+                'next_retry_at': None,
+            })
+            outcome.update(action='remove_pending')
+            return sync
+        if status in (SYNC_STATUS_PENDING, SYNC_STATUS_SYNCING, SYNC_STATUS_INDEXING):
+            sync.update({
+                'status': SYNC_STATUS_CANCELLED,
+                'cancelled_at': now,
+                'cancel_reason': 'DELIVERABLE_VOIDED',
+                'updated_at': now,
+                'next_retry_at': None,
+            })
+            outcome.update(action='cancelled')
+            return sync
+        # 无 document_id 的失败/已取消：无派生文档可删，保持原状。
+        outcome.update(action='noop')
+        return None
+
+    try:
+        _mutate_sync(deliverable_id, _mutate)
+    except SyncStateConflict:
+        _logger.warning('知识库同步：成果 %s 废止后的移除标记写入冲突', deliverable_id)
+        return None
+    return outcome.get('action')
+
+
+def _mark_superseded_documents(report_id, exclude_deliverable_id):
+    """把同一报告内其它有 document_id 且尚未移除的派生文档标记待移除。
+
+    仅在 auto 开关开启时由“新成果同步到已同步”触发；只操作本表
+    ReportDeliverable 且有 dify_sync.document_id 的记录，不触碰其它文档
+    （如合成探针）与其它报告；不改业务状态/文件。返回被标记的成果 id 列表。
+    """
+    if not is_auto_sync_enabled():
+        return []
+    from web.extensions import db
+    from web.report_models import ReportDeliverable
+
+    db.session.expire_all()
+    rows = ReportDeliverable.query.filter(
+        ReportDeliverable.report_id == int(report_id),
+        ReportDeliverable.id != int(exclude_deliverable_id),
+    ).order_by(ReportDeliverable.id.asc()).all()
+    marked = []
+    now = _utc_now()
+    for row in rows:
+        try:
+            sync = _parse_log(row.generation_log).get('dify_sync')
+            if not isinstance(sync, dict) or not sync.get('document_id'):
+                continue
+            if sync.get('status') in (SYNC_STATUS_REMOVE_PENDING, SYNC_STATUS_REMOVING,
+                                      SYNC_STATUS_REMOVED, SYNC_STATUS_REMOVE_FAILED,
+                                      SYNC_STATUS_CANCELLED):
+                continue
+
+            def _supersede(sync_dict, current_row):
+                if not sync_dict.get('document_id'):
+                    return None
+                if sync_dict.get('status') in TERMINAL_NO_RECREATE_STATUSES:
+                    return None
+                sync_dict.update({
+                    'status': SYNC_STATUS_REMOVE_PENDING,
+                    'removed_at': None,
+                    'removal_requested_at': now,
+                    'removal_reason': 'SUPERSEDED_BY_NEWER_DELIVERABLE',
+                    'superseded_by': int(exclude_deliverable_id),
+                    'updated_at': now,
+                    'next_retry_at': None,
+                })
+                return sync_dict
+
+            if _mutate_sync(row.id, _supersede) is not None:
+                marked.append(row.id)
+        except SyncStateConflict:
+            continue
+        except Exception as error:
+            db.session.rollback()
+            _logger.warning('知识库同步：标记报告 %s 旧派生文档 %s 待移除失败（%s）',
+                            report_id, getattr(row, 'id', None), type(error).__name__)
+    return marked
 
 
 # ---- worker 处理 ----
@@ -648,6 +837,7 @@ def _poll_indexing(deliverable_id, client=None):
     sync = log.get('dify_sync')
     if not isinstance(sync, dict) or sync.get('status') != SYNC_STATUS_INDEXING:
         return None
+    report_id = row.report_id
     if client is None:
         try:
             client = build_client_from_env()
@@ -717,7 +907,14 @@ def _poll_indexing(deliverable_id, client=None):
             written = _mutate_sync(deliverable_id, _done)
         except SyncStateConflict:
             return None
-        return SYNC_STATUS_SYNCED if written is not None else None
+        if written is None:
+            return None
+        try:
+            _mark_superseded_documents(report_id, deliverable_id)
+        except Exception as error:
+            _logger.warning('知识库同步：成果 %s 同步成功但替换旧文档标记异常（%s）',
+                            deliverable_id, type(error).__name__)
+        return SYNC_STATUS_SYNCED
 
     if indexing_status == 'error':
         raw_error = matched.get('error')
@@ -760,6 +957,7 @@ def _start_sync(deliverable_id, client=None):
         return None
     if row.deliverable_status != DELIVERABLE_ARCHIVED:
         return None
+    report_id = row.report_id
 
     if client is None:
         try:
@@ -857,8 +1055,13 @@ def _start_sync(deliverable_id, client=None):
         result_status = SYNC_STATUS_INDEXING
         failure = None
 
+    final = {}
+
     def _after_create(sync_dict, current_row):
         # 不设 expected_status：创建结果（尤其 document_id）必须落库，避免后续重复创建。
+        current_status = sync_dict.get('status')
+        not_archived = current_row.deliverable_status != DELIVERABLE_ARCHIVED
+        voided_in_flight = (current_status == SYNC_STATUS_CANCELLED) or not_archived
         sync_dict.update({
             'document_id': document_id,
             'document_name': (created.get('document_name') if isinstance(created, dict) else None)
@@ -876,6 +1079,19 @@ def _start_sync(deliverable_id, client=None):
             'poll_failures': 0,
             'last_poll_error': None,
         })
+        if voided_in_flight:
+            # 创建请求在途期间成果被废止/取消：新文档必须落库并进入待移除，不得标为已同步。
+            sync_dict.update({
+                'status': SYNC_STATUS_REMOVE_PENDING,
+                'removal_requested_at': now,
+                'removal_reason': ('DELIVERABLE_VOIDED'
+                                   if current_row.deliverable_status == '已废止'
+                                   else 'DELIVERABLE_NOT_ARCHIVED'),
+                'removed_at': None,
+                'updated_at': now,
+            })
+            final['status'] = SYNC_STATUS_REMOVE_PENDING
+            return sync_dict
         sync_dict.setdefault('synced_at', None)
         sync_dict['status'] = result_status
         if result_status == SYNC_STATUS_SYNCED:
@@ -888,17 +1104,238 @@ def _start_sync(deliverable_id, client=None):
                 'retryable': False,
                 'failed_at': now,
             })
+        final['status'] = result_status
         return sync_dict
 
     try:
-        _mutate_sync(deliverable_id, _after_create)
+        written = _mutate_sync(deliverable_id, _after_create)
     except SyncStateConflict:
         # 极少数并发冲突：已创建的 document_id 未能落库，记录告警（不含密钥/正文）。
         _logger.warning(
             '知识库同步：成果 %s 创建成功但状态写入冲突，document_id=%s 未能记录，需人工核对',
             deliverable_id, document_id)
         return None
-    return result_status
+    if written is None:
+        return None
+    final_status = final.get('status') or result_status
+    if final_status == SYNC_STATUS_SYNCED:
+        try:
+            _mark_superseded_documents(report_id, deliverable_id)
+        except Exception as error:
+            _logger.warning('知识库同步：成果 %s 同步成功但替换旧文档标记异常（%s）',
+                            deliverable_id, type(error).__name__)
+    return final_status
+
+
+def _remove_document(deliverable_id, client=None):
+    """处理 待移除：CAS 认领 移除中 → DELETE 派生文档 → 已移除/移除失败。
+
+    仅在 sync 开关开启时由 worker 调用；不自动重试移除失败（管理员手动重试）。
+    404 按已不存在处理为已移除；401/403/5xx/超时记移除失败，错误脱敏截断。
+    """
+    from web.extensions import db
+    from web.report_models import ReportDeliverable
+
+    db.session.expire_all()
+    row = db.session.get(ReportDeliverable, deliverable_id)
+    if row is None:
+        return None
+    sync = _parse_log(row.generation_log).get('dify_sync')
+    if not isinstance(sync, dict) or sync.get('status') != SYNC_STATUS_REMOVE_PENDING:
+        return None
+    document_id = sync.get('document_id')
+    if not document_id:
+        # 数据异常：待移除却无文档标识，没有可删对象；按已移除收口避免卡死。
+        now = _utc_now()
+
+        def _no_doc(sync_dict, current_row):
+            if sync_dict.get('status') != SYNC_STATUS_REMOVE_PENDING:
+                return None
+            sync_dict.update({
+                'status': SYNC_STATUS_REMOVED,
+                'removed_at': now,
+                'remove_note': 'NO_DOCUMENT_ID',
+                'updated_at': now,
+                'remove_error_code': None,
+                'last_error': None,
+            })
+            return sync_dict
+
+        try:
+            return SYNC_STATUS_REMOVED if _mutate_sync(deliverable_id, _no_doc) is not None else None
+        except SyncStateConflict:
+            return None
+
+    now = _utc_now()
+
+    def _claim_remove(sync_dict, current_row):
+        if sync_dict.get('status') != SYNC_STATUS_REMOVE_PENDING:
+            return None
+        sync_dict.update({
+            'status': SYNC_STATUS_REMOVING,
+            'remove_attempts': int(sync_dict.get('remove_attempts') or 0) + 1,
+            'remove_started_at': now,
+            'removed_at': None,
+            'updated_at': now,
+            'remove_error_code': None,
+            'last_error': None,
+            'remove_retryable': None,
+            'remove_failed_at': None,
+            'next_retry_at': None,
+        })
+        return sync_dict
+
+    try:
+        claimed = _mutate_sync(deliverable_id, _claim_remove)
+    except SyncStateConflict:
+        return None
+    if claimed is None:
+        return None
+
+    api_key = _env_value(ENV_API_KEY)
+    dataset_id = _env_value(ENV_DATASET_ID)
+    if client is None:
+        try:
+            if not dataset_id:
+                raise SyncConfigError('知识库同步服务配置不完整（缺少：%s）' % ENV_DATASET_ID)
+            client = build_client_from_env()
+        except SyncConfigError as error:
+            return _record_remove_failure(
+                deliverable_id, 'CONFIG_INCOMPLETE', str(error), api_key=api_key)
+    if not dataset_id:
+        dataset_id = getattr(client, '_dataset_id', None) or getattr(client, 'dataset_id', '')
+
+    try:
+        result = client.delete_document(dataset_id, document_id)
+    except DifyKnowledgeError as error:
+        return _record_remove_failure(
+            deliverable_id,
+            error.code or 'DIFY_REMOVE_FAILED',
+            '移除知识库派生文档失败：%s' % error.message,
+            api_key=api_key,
+            retryable=bool(getattr(error, 'retryable', True)),
+            http_status=getattr(error, 'http_status', None),
+        )
+    except Exception as error:
+        return _record_remove_failure(
+            deliverable_id, 'DIFY_REMOVE_FAILED',
+            '移除知识库派生文档时发生异常（%s）' % type(error).__name__,
+            api_key=api_key, retryable=True)
+
+    already_absent = bool(isinstance(result, dict) and result.get('already_absent'))
+    done_at = _utc_now()
+
+    def _done_remove(sync_dict, current_row):
+        if sync_dict.get('status') != SYNC_STATUS_REMOVING:
+            return None
+        sync_dict.update({
+            'status': SYNC_STATUS_REMOVED,
+            'removed_at': done_at,
+            'updated_at': done_at,
+            'remove_error_code': None,
+            'last_error': None,
+            'remove_retryable': None,
+            'remove_failed_at': None,
+            'next_retry_at': None,
+            'remove_result': 'not_found_treated_as_removed' if already_absent else 'deleted',
+        })
+        return sync_dict
+
+    try:
+        written = _mutate_sync(deliverable_id, _done_remove)
+    except SyncStateConflict:
+        return None
+    return SYNC_STATUS_REMOVED if written is not None else None
+
+
+def _record_remove_failure(deliverable_id, error_code, message, *, api_key=None,
+                           retryable=True, http_status=None):
+    """记录移除失败（保留 document_id/batch/remove_attempts）；返回 移除失败 或 None。"""
+    safe_message = sanitize_error(message, api_key)
+    now = _utc_now()
+
+    def _fail(sync_dict, current_row):
+        if sync_dict.get('status') != SYNC_STATUS_REMOVING:
+            return None
+        sync_dict.update({
+            'status': SYNC_STATUS_REMOVE_FAILED,
+            'remove_error_code': error_code,
+            'last_error': safe_message,
+            'remove_retryable': bool(retryable),
+            'remove_failed_at': now,
+            'updated_at': now,
+            'next_retry_at': None,
+        })
+        if http_status is not None:
+            sync_dict['remove_http_status'] = http_status
+        return sync_dict
+
+    try:
+        return SYNC_STATUS_REMOVE_FAILED if _mutate_sync(deliverable_id, _fail) is not None else None
+    except SyncStateConflict:
+        _logger.warning('知识库同步：成果 %s 移除失败状态写入冲突', deliverable_id)
+        return None
+
+
+def retry_deliverable_removal(report_id, deliverable_id, requested_by=None):
+    """管理员重试移除：仅对已有 document_id 且状态 待移除/移除失败 的成果重置待移除。
+
+    返回 ``(deliverable, queued)``：
+    - 开关未开启：ReportError 503；不存在/不属于该报告 404；
+    - 无 document_id 或状态不是 待移除/移除失败：409（不允许对有效已同步成果随意移除）；
+    - 移除失败 → 待移除（queued=True, 202）；待移除 → no-op（queued=False, 200）；
+    - 仅改 generation_log.dify_sync，不调用 Dify、不删业务数据、不返回密钥。
+    """
+    from web.extensions import db
+    from web.report_models import ReportDeliverable
+    from web.services.deliverable_service import _deliverable_or_error
+    from web.services.report_service import ReportError
+
+    if not is_sync_enabled():
+        raise ReportError('知识库同步功能未开启', 503)
+    deliverable = _deliverable_or_error(report_id, deliverable_id)
+    outcome = {}
+
+    def _retry_remove(sync_dict, row):
+        outcome.clear()
+        now = _utc_now()
+        status = sync_dict.get('status')
+        if not sync_dict.get('document_id'):
+            outcome.update(action='no_document',
+                           message='该成果没有知识库派生文档标识，不能重试移除')
+            return None
+        if status == SYNC_STATUS_REMOVE_PENDING:
+            outcome.update(action='already', queued=False)
+            return None
+        if status != SYNC_STATUS_REMOVE_FAILED:
+            outcome.update(action='bad_state', queued=False,
+                           message='仅“移除失败”或“待移除”的知识库派生文档可重试移除，当前状态：%s'
+                                   % (status or '未知'))
+            return None
+        sync_dict.update({
+            'status': SYNC_STATUS_REMOVE_PENDING,
+            'remove_error_code': None,
+            'last_error': None,
+            'remove_retryable': None,
+            'remove_failed_at': None,
+            'remove_http_status': None,
+            'next_retry_at': None,
+            'updated_at': now,
+            'removal_retry_requested_at': now,
+            'removal_retry_requested_by': requested_by,
+        })
+        outcome.update(action='queued', queued=True)
+        return sync_dict
+
+    try:
+        _mutate_sync(deliverable_id, _retry_remove)
+    except SyncStateConflict:
+        raise ReportError('移除状态更新冲突，请稍后重试', 409)
+    db.session.expire_all()
+    deliverable = db.session.get(ReportDeliverable, deliverable_id)
+    if outcome.get('action') in ('no_document', 'bad_state'):
+        raise ReportError(outcome.get('message') or '不能重试移除该知识库派生文档', 409)
+    return deliverable, bool(outcome.get('queued'))
 
 
 def _process_one(deliverable_id, client=None):
@@ -916,6 +1353,9 @@ def _process_one(deliverable_id, client=None):
         if not isinstance(sync, dict):
             return None
         status = sync.get('status')
+        if status == SYNC_STATUS_REMOVE_PENDING:
+            # 移除派生文档与成果当前业务状态无关（已废止/被替代的旧成果均需移除）。
+            return _remove_document(deliverable_id, client=client)
         if status not in (SYNC_STATUS_PENDING, SYNC_STATUS_INDEXING):
             return None
         if deliverable.deliverable_status != DELIVERABLE_ARCHIVED:
@@ -938,11 +1378,13 @@ def _process_one(deliverable_id, client=None):
 
 
 def recover_stale_syncs():
-    """把遗留的“同步中”恢复为“待同步”（worker 启动时调用）；返回恢复条数。
+    """把遗留的“同步中”恢复为“待同步”、“移除中”恢复为“待移除”
+    （worker 启动时调用）；返回恢复条数。
 
     说明：若进程在 create-by-text 已发出后、document_id 落库前崩溃，恢复后重试
     可能重复创建（Dify 无幂等键，Phase 1 不按名查重/不删除）。这是单实例 worker
     约定下的已知残余风险，生产环境应避免 worker 在同步中被强杀。
+    “已移除/已取消/移除失败”不会被恢复为可重试状态。
     """
     from web.extensions import db
     from web.report_models import ReportDeliverable
@@ -955,16 +1397,23 @@ def recover_stale_syncs():
         try:
             log = _parse_log(row.generation_log)
             sync = log.get('dify_sync')
-            if not isinstance(sync, dict) or sync.get('status') != SYNC_STATUS_SYNCING:
+            if not isinstance(sync, dict):
+                continue
+            current_status = sync.get('status')
+            if current_status == SYNC_STATUS_SYNCING:
+                target_status = SYNC_STATUS_PENDING
+            elif current_status == SYNC_STATUS_REMOVING:
+                target_status = SYNC_STATUS_REMOVE_PENDING
+            else:
                 continue
 
-            def _recover(sync_dict, current_row):
-                if sync_dict.get('status') != SYNC_STATUS_SYNCING:
+            def _recover(sync_dict, current_row, _from=current_status, _to=target_status):
+                if sync_dict.get('status') != _from:
                     return None
                 sync_dict.update({
-                    'status': SYNC_STATUS_PENDING,
+                    'status': _to,
                     'recovered_at': now,
-                    'recovered_from': SYNC_STATUS_SYNCING,
+                    'recovered_from': _from,
                     'recovery_count': int(sync_dict.get('recovery_count') or 0) + 1,
                     'updated_at': now,
                 })
@@ -983,11 +1432,13 @@ def recover_stale_syncs():
 
 
 def process_pending_syncs(limit=None, client=None):
-    """串行处理一批待同步/索引中的成果；返回本轮处理过的成果 id 列表。
+    """串行处理一批待移除/待同步/索引中的成果；返回本轮处理过的成果 id 列表。
 
     - 开关未开启：直接返回 []（不读取、不改写、不触达 Dify）；
     - 逐条串行，单条异常不影响其余；client 可注入（假客户端测试）；
-    - 只处理 待同步/索引中；同步中 由在途请求持有，遗留由 recover_stale_syncs 恢复。
+    - 先处理 待移除（DELETE 派生文档），再处理 待同步/索引中（create/轮询）；
+    - 同步中/移除中 由在途请求持有，遗留由 recover_stale_syncs 恢复；
+      移除失败不自动重试，由管理员手动重试。
     """
     from web.extensions import db
     from web.report_models import ReportDeliverable
@@ -996,12 +1447,17 @@ def process_pending_syncs(limit=None, client=None):
         return []
     db.session.expire_all()
     rows = ReportDeliverable.query.order_by(ReportDeliverable.id.asc()).all()
-    candidates = []
+    removal_candidates = []
+    sync_candidates = []
     for row in rows:
         sync = _parse_log(row.generation_log).get('dify_sync')
-        if isinstance(sync, dict) and sync.get('status') in (
-                SYNC_STATUS_PENDING, SYNC_STATUS_INDEXING):
-            candidates.append(row.id)
+        if not isinstance(sync, dict):
+            continue
+        if sync.get('status') == SYNC_STATUS_REMOVE_PENDING:
+            removal_candidates.append(row.id)
+        elif sync.get('status') in (SYNC_STATUS_PENDING, SYNC_STATUS_INDEXING):
+            sync_candidates.append(row.id)
+    candidates = removal_candidates + sync_candidates
     if limit is not None:
         try:
             candidates = candidates[:max(0, int(limit))]
@@ -1015,3 +1471,121 @@ def process_pending_syncs(limit=None, client=None):
         if status is not None:
             processed.append(deliverable_id)
     return processed
+
+
+# ---- Phase 2：历史回填（仅入队，不直接调用 Dify，不删任何数据） ----
+
+def _backfill_decision(row):
+    """判断单条成果回填动作，返回 ``(action, reason)``；action 为 'queue' / 'skip'。"""
+    status = row.deliverable_status
+    if status != DELIVERABLE_ARCHIVED:
+        return ('skip', 'voided' if status == '已废止' else 'not_archived')
+    sync = _parse_log(row.generation_log).get('dify_sync')
+    if not isinstance(sync, dict) or not sync.get('status'):
+        if _select_primary_source(row) is None:
+            return ('skip', 'missing_source')
+        return ('queue', 'no_record')
+    sync_status = sync.get('status')
+    if sync_status == SYNC_STATUS_SYNCED:
+        return ('skip', 'already_synced')
+    if sync_status in (SYNC_STATUS_PENDING, SYNC_STATUS_SYNCING, SYNC_STATUS_INDEXING):
+        return ('skip', 'in_progress')
+    if sync_status in (SYNC_STATUS_REMOVE_PENDING, SYNC_STATUS_REMOVING,
+                       SYNC_STATUS_REMOVED, SYNC_STATUS_REMOVE_FAILED,
+                       SYNC_STATUS_CANCELLED):
+        return ('skip', 'removal_or_cancelled')
+    if sync_status == SYNC_STATUS_FAILED:
+        if sync.get('error_code') in SOURCE_MISMATCH_CODES:
+            return ('skip', 'source_mismatch')
+        if sync.get('document_id'):
+            if not sync.get('batch'):
+                return ('skip', 'unpollable')
+            return ('queue', 'failed_document_repoll')
+        if not sync.get('retryable'):
+            return ('skip', 'not_retryable')
+        if _select_primary_source(row) is None:
+            return ('skip', 'missing_source')
+        return ('queue', 'failed_retry')
+    return ('skip', 'unknown_status')
+
+
+def backfill_queue(apply=False, project_id=None, report_id=None, requested_by=None):
+    """历史已归档成果回填入队（管理员显式操作）。
+
+    - 默认 dry-run：只扫描，不写库、不调用 Dify、不需要同步开关/配置；
+    - apply=True：须 ``DIFY_DELIVERABLE_SYNC_ENABLED=1`` 且配置完整（不受 auto
+      开关限制），逐条调用 ``queue_deliverable_sync`` 入队（不直接触达 Dify）；
+    - 只入队 ``deliverable_status='已归档'`` 且尚无同步记录、或无 document_id 的
+      可重试失败、或有 document_id+batch 的失败续查；跳过已同步、进行中、
+      已废止、已移除/待移除/移除失败、已取消、源文件不一致/不可重试/缺源文件；
+    - 不创建 AiTask、不改成果/报告状态、不删除任何数据；可重复执行（幂等）。
+
+    返回摘要：scanned / queued / would_queue / skipped / queued_ids / items。
+    """
+    from web.extensions import db
+    from web.report_models import ReportDeliverable
+    from web.services.report_service import ReportError
+
+    if apply:
+        if not is_sync_enabled():
+            raise SyncConfigError(
+                '知识库同步功能未开启（%s 必须为 1），拒绝回填入队' % ENV_SYNC_ENABLED)
+        build_client_from_env()
+    query = ReportDeliverable.query
+    if project_id is not None:
+        query = query.filter(ReportDeliverable.project_id == int(project_id))
+    if report_id is not None:
+        query = query.filter(ReportDeliverable.report_id == int(report_id))
+    db.session.expire_all()
+    rows = query.order_by(ReportDeliverable.id.asc()).all()
+    items = []
+    queued_ids = []
+    would_queue = 0
+    skipped = 0
+    for row in rows:
+        action, reason = _backfill_decision(row)
+        item = {
+            'deliverable_id': row.id,
+            'report_id': row.report_id,
+            'project_id': row.project_id,
+            'deliverable_status': row.deliverable_status,
+            'action': action,
+            'reason': reason,
+        }
+        if action == 'queue':
+            would_queue += 1
+        else:
+            skipped += 1
+        items.append(item)
+    if apply:
+        for item in items:
+            if item['action'] != 'queue':
+                continue
+            try:
+                _deliverable, queued = queue_deliverable_sync(
+                    item['report_id'], item['deliverable_id'],
+                    requested_by=requested_by)
+            except ReportError as error:
+                item['action'] = 'failed'
+                item['reason'] = 'queue_rejected'
+                item['message'] = sanitize_error(str(error))
+                skipped += 1
+                would_queue = max(0, would_queue - 1)
+                continue
+            if queued:
+                item['queued'] = True
+                queued_ids.append(item['deliverable_id'])
+            else:
+                item['queued'] = False
+                item['reason'] = 'already_queued_or_noop'
+                skipped += 1
+                would_queue = max(0, would_queue - 1)
+    return {
+        'apply': bool(apply),
+        'scanned': len(items),
+        'queued': len(queued_ids) if apply else 0,
+        'would_queue': would_queue,
+        'skipped': skipped,
+        'queued_ids': queued_ids,
+        'items': items,
+    }

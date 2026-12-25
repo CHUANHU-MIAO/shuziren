@@ -1,11 +1,13 @@
 """C13：Dify 1.21 知识库（Knowledge API）最小客户端。
 
-仅提供 Phase 1 需要的两个动作（依据已核验的 Dify 1.21.0 契约）：
+提供正式成果同步/生命周期需要的动作（依据已核验的 Dify 1.21.0 契约）：
 - POST {api}/datasets/{dataset_id}/document/create-by-text  —— 按文本创建文档；
-- GET  {api}/datasets/{dataset_id}/documents/{batch}/indexing-status —— 查询索引状态。
+- GET  {api}/datasets/{dataset_id}/documents/{batch}/indexing-status —— 查询索引状态；
+- DELETE {api}/datasets/{dataset_id}/documents/{document_id} —— 移除派生的知识库文档
+  （Phase 2：仅移除 Dify 派生检索副本，不触达业务数据库/成果文件）。
 
 边界与约束：
-- 不提供删除/更新文档能力（Phase 1 明确不做）；
+- 不提供更新文档能力（新版本以“新成果文档 + 移除旧派生文档”处理）；
 - DIFY_BASE_URL 可能已含 /v1（服务端现有值即以 /v1 结尾），也可不含；
   统一规范化为 ``<base>/v1`` 后再拼接 ``/datasets/...``，不写死任何地址；
 - API Key 只保存在实例私有属性中，绝不进入异常文本、日志或 __repr__；
@@ -186,3 +188,71 @@ class DifyKnowledgeClient:
                 'error': item.get('error'),
             })
         return items
+
+    def delete_document(self, dataset_id, document_id):
+        """移除 Dify 派生知识库文档（DELETE）。
+
+        返回 ``{'removed': True, 'already_absent': bool}``：
+        - 204/2xx：已移除，``already_absent=False``；
+        - 404：文档不存在（已移除），仍视为成功，``already_absent=True``；
+        - 401/403：鉴权/权限不足失败（``DIFY_REMOVE_AUTH_FAILED``）；
+        - 其它 4xx/5xx/网络超时：失败（``DIFY_REMOVE_REJECTED`` /
+          ``DIFY_REMOVE_FAILED`` / ``DIFY_REMOVE_NETWORK_ERROR``），可人工重试。
+
+        异常只含固定短句、HTTP 状态与异常类名，不含 Key/响应体。
+        """
+        if dataset_id in (None, '') or document_id in (None, ''):
+            raise DifyKnowledgeError(
+                '缺少知识库数据集或文档标识，无法移除知识库文档',
+                code='DIFY_RESPONSE_INVALID', retryable=False)
+        dataset_part = urllib.parse.quote(str(dataset_id), safe='')
+        document_part = urllib.parse.quote(str(document_id), safe='')
+        url = '%s/datasets/%s/documents/%s' % (
+            self._base_url, dataset_part, document_part)
+        headers = {
+            'Authorization': 'Bearer ' + self._api_key,
+            'Content-Type': 'application/json',
+        }
+        request = urllib.request.Request(url, data=None, headers=headers, method='DELETE')
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                status = getattr(response, 'status', None) or response.getcode()
+                try:
+                    response.read()
+                except Exception:
+                    pass
+            if status == 204 or (status is not None and 200 <= int(status) < 300):
+                return {'removed': True, 'already_absent': False}
+            raise DifyKnowledgeError(
+                'Dify 移除知识库文档返回异常状态（HTTP %s）' % status,
+                code='DIFY_REMOVE_FAILED', http_status=status, retryable=True)
+        except urllib.error.HTTPError as error:
+            http_status = error.code
+            try:
+                error.read()
+            except Exception:
+                pass
+            if http_status == 404:
+                # 文档已不存在：按已移除处理（幂等），不视为失败。
+                return {'removed': True, 'already_absent': True}
+            if http_status in (401, 403):
+                raise DifyKnowledgeError(
+                    'Dify 拒绝移除知识库文档（HTTP %s），请检查数据集密钥权限' % http_status,
+                    code='DIFY_REMOVE_AUTH_FAILED', http_status=http_status,
+                    retryable=True) from None
+            if 400 <= http_status < 500:
+                raise DifyKnowledgeError(
+                    'Dify 拒绝了知识库文档移除请求（HTTP %s）' % http_status,
+                    code='DIFY_REMOVE_REJECTED', http_status=http_status,
+                    retryable=True) from None
+            raise DifyKnowledgeError(
+                'Dify 知识库文档移除请求失败（HTTP %s）' % http_status,
+                code='DIFY_REMOVE_FAILED', http_status=http_status,
+                retryable=True) from None
+        except DifyKnowledgeError:
+            raise
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError,
+                ValueError) as error:
+            raise DifyKnowledgeError(
+                'Dify 知识库文档移除请求网络异常（%s）' % type(error).__name__,
+                code='DIFY_REMOVE_NETWORK_ERROR', retryable=True) from None
