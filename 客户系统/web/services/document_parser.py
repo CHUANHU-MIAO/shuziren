@@ -8,6 +8,7 @@ import csv
 import io
 import os
 import re
+import shutil
 from pathlib import Path
 
 
@@ -325,11 +326,23 @@ def _parse_image(path):
     return _make_result('image', needs_ocr=True, text='', chunks=[], structured={'ocr_engine': 'unavailable'})
 
 
-def _parse_dxf(path):
-    """DXF 图纸文本抽取（无第三方 CAD 依赖的轻量解析）。
+# DXF 中组码 0 的非实体/容器关键字（子实体 VERTEX/SEQEND/ATTRIB 等不单独计数）。
+_DXF_NON_ENTITY_TYPES = frozenset({
+    'SECTION', 'ENDSEC', 'EOF',
+    'BLOCK', 'ENDBLK', 'VERTEX', 'SEQEND', 'ATTRIB', 'ATTDEF',
+    'TABLE', 'ENDTAB', 'CLASS', 'ENDCLASS',
+    'DICTIONARY', 'DICTIONARYVAR', 'LAYOUT', 'PLACEHOLDER',
+    'XRECORD', 'ACDBDICTIONARYWDFLT', 'ACDBPLACEHOLDER',
+})
 
-    读取 ASCII DXF 的组码/值对，抽取文本类组码（1 / 3：TEXT / MTEXT 等文字内容）。
-    仅用于图纸文字标注 / 说明索引入口，不做几何图形 / 工程量识别。
+
+def _parse_dxf(path):
+    """DXF 图纸文本抽取与实体类型计数（无第三方 CAD 依赖的轻量解析）。
+
+    读取 ASCII DXF 的组码/值对：
+    - 抽取文本类组码（1 / 3：TEXT / MTEXT 等文字内容）用于文字标注 / 说明索引；
+    - 统计组码 0 的实体类型出现次数写入 ``geometry_summary``（仅类型计数，
+      不计算长度 / 面积 / 工程量，也不做几何量测）。
     """
     try:
         raw = path.read_text(encoding='utf-8-sig')
@@ -337,12 +350,37 @@ def _parse_dxf(path):
         raw = path.read_text(encoding='gb18030', errors='replace')
     lines = raw.splitlines()
     chunks = []
+    geometry_summary = {}
     index = 0
     seen = set()
+    section = None
+    expect_section_name = False
+    ended = False
     while index + 1 < len(lines):
         code = lines[index].strip()
         value = lines[index + 1].rstrip('\r')
         index += 2
+        if expect_section_name:
+            expect_section_name = False
+            if code == '2':
+                section = value.strip().upper()
+                continue
+        if code == '0':
+            entity_type = value.strip().upper()
+            if entity_type == 'SECTION':
+                expect_section_name = True
+            elif entity_type == 'ENDSEC':
+                section = None
+            elif entity_type == 'EOF':
+                ended = True
+            elif (
+                entity_type
+                and not ended
+                and entity_type not in _DXF_NON_ENTITY_TYPES
+                and section in (None, 'ENTITIES', 'BLOCKS')
+            ):
+                geometry_summary[entity_type] = geometry_summary.get(entity_type, 0) + 1
+            continue
         if code in ('1', '3') and value.strip():
             text = value.strip()
             key = (code, text)
@@ -353,7 +391,11 @@ def _parse_dxf(path):
     text = '\n'.join(chunk['text'] for chunk in chunks)
     return _make_result(
         'dxf', text=text, chunks=chunks,
-        structured={'text_entities': len(chunks), 'format': 'dxf'})
+        structured={
+            'text_entities': len(chunks), 'format': 'dxf',
+            'geometry_summary': geometry_summary,
+            'entity_count': sum(geometry_summary.values()),
+        })
 
 
 def parse_file(path, original_filename=None):
@@ -379,6 +421,37 @@ def parse_file(path, original_filename=None):
     if ext == '.dxf':
         return _parse_dxf(path)
     if ext == '.dwg':
-        # 不静默当作已解析：DWG 为二进制格式，需先转换；由解析任务记录失败原因。
-        raise DocumentParseError('DWG 为二进制图纸格式，当前不能直接解析；请转换为 PDF / 图片 / DXF 后上传，或先用 CAD 工具导出 PDF。')
+        # DWG 为二进制格式，先尝试可选的 DWG -> DXF 转换；没有工具或转换失败时明确报错。
+        from . import cad_converter
+
+        converted_path = None
+        try:
+            try:
+                converted_path = cad_converter.convert_dwg_to_dxf(path)
+            except cad_converter.DwgConversionError as error:
+                raise DocumentParseError(
+                    'DWG 为二进制图纸格式，转换失败：%s；请安装并配置 DWG 转换工具'
+                    '（环境变量 DWG_CONVERTER_CMD，或安装 dwg2dxf / ODAFileConverter），'
+                    '或先转换为 PDF / 图片 / DXF 后上传，或先用 CAD 工具导出 PDF。' % error
+                ) from error
+            if converted_path is None:
+                raise DocumentParseError(
+                    'DWG 为二进制图纸格式，当前不能直接解析；请安装并配置 DWG 转换工具'
+                    '（环境变量 DWG_CONVERTER_CMD，或安装 dwg2dxf / ODAFileConverter）后重试，'
+                    '或先转换为 PDF / 图片 / DXF 后上传，或先用 CAD 工具导出 PDF。'
+                )
+            result = _parse_dxf(Path(converted_path))
+            structured = dict(result.get('structured') or {})
+            structured['converted_from'] = 'dwg'
+            result['structured'] = structured
+            return result
+        finally:
+            # 只清理 cad_converter 自己创建（固定前缀）的临时目录，不删除调用方/测试传入的文件。
+            if converted_path is not None:
+                try:
+                    parent = Path(converted_path).resolve().parent
+                    if parent.name.startswith(cad_converter.TEMP_DIR_PREFIX):
+                        shutil.rmtree(parent, ignore_errors=True)
+                except OSError:
+                    pass
     raise DocumentParseError(f'暂不支持的文件类型：{ext or "无扩展名"}')

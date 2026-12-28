@@ -630,5 +630,56 @@ class AssistantN1Test(unittest.TestCase):
         self.assertTrue(any(s['type'] == 'file' and '合成修改意见.txt' in s['label'] for s in data['message']['meta']['sources']))
 
 
+    def test_13_freeform_rewrite_via_workflow(self):
+        self._login('engineer')
+        from unittest.mock import patch
+        old_base = self.app.config.get('DIFY_BASE_URL')
+        old_keys = self.app.config.get('DIFY_WORKFLOW_API_KEYS')
+        try:
+            # 未配置 wf-13 专用 Key：明确提示尚未配置，不生成变更集
+            self.app.config['DIFY_WORKFLOW_API_KEYS'] = ''
+            resp = self._send('把第1.2章压缩到 100 字以内', report_id=self.report_a)
+            self.assertEqual(resp.status_code, 200)
+            data = resp.get_json()['data']
+            self.assertIsNone(data['change_set'])
+            self.assertEqual(data['message']['kind'], 'text')
+            self.assertIn('wf-13', data['message']['content'])
+
+            # 配置 wf-13（用假 Dify 运行结果）→ 生成待确认变更集，仍不直接写正文
+            self.app.config['DIFY_BASE_URL'] = 'http://dify.invalid/v1'
+            self.app.config['DIFY_WORKFLOW_API_KEYS'] = json.dumps({'wf-13-assistant-rewrite': 'app-fake-test-key'})
+            fake_result = {'status': 'succeeded', 'outputs': {'rewritten_content': '压缩后的合成新正文。'}}
+            with patch('web.services.dify_client.DifyClient.run_workflow', return_value=fake_result) as mocked:
+                resp = self._send('把第1.2章压缩到 100 字以内', report_id=self.report_a)
+            self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
+            cs = resp.get_json()['data']['change_set']
+            self.assertIsNotNone(cs)
+            self.assertEqual(cs['kind'], 'section_modify')
+            self.assertEqual(cs['status'], '待确认')
+            self.assertEqual(cs['items'][0]['new_content'], '压缩后的合成新正文。')
+            self.assertEqual(cs['payload'].get('mode'), 'llm_rewrite')
+            args = mocked.call_args
+            inputs = args[0][0]
+            self.assertIn('压缩到 100 字以内', inputs['instruction'])
+            self.assertIn('section_title', inputs)
+            self.assertIn('current_content', inputs)
+            from web.extensions import db
+            from web.report_models import ReportSection, ReportSectionVersion
+            from web.assistant_models import AssistantChangeSet
+            with self.app.app_context():
+                sec = db.session.get(ReportSection, self.section_a)
+                cur = ReportSectionVersion.query.get(sec.current_version_id)
+                self.assertNotIn('压缩后的合成新正文', cur.content)
+                self.assertEqual(db.session.get(AssistantChangeSet, cs['id']).status, '待确认')
+            # 放弃方案，不写正文
+            self.assertEqual(self.client.post('/api/ai/assistant/change-sets/%d/discard' % cs['id']).status_code, 200)
+        finally:
+            if old_base is None:
+                self.app.config.pop('DIFY_BASE_URL', None)
+            else:
+                self.app.config['DIFY_BASE_URL'] = old_base
+            self.app.config['DIFY_WORKFLOW_API_KEYS'] = old_keys if old_keys is not None else ''
+
+
 if __name__ == '__main__':
     unittest.main()

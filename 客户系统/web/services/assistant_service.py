@@ -412,6 +412,49 @@ def _parse_replacement(text):
     return None
 
 
+def _opinion_replacement(item):
+    """从一条修改意见中提取明确的“把/将 X 改为 Y”替换指令。
+
+    只接受带“把/将”的明确替换写法；类似“1.2 项目单位概况中的项目单位应改为 XX”
+    这类语义改写返回 None，留给人工处理或后续大模型工作流，不自动生成变更。
+    """
+    text = item or ''
+    stripped = re.sub(r'第\s*\d+(?:\.\d+)*\s*[章节]\s*(?:中的|里的|的)?\s*[，,、:：]?', '', text)
+    # 裸章节号只剥离位于条目开头或“把/将”之后的部分，避免误伤引号内的旧文本
+    stripped = re.sub(
+        r'(?:^|(?<=[把将：:，,；;]))\s*\d+(?:\.\d+)*\s*[章节]\s*(?:中的|里的|的)?\s*[，,、:：]?',
+        '', stripped)
+    stripped = re.sub(r'^\s*\d+(?:\.\d+)*\s*(?:[：:、，,]|\s)\s*', '', stripped)
+    stripped = re.sub(r'(把|将)\s*(?:全文|全部章节|所有章节|每一章|整篇|本章|当前章节|这一章)\s*(?:中的|里的|的)?', r'\1', stripped)
+    match = re.search(
+        r'(?:把|将)\s*(.+?)\s*(?:全部|都)?\s*(?:改成|改为|替换为|替换成|换成|变更为)\s*(.+?)\s*(?:[，。；;！!？?\n]|$)',
+        stripped)
+    if not match:
+        return None
+    old = match.group(1).strip().strip('“”"\'‘’「」『』 ')
+    new = match.group(2).strip().strip('“”"\'‘’「」『』 ')
+    if not old or not new or old == new:
+        return None
+    return old, new
+
+
+def _opinion_codes(item):
+    """提取一条意见提到的章节编号（优先用于确定替换目标）。"""
+    text = item or ''
+    codes = list(_mentioned_codes(text))
+    for match in re.finditer(r'(?<![\d.Vv])(\d+(?:\.\d+)*)\s*[章节]', text):
+        code = match.group(1)
+        if code not in codes:
+            codes.append(code)
+    # “1.2 项目单位概况…”“4 把 …”这类条目开头的裸编号
+    match = re.match(r'^\s*(\d+(?:\.\d+)*)(?![\d.])', text)
+    if match:
+        code = match.group(1)
+        if code not in codes:
+            codes.append(code)
+    return codes
+
+
 def _create_message(conv, project, role, content, kind='text', meta=None, user_id=None):
     msg = AssistantMessage(
         conversation_id=conv.id, project_id=project.id, role=role,
@@ -500,26 +543,37 @@ def _split_opinion_items(text):
     return [it for it in items if it and len(it) >= 4][:30]
 
 
-def _answer_opinions(project, text):
-    """修改意见处理（规则版）：拆解意见、定位建议章节、给出修改建议（不改正文）。"""
+def _answer_opinions(project, text, user=None, report=None, conv=None):
+    """修改意见处理（规则版）：拆解意见、定位建议章节，并对明确替换生成待确认变更集。
+
+    只生成 AssistantChangeSet（待确认），不直接改写章节正文；应用仍走 apply_change_set。
+    返回 (content, sources, change_set)；没有可执行替换时 change_set 为 None，回复与原有建议一致。
+    """
     attachments = Attachment.query.filter_by(project_id=project.id).order_by(
         Attachment.upload_time.desc(), Attachment.id.desc()).all()
     opinions = [a for a in attachments if (a.file_type or '') == 'opinion' or '意见' in (a.filename or '')]
     if not opinions:
         return ('资料区还没有修改意见类资料。请上传文件并把资料类型选为「修改意见」，点“解析资料”后再让我分析。',
-                [_src('file', '资料区：未找到修改意见资料')])
-    report = _resolve_report(project)
+                [_src('file', '资料区：未找到修改意见资料')], None)
+    report = report if report is not None else _resolve_report(project)
     sections = _all_sections(report) if report else []
     lines = []
     sources = []
     total = 0
-    for att in opinions[:5]:
+    all_items = []
+    for pos, att in enumerate(opinions):
         text_body = _read_parsed_text(att)
+        show = pos < 5
         if not text_body:
-            lines.append('- 《%s》尚未解析成功或无可用文本，请先在资料区点“解析资料”。' % att.filename)
-            sources.append(_src('file', '修改意见《%s》（待解析）' % att.filename, att.id))
+            if show:
+                lines.append('- 《%s》尚未解析成功或无可用文本，请先在资料区点“解析资料”。' % att.filename)
+                sources.append(_src('file', '修改意见《%s》（待解析）' % att.filename, att.id))
             continue
         items = _split_opinion_items(text_body)
+        for idx, item in enumerate(items, start=1):
+            all_items.append((att, idx, item))
+        if not show:
+            continue
         total += len(items)
         lines.append('《%s》共拆出 %d 条意见（规则拆分，未经大模型语义改写）：' % (att.filename, len(items)))
         sources.append(_src('file', '修改意见《%s》' % att.filename, att.id))
@@ -542,8 +596,153 @@ def _answer_opinions(project, text):
                 suggest = '未自动匹配到具体章节，建议：由负责人手动指派章节或确认意见适用范围。'
             lines.append('%d. 意见：%s' % (idx, item[:280] + ('…' if len(item) > 280 else '')))
             lines.append('   建议：' + suggest)
+
+    # 对明确替换指令汇总生成一个待确认变更集；同一章节多条替换按意见顺序应用到副本
+    working = {}
+    applied_opinions = []
+    unmatched = []
+    for att, idx, item in all_items:
+        pair = _opinion_replacement(item)
+        if pair is None:
+            continue
+        old, new = pair
+        base_info = {'attachment_id': att.id, 'attachment_name': att.filename,
+                     'item_index': idx, 'item': item, 'old': old, 'new': new}
+        if report is None:
+            unmatched.append(dict(base_info, reason='当前项目还没有报告，无法定位可修改章节'))
+            continue
+        codes = _opinion_codes(item)
+        if codes:
+            targets = _sections_for_codes(report, codes)
+        else:
+            targets = version_service.leaf_sections(report.id)
+        if not targets:
+            reason = ('未找到章节 %s' % '、'.join(codes)) if codes else '报告中没有可修改的叶子章节'
+            unmatched.append(dict(base_info, reason=reason))
+            continue
+        touched = []
+        missing = []
+        no_content = []
+        for sec in targets:
+            if sec.id not in working:
+                cur = ReportSectionVersion.query.get(sec.current_version_id) if sec.current_version_id else None
+                if cur is None or not (cur.content or ''):
+                    no_content.append(sec)
+                    continue
+                working[sec.id] = {'section': sec, 'cur': cur, 'original': cur.content,
+                                   'content': cur.content, 'ops': []}
+            row = working[sec.id]
+            if old not in row['content']:
+                missing.append(sec)
+                continue
+            row['content'] = row['content'].replace(old, new)
+            row['ops'].append({'attachment_id': att.id, 'attachment_name': att.filename,
+                               'item_index': idx, 'item': item, 'old': old, 'new': new})
+            if sec.id not in touched:
+                touched.append(sec.id)
+        if touched:
+            applied_opinions.append(dict(base_info, section_ids=touched,
+                                         section_codes=[(working[sid]['section'].section_code or '') for sid in touched]))
+        else:
+            if no_content and not missing:
+                reason = '目标章节尚无正文版本'
+            else:
+                scope = ('章节 %s' % '、'.join(codes)) if codes else '所有叶子章节'
+                reason = '未在%s找到旧文本“%s”' % (scope, old[:60])
+            unmatched.append(dict(base_info, reason=reason))
+
+    rows = []
+    effective = []
+    if report is not None:
+        changed_ids = set()
+        for sec_id, row in working.items():
+            if not row['ops'] or row['content'] == row['original']:
+                continue
+            added, removed, diff_text = version_service._diff_stats(row['original'], row['content'])
+            rows.append({'section': row['section'], 'cur': row['cur'], 'new_content': row['content'],
+                         'added': added, 'removed': removed, 'diff_text': diff_text, 'ops': row['ops']})
+            changed_ids.add(sec_id)
+        order = {s.id: i for i, s in enumerate(sections)}
+        rows.sort(key=lambda r: order.get(r['section'].id, 0))
+        effective = [op for op in applied_opinions if any(sid in changed_ids for sid in op['section_ids'])]
+
+    if rows:
+        if conv is None:
+            conv = AssistantConversation.query.filter_by(project_id=project.id).first()
+            if conv is None and user is not None:
+                conv = get_or_create_conversation(project.id, user.id)
+        for row in rows:
+            row['reason'] = '；'.join(
+                '《%s》第%d条：%s' % (op['attachment_name'], op['item_index'], op['item'][:160])
+                for op in row['ops'])
+        reason_text = '\n'.join(
+            '《%s》第%d条：%s' % (op['attachment_name'], op['item_index'], op['item'][:200])
+            for op in effective)
+        summary = '按修改意见自动替换：%d 条意见、%d 个章节' % (len(effective), len(rows))
+        attachment_ids = []
+        for op in effective:
+            if op['attachment_id'] not in attachment_ids:
+                attachment_ids.append(op['attachment_id'])
+        payload = {
+            'source': 'opinion',
+            'attachment_ids': attachment_ids,
+            'opinions': [{
+                'attachment_id': op['attachment_id'], 'attachment_name': op['attachment_name'],
+                'item_index': op['item_index'], 'item': op['item'][:500],
+                'old': op['old'], 'new': op['new'],
+                'section_ids': op['section_ids'], 'section_codes': op['section_codes'],
+            } for op in effective],
+            'unmatched_opinions': [{
+                'attachment_id': u['attachment_id'], 'attachment_name': u['attachment_name'],
+                'item_index': u['item_index'], 'item': u['item'][:300], 'reason': u['reason'],
+            } for u in unmatched],
+        }
+        cs = AssistantChangeSet(
+            project_id=project.id, conversation_id=conv.id if conv else None, report_id=report.id,
+            kind='section_modify', status='待确认', reason=reason_text, summary=summary[:300],
+            created_by=getattr(user, 'id', None),
+            payload_json=json.dumps(payload, ensure_ascii=False))
+        db.session.add(cs)
+        db.session.flush()
+        for row in rows:
+            sec, cur = row['section'], row['cur']
+            db.session.add(AssistantChangeItem(
+                change_set_id=cs.id, project_id=project.id, report_id=report.id, section_id=sec.id,
+                section_code=sec.section_code or '', section_title=sec.section_title or '',
+                base_version_id=cur.id, base_version_number=cur.version_number,
+                new_content=row['new_content'], new_content_format=cur.content_format or 'markdown',
+                diff_text=row['diff_text'], added_lines=row['added'], removed_lines=row['removed'],
+                reason=row['reason'], source_kind='opinion', status='待确认'))
+            sources.append(_src('version', '章节《%s %s》当前 V%d' % (
+                sec.section_code or '', sec.section_title or '', cur.version_number), cur.id))
+        db.session.flush()
+        msg_lines = [
+            '我从修改意见中识别到 %d 条可执行替换、涉及 %d 个章节，已生成待确认变更集 #%d（状态：待确认）。' % (
+                len(effective), len(rows), cs.id),
+            '拟修改章节（仅预览，尚未写入）：',
+        ]
+        for row in rows:
+            sec = row['section']
+            msg_lines.append('- %s %s：当前 V%d → 待确认新版本；增 %d 行 / 删 %d 行' % (
+                sec.section_code or '', sec.section_title or '', row['cur'].version_number,
+                row['added'], row['removed']))
+        if unmatched:
+            msg_lines.append('未匹配、未应用的意见：')
+            for u in unmatched:
+                msg_lines.append('- 《%s》第%d条：%s（%s）' % (
+                    u['attachment_name'], u['item_index'], u['item'][:120], u['reason']))
+        msg_lines.append('以下为逐条意见分析与修改建议（未识别为明确“把 X 改为 Y / 将 X 替换为 Y”的意见不会自动应用）：')
+        msg_lines.extend(lines)
+        msg_lines.append('说明：已生成待确认变更集 #%d，尚未改写任何章节正文；请在页面点击「应用」确认后才会写入章节新版本（应用时若章节已被修改，方案会标为过期）。' % cs.id)
+        return '\n'.join(msg_lines), sources, cs
+
+    if unmatched:
+        lines.append('已识别到明确替换指令，但未生成变更集：')
+        for u in unmatched:
+            lines.append('- 《%s》第%d条：%s（%s）' % (
+                u['attachment_name'], u['item_index'], u['item'][:120], u['reason']))
     lines.append('说明：以上为修改建议，尚未改写任何章节正文；如需按明确改法修改，可直接对助手说“把第 X 章的‘旧表述’改成‘新表述’”，生成待确认变更集。')
-    return '\n'.join(lines), sources
+    return '\n'.join(lines), sources, None
 
 
 def _handle_generate(conv, project, user, text, report, section_id=None):
@@ -619,6 +818,22 @@ def _handle_generate(conv, project, user, text, report, section_id=None):
     return {'message': msg, 'change_set': None, 'tasks': tasks}
 
 
+def _rewrite_workflow_available():
+    """自由改写工作流是否已显式配置：要求 DIFY_WORKFLOW_API_KEYS 映射中有该工作流专用 Key
+    （避免误用通用 DIFY_API_KEY 调错工作流）。"""
+    try:
+        cfg = current_app.config
+        code = (cfg.get('ASSISTANT_REWRITE_WORKFLOW_CODE') or 'wf-13-assistant-rewrite').strip()
+        raw = cfg.get('DIFY_WORKFLOW_API_KEYS')
+        mapping = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(mapping, dict) or not str(mapping.get(code) or '').strip():
+            return False
+        from web.services import llm_rewriter
+        return llm_rewriter.is_configured(cfg)
+    except Exception:
+        return False
+
+
 def _handle_modify(conv, project, user, text, report, section_id=None):
     if report is None:
         return {'content': '当前项目还没有报告。请先创建报告后再让我修改章节。', 'kind': 'text', 'meta': {}}
@@ -629,9 +844,7 @@ def _handle_modify(conv, project, user, text, report, section_id=None):
     pair = _parse_replacement(stripped)
     codes = _mentioned_codes(text)
     full = any(k in text for k in ('全文', '全部', '所有章节', '每一章', '整篇'))
-    if pair is None:
-        return {'content': '我目前能执行明确的替换式修改：例如“把第 4 章的‘旧表述’改成‘新表述’”，或“把（选中的章节/全文）的 X 改成 Y”。\n请写明要替换的旧内容与新内容；涉及自由改写 / 压缩扩写的许愿会由后续的 AI 规划工作流处理（尚未接入）。', 'kind': 'text', 'meta': {}}
-    old, new = pair
+    targets = []
     if full:
         targets = version_service.leaf_sections(report.id)
     elif codes:
@@ -639,9 +852,72 @@ def _handle_modify(conv, project, user, text, report, section_id=None):
     elif section_id:
         sec = ReportSection.query.get(section_id)
         targets = _sections_for_codes(report, [sec.section_code]) if sec and sec.report_id == report.id else []
-    else:
-        return {'content': '请指明要改哪一章（例如“把第 4 章的 X 改成 Y”），或在左侧选中章节后再说。', 'kind': 'text', 'meta': {}}
+
+    # 自由改写：没有明确“把 X 改成 Y”时，若配置了 AI 改写工作流（wf-13）则调用 LLM 生成待确认方案。
+    if pair is None:
+        from web.services import llm_rewriter
+        if _rewrite_workflow_available():
+            if not targets:
+                return {'content': '请指明要改写的章节（例如“把第 4 章压缩到 800 字以内”），或在左侧选中章节后再说。', 'kind': 'text', 'meta': {}}
+            rows = []
+            rewrite_errors = []
+            no_content = []
+            for sec in targets:
+                cur = ReportSectionVersion.query.get(sec.current_version_id) if sec.current_version_id else None
+                if cur is None or not (cur.content or ''):
+                    no_content.append(sec.section_title or sec.section_code)
+                    continue
+                try:
+                    new_content = llm_rewriter.rewrite_section(
+                        text, sec.section_code or '', sec.section_title or '', cur.content or '',
+                        project_context={'project_name': project.name,
+                                         'report_name': report.report_name if report else ''})
+                except llm_rewriter.RewriteError as exc:
+                    rewrite_errors.append('%s：%s' % (sec.section_title or sec.section_code or sec.id, exc))
+                    continue
+                if not new_content or new_content.strip() == (cur.content or '').strip():
+                    continue
+                added, removed, diff_text = version_service._diff_stats(cur.content or '', new_content)
+                rows.append({'section': sec, 'cur': cur, 'new_content': new_content,
+                             'added': added, 'removed': removed, 'diff_text': diff_text})
+            if not rows:
+                detail = '；'.join(rewrite_errors[:5]) or (('无正文版本：' + '、'.join(no_content[:5])) if no_content else '模型未产生有效改动')
+                return {'content': 'AI 自由改写未生成可应用的修改方案：%s' % detail, 'kind': 'error', 'meta': {}}
+            summary = 'AI 按指令改写：%s' % text[:80]
+            cs = AssistantChangeSet(
+                project_id=project.id, conversation_id=conv.id, report_id=report.id,
+                kind='section_modify', status='待确认', reason=text, summary=summary[:300],
+                created_by=user.id,
+                payload_json=json.dumps({'mode': 'llm_rewrite', 'instruction': text}, ensure_ascii=False))
+            db.session.add(cs)
+            db.session.flush()
+            for row in rows:
+                sec, cur = row['section'], row['cur']
+                db.session.add(AssistantChangeItem(
+                    change_set_id=cs.id, project_id=project.id, report_id=report.id, section_id=sec.id,
+                    section_code=sec.section_code or '', section_title=sec.section_title or '',
+                    base_version_id=cur.id, base_version_number=cur.version_number,
+                    new_content=row['new_content'], new_content_format=cur.content_format or 'markdown',
+                    diff_text=row['diff_text'], added_lines=row['added'], removed_lines=row['removed'],
+                    reason=text, source_kind='chat', status='待确认'))
+            db.session.flush()
+            lines = ['AI 已按你的指令改写以下章节（尚未写入），请确认后应用：']
+            for row in rows:
+                sec = row['section']
+                lines.append('- %s %s：当前 V%d → 新版本；增 %d 行 / 删 %d 行' % (
+                    sec.section_code or '', sec.section_title or '', row['cur'].version_number, row['added'], row['removed']))
+            if rewrite_errors:
+                lines.append('未能改写：' + '；'.join(rewrite_errors[:5]))
+            lines.append('未涉及的章节不会变化；应用后每章生成新草稿版本并留下修改记录（何时 / 为什么 / 改了什么）。')
+            msg = _reply(conv, project, '\n'.join(lines), kind='change_set',
+                         meta={'change_set_id': cs.id,
+                               'sources': [_src('version', '章节《%s》当前 V%d' % (r['section'].section_title or '', r['cur'].version_number), r['cur'].id) for r in rows]})
+            return {'message': msg, 'change_set': cs}
+        return {'content': '我目前能执行明确的替换式修改：例如“把第 4 章的‘旧表述’改成‘新表述’”，或“把（选中的章节/全文）的 X 改成 Y”。\n自由改写（压缩 / 扩写 / 润色等）需配置 AI 改写工作流（wf-13）后才能使用；当前尚未配置。', 'kind': 'text', 'meta': {}}
+    old, new = pair
     if not targets:
+        if not (full or codes or section_id):
+            return {'content': '请指明要改哪一章（例如“把第 4 章的 X 改成 Y”），或选择章节后再说。', 'kind': 'text', 'meta': {}}
         return {'content': '没有找到你提到的章节，请确认章节编号（如 4 / 4.2）。', 'kind': 'text', 'meta': {}}
     rows = []
     no_content = []
@@ -717,8 +993,17 @@ def _analyze(conv, project, user, text, report_id=None, section_id=None):
     # 1.4) 修改意见分析（规则拆解 + 定位建议，不改正文）
     if '修改意见' in text or ('意见' in text and any(k in text for k in ('分析', '拆解', '处理'))):
         if any(k in text for k in ('分析', '拆解', '处理', '建议', '意见清单', '有哪些', '列出', '看看')):
-            content, sources = _answer_opinions(project, text)
+            content, sources, cs = _answer_opinions(project, text, user=user, report=report, conv=conv)
+            if cs is not None:
+                msg = _reply(conv, project, content, kind='change_set',
+                             meta={'change_set_id': cs.id, 'sources': sources})
+                return {'message': msg, 'change_set': cs}
             return {'content': content, 'kind': 'answer', 'meta': {'sources': sources}}
+
+    # 1.45) 自由改写请求（压缩 / 扩写 / 润色等）：交给 _handle_modify（配置了 wf-13 则走 LLM，否则给明确提示）
+    if any(k in text for k in ('改写', '润色', '压缩', '扩写', '精简', '改得', '改一下', '调整一下')) \
+            and not any(k in text for k in ('为什么', '为何', '原因')):
+        return _handle_modify(conv, project, user, text, report, section_id)
 
     # 1.5) 明确的“把 X 改成 Y”即使带问号也先按修改指令处理（“为什么改”类追问除外）
     if _explicit_replace_request(text) and not any(k in text for k in ('为什么', '为何', '原因')):
