@@ -978,6 +978,69 @@ def apply_change_set(change_set_id, user_id):
     raise AssistantError('未知的变更集类型：%s' % cs.kind, 400)
 
 
+def maybe_create_generation_snapshot(task_id):
+    """整本生成计划：当计划内全部叶子章节都已由计划任务回写为当前版本时，自动形成一个报告版本快照。
+
+    由 AI 章节回写回调（ai_service_api）在每个章节写回后调用；幂等：已建快照后不再重复。
+    非整本计划任务 / 尚有章节未完成时返回 None。
+    """
+    from web.ai_models import AiTask
+    task = AiTask.query.get(task_id)
+    if task is None:
+        return None
+    key = task.idempotency_key or ''
+    m = re.match(r'^assistant-plan-(\d+)-section-(\d+)$', key)
+    if not m:
+        return None
+    cs = AssistantChangeSet.query.get(int(m.group(1)))
+    if cs is None or cs.kind != 'report_generation' or cs.status not in ('已应用', '部分应用') or cs.snapshot_id:
+        return None
+    report = Report.query.get(cs.report_id) if cs.report_id else None
+    if report is None:
+        return None
+    payload = _json_loads(cs.payload_json, {})
+    plan_tasks = payload.get('tasks') or []
+    task_ids = set()
+    for row in plan_tasks:
+        try:
+            task_ids.add(int(row.get('id')))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    if task.id not in task_ids:
+        return None
+    items = AssistantChangeItem.query.filter_by(change_set_id=cs.id).all()
+    if not items:
+        return None
+    for item in items:
+        section = ReportSection.query.get(item.section_id)
+        if section is None or not section.current_version_id:
+            return None
+        version = ReportSectionVersion.query.get(section.current_version_id)
+        if version is None or version.generated_by_task_id not in task_ids:
+            return None  # 还有章节未由本计划任务回写完成
+    latest = ReportSnapshot.query.filter_by(report_id=report.id).order_by(ReportSnapshot.id.desc()).first()
+    snapshot = report_service.create_snapshot(
+        report.id,
+        created_by=cs.applied_by or cs.created_by,
+        note=('整本生成完成：%s' % (cs.summary or ''))[:300],
+        parent_snapshot_id=latest.id if latest else None,
+        source_type='assistant_generation',
+        source_ref_id=cs.id,
+    )
+    cs.snapshot_id = snapshot.id
+    db.session.commit()
+    conv = AssistantConversation.query.filter_by(project_id=cs.project_id).first()
+    if conv is not None:
+        project = Project.query.get(cs.project_id)
+        if project is not None:
+            _create_message(conv, project, 'assistant',
+                            '整本生成计划已完成全部 %d 个章节回写，系统自动形成报告版本 %s（历史版本保留）。' % (len(items), snapshot.snapshot_code),
+                            kind='text', meta={'change_set_id': cs.id, 'generation_snapshot_id': snapshot.id})
+            conv.updated_at = _now()
+            db.session.commit()
+    return snapshot
+
+
 def discard_change_set(change_set_id, user_id):
     cs = AssistantChangeSet.query.get(change_set_id)
     if cs is None:

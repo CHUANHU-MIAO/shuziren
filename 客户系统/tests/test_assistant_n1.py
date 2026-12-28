@@ -398,6 +398,45 @@ class AssistantN1Test(unittest.TestCase):
         # 再次应用 → 409
         self.assertEqual(self.client.post('/api/ai/assistant/change-sets/%d/apply' % cs['id']).status_code, 409)
 
+        # 模拟所有计划任务成功回写：全部章节由计划任务生成后自动形成一个报告版本快照（且仅一次）
+        from web.report_models import ReportSection, ReportSnapshot
+        from web.services import assistant_service, report_service
+        from web.assistant_models import AssistantChangeItem, AssistantChangeSet
+        with self.app.app_context():
+            tasks_by_section = {t['section_id']: t['id'] for t in result['tasks']}
+            items = AssistantChangeItem.query.filter_by(change_set_id=cs['id']).all()
+            before_snap_count = ReportSnapshot.query.filter_by(report_id=self.report_a).count()
+            created = None
+            for idx, item in enumerate(items):
+                section = db.session.get(ReportSection, item.section_id)
+                from web.report_models import ReportSectionVersion
+                prev = ReportSectionVersion.query.get(section.current_version_id) if section.current_version_id else None
+                if section.id == self.section_a and prev is not None:
+                    new_content = prev.content  # 保留后续用例依赖的 1.2 正文内容
+                else:
+                    new_content = 'AI 合成整本内容 %s' % (section.section_code or '')
+                ver = report_service.save_section_version(
+                    section.id, {'content': new_content, 'change_summary': '整本生成测试'},
+                    generated_by_task_id=tasks_by_section[section.id])
+                created = assistant_service.maybe_create_generation_snapshot(tasks_by_section[section.id])
+                if idx < len(items) - 1:
+                    self.assertIsNone(created)  # 尚未全部完成不建整本快照
+            # 检查最终一次调用创建的快照（若最后章节刚好是最后一个，created 非空）
+            if created is None:
+                created = assistant_service.maybe_create_generation_snapshot(tasks_by_section[items[-1].section_id])
+            self.assertIsNotNone(created)
+            self.assertEqual(created.source_type, 'assistant_generation')
+            self.assertEqual(created.source_ref_id, cs['id'])
+            changed = json.loads(created.changed_sections or '[]')
+            self.assertEqual(len(changed), len(items))
+            after = db.session.get(AssistantChangeSet, cs['id'])
+            self.assertEqual(after.snapshot_id, created.id)
+            self.assertEqual(ReportSnapshot.query.filter_by(report_id=self.report_a).count(), before_snap_count + 1)
+            # 幂等：再次调用不重复创建
+            again = assistant_service.maybe_create_generation_snapshot(tasks_by_section[items[-1].section_id])
+            self.assertIsNone(again)
+            self.assertEqual(ReportSnapshot.query.filter_by(report_id=self.report_a).count(), before_snap_count + 1)
+
     def test_08_single_chapter_draft_and_304_structure_guard(self):
         self._login('engineer')
         resp = self._send('生成第1章', report_id=self.report_a)

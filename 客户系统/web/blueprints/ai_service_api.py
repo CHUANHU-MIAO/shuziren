@@ -14,7 +14,7 @@
 
 import json
 
-from flask import Blueprint, Response, jsonify, g, request
+from flask import Blueprint, Response, current_app, jsonify, g, request
 
 from web.ai_models import AiTask
 from web.report_models import Report, ReportSection
@@ -149,6 +149,16 @@ def write_section_content_api(section_id):
         section.assigned_task_id = task.id
         from web.extensions import db
         db.session.commit()
+        # 整本生成计划：当所有章节都已由计划任务回写完成时自动形成报告版本快照（失败不影响回写）
+        try:
+            from web.services import assistant_service
+            assistant_service.maybe_create_generation_snapshot(task.id)
+        except Exception as exc:  # pragma: no cover - 防御性
+            db.session.rollback()
+            try:
+                current_app.logger.warning('整本生成完成后自动快照失败（task_id=%s）：%s', task.id, type(exc).__name__)
+            except Exception:
+                pass
     except ReportError as err:
         return _error(str(err), err.status)
     return jsonify({
