@@ -10,6 +10,7 @@
 - AI 生成的章节内容默认是草稿（AI初稿完成），须经人工审核通过。
 """
 
+import hashlib
 import json
 
 from web.extensions import db
@@ -285,8 +286,17 @@ def delete_section(section_id):
 
 # ---- 版本（DEC-001 附录C 口径3：每次保存均落新版本） ----
 
-def save_section_version(section_id, payload, created_by=None, generated_by_task_id=None):
+def _content_hash(content):
+    """章节内容 SHA-256（可空历史数据不补算；新版本写入）。"""
+    if content is None:
+        return None
+    return hashlib.sha256(str(content).encode('utf-8')).hexdigest()
+
+
+def save_section_version(section_id, payload, created_by=None, generated_by_task_id=None, commit=True):
     """保存章节内容为新的工作版本（Vn+1），并更新章节当前版本指针。
+
+    commit=False 时只 flush 不提交事务（编制助手在变更集应用 / 回滚中用于保持整批原子性）。
 
     source_reference：JSON 数组，元素形如
       {"type": "fact"|"file"|"calculation", "ref_id": int, "label": str}
@@ -319,6 +329,8 @@ def save_section_version(section_id, payload, created_by=None, generated_by_task
         change_summary=(payload.get('change_summary') or '')[:300],
         review_status='未审核',
         created_by=created_by,
+        content_hash=_content_hash(content),
+        source_change_item_id=payload.get('source_change_item_id'),
     )
     db.session.add(version)
     db.session.flush()
@@ -328,7 +340,10 @@ def save_section_version(section_id, payload, created_by=None, generated_by_task
         section.section_status = 'AI初稿完成'
     elif not generated_by_task_id and section.section_status in ('待编制', '退回修改'):
         section.section_status = '编制中'
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return version
 
 
@@ -434,15 +449,21 @@ def diff_versions(section_id, version_a, version_b, context_lines=3):
 
 # ---- 报告工作版本快照（REPORT-001 §7.1/7.2/7.3） ----
 
-def create_snapshot(report_id, created_by=None, note=None):
+def create_snapshot(report_id, created_by=None, note=None, parent_snapshot_id=None,
+                    source_type='manual', source_ref_id=None, changed_sections=None,
+                    commit=True):
     """创建报告工作版本快照：记录各章节当前版本组合（Rn = Rn-1 + 1）。
 
     快照只增不改——历史事实不随章节后续修改变化；报告 current_version 同步推进。
+    编制助手 N1 扩展（均为可选参数，兼容既有调用）：
+      - parent_snapshot_id 缺省指向上一个快照（形成版本链）；
+      - source_type / source_ref_id 记录来源（manual / assistant_change / rollback ...）；
+      - changed_sections 缺省按父快照自动比较各章节版本指针得到（版本号/增删行数）。
     """
     report = get_report_or_error(report_id)
     items = []
     sections = ReportSection.query.filter_by(report_id=report.id).order_by(
-        ReportSection.section_code.asc()).all()
+        ReportSection.id.asc()).all()
     for section in sections:
         version = ReportSectionVersion.query.get(section.current_version_id) \
             if section.current_version_id else None
@@ -456,6 +477,13 @@ def create_snapshot(report_id, created_by=None, note=None):
         })
     last = ReportSnapshot.query.filter_by(report_id=report.id).order_by(
         ReportSnapshot.id.desc()).first()
+    if parent_snapshot_id is None and last is not None:
+        parent_snapshot_id = last.id
+    if changed_sections is None:
+        parent = ReportSnapshot.query.get(parent_snapshot_id) if parent_snapshot_id else None
+        changed_sections = _compute_changed_sections(parent, items)
+    if not isinstance(changed_sections, (list, tuple)):
+        changed_sections = []
     code = 'R%d' % ((int(last.snapshot_code[1:]) if last and last.snapshot_code[1:].isdigit() else 0) + 1)
     snapshot = ReportSnapshot(
         report_id=report.id,
@@ -463,11 +491,57 @@ def create_snapshot(report_id, created_by=None, note=None):
         snapshot_items=json.dumps(items, ensure_ascii=False),
         note=(note or '')[:300],
         created_by=created_by,
+        parent_snapshot_id=parent_snapshot_id,
+        source_type=source_type,
+        source_ref_id=source_ref_id,
+        changed_sections=json.dumps(changed_sections, ensure_ascii=False),
     )
     report.current_version = code
     db.session.add(snapshot)
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return snapshot
+
+
+def _compute_changed_sections(parent, items):
+    """按快照清单比较章节版本指针，返回变更章节摘要（含增删行数）。"""
+    import difflib
+    if parent is None:
+        return []
+    try:
+        old_items = {row['section_id']: row for row in json.loads(parent.snapshot_items or '[]')}
+    except (TypeError, ValueError):
+        old_items = {}
+    changed = []
+    for item in items:
+        old = old_items.get(item['section_id'])
+        old_vid = old.get('version_id') if old else None
+        if old_vid == item.get('version_id'):
+            continue
+        old_ver = ReportSectionVersion.query.get(old_vid) if old_vid else None
+        new_ver = ReportSectionVersion.query.get(item['version_id']) if item.get('version_id') else None
+        old_lines = (old_ver.content or '').splitlines() if old_ver else []
+        new_lines = (new_ver.content or '').splitlines() if new_ver else []
+        added = removed = 0
+        for row in difflib.unified_diff(old_lines, new_lines, lineterm='', n=0):
+            if row.startswith('+') and not row.startswith('+++'):
+                added += 1
+            elif row.startswith('-') and not row.startswith('---'):
+                removed += 1
+        changed.append({
+            'section_id': item['section_id'],
+            'section_code': item.get('section_code', ''),
+            'section_title': item.get('section_title', ''),
+            'from_version_id': old_vid,
+            'from_version_number': old.get('version_number') if old else None,
+            'to_version_id': item.get('version_id'),
+            'to_version_number': item.get('version_number'),
+            'added': added,
+            'removed': removed,
+        })
+    return changed
 
 
 def snapshot_to_dict(snapshot):
@@ -479,7 +553,21 @@ def snapshot_to_dict(snapshot):
         'note': snapshot.note,
         'created_by': snapshot.created_by,
         'created_at': snapshot.created_at.isoformat() + 'Z' if snapshot.created_at else None,
+        'parent_snapshot_id': getattr(snapshot, 'parent_snapshot_id', None),
+        'source_type': getattr(snapshot, 'source_type', None) or 'manual',
+        'source_ref_id': getattr(snapshot, 'source_ref_id', None),
+        'changed_sections': _json_list(getattr(snapshot, 'changed_sections', None)),
     }
+
+
+def _json_list(raw):
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
 
 
 def list_snapshots(report_id):

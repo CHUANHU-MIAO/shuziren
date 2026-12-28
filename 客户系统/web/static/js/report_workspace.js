@@ -846,6 +846,7 @@
             renderConsistencyBox();
             renderReviewPanel();
             updateAiButtons();
+            notifyContextChange();
         }
     }
 
@@ -941,6 +942,7 @@
             renderDeliverables();
             renderFollowups();
             updateAiButtons();
+            notifyContextChange();
             return;
         }
         var detail = res.data.data || {};
@@ -953,6 +955,7 @@
             showGlobalError(noReportMsg, function () { clearGlobalError(); loadReport(id, opts); });
             state.deliverablesLoading = false;
             state.followupsLoading = false;
+            notifyContextChange();
             return;
         }
         state.report = report;
@@ -994,6 +997,7 @@
         if (target) await loadSection(target, { viewVersionId: null, userInitiated: false });
         else clearSectionPane({ keepHash: hashMode() === 'deliverables' });
         updateAiButtons();
+        notifyContextChange();
     }
 
     /* 重新拉取当前报告（含章节树），并按需重载选中章节的版本；不改变当前报告与右侧页签 */
@@ -1009,6 +1013,7 @@
             toast(msg, 'error');
             var fallbackId = opts.selectSectionId !== undefined && opts.selectSectionId !== null ? Number(opts.selectSectionId) : state.selectedSectionId;
             if (fallbackId && state.flat.has(Number(fallbackId))) await loadSection(Number(fallbackId), { viewVersionId: opts.viewVersionId || null });
+            notifyContextChange();
             return false;
         }
         var detail = res.data.data || {};
@@ -1029,12 +1034,14 @@
                 // 不覆盖正在编辑的未保存内容，仅刷新章节状态与右栏
                 renderSectionPane();
                 renderReviewPanel();
+                notifyContextChange();
                 return true;
             }
             await loadSection(target, { viewVersionId: opts.viewVersionId || null, userInitiated: false });
         } else {
             clearSectionPane({ keepHash: hashMode() === 'deliverables' });
         }
+        notifyContextChange();
         return true;
     }
 
@@ -1085,6 +1092,7 @@
         renderSectionPane();
         renderReviewPanel();
         updateAiButtons();
+        notifyContextChange();
         // 数据依赖独立加载：先进入加载态，不阻塞正文版本与审核；回包按 dependenciesSeq + 当前章节校验
         loadDependencies(id);
 
@@ -1098,6 +1106,7 @@
             renderSectionPane();
             renderReviewPanel();
             setSectionMessage('正文加载失败：' + msg, 'error', { retry: function () { loadSection(id, { userInitiated: false }); } });
+            notifyContextChange();
             return;
         }
         state.versionsError = '';
@@ -1117,6 +1126,7 @@
         state.viewVersionId = viewId;
         renderSectionPane();
         renderReviewPanel();
+        notifyContextChange();
         updateAiButtons();
         if (opts.userInitiated && isNarrow()) {
             var pane = $('rwSectionPane');
@@ -1789,8 +1799,38 @@
     var TABS = [
         { name: 'review', tab: 'rwTabReview', panel: 'rwPanelReview' },
         { name: 'ai', tab: 'rwTabAi', panel: 'rwPanelAi' },
+        { name: 'versions', tab: 'rwTabVersions', panel: 'rwPanelVersions' },
         { name: 'output', tab: 'rwTabOutput', panel: 'rwPanelOutput' }
     ];
+
+    /* ---------- 对外上下文钩子（供 report_workspace_assistant.js 等扩展脚本使用） ---------- */
+    function currentContext() {
+        var section = (state.report && state.selectedSectionId !== null && state.selectedSectionId !== undefined)
+            ? state.flat.get(Number(state.selectedSectionId)) : null;
+        return {
+            projectId: projectId,
+            reportId: state.report ? Number(state.report.id) : null,
+            reportName: state.report ? (state.report.report_name || '') : '',
+            sectionId: state.selectedSectionId !== null && state.selectedSectionId !== undefined ? Number(state.selectedSectionId) : null,
+            sectionCode: section ? (section.section_code || '') : '',
+            sectionTitle: section ? (section.section_title || '') : '',
+            sectionStatus: section ? (section.section_status || '') : '',
+            currentVersionId: (section && section.current_version_id !== undefined && section.current_version_id !== null)
+                ? Number(section.current_version_id) : null,
+            canEdit: !!canEdit,
+            activeTab: state.activeTab
+        };
+    }
+
+    function notifyContextChange() {
+        try {
+            window.dispatchEvent(new CustomEvent('rw-context-change', { detail: currentContext() }));
+        } catch (err) { /* 忽略：不影响主流程 */ }
+    }
+
+    window.__rwGetContext = currentContext;
+    window.__rwRefreshReport = function (opts) { return refreshReportData(opts || {}); };
+    window.__rwRefreshRecentTasks = loadRecentTasks;
 
     function setActiveTab(name, focusTab) {
         if (!TABS.some(function (t) { return t.name === name; })) name = 'review';
@@ -1808,6 +1848,9 @@
             if (panel) panel.hidden = !selected;
         });
         if (name === 'output') ensureOutputLoaded();
+        try {
+            window.dispatchEvent(new CustomEvent('rw-tab-change', { detail: { name: name } }));
+        } catch (err) { /* 忽略：不影响主流程 */ }
     }
 
     function ensureOutputLoaded() {
@@ -3963,6 +4006,7 @@
             state.viewVersionId = Number(versionSelect.value);
             renderSectionPane();
             renderReviewPanel();
+            notifyContextChange();
         });
 
         TABS.forEach(function (item) {

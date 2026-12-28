@@ -325,6 +325,37 @@ def _parse_image(path):
     return _make_result('image', needs_ocr=True, text='', chunks=[], structured={'ocr_engine': 'unavailable'})
 
 
+def _parse_dxf(path):
+    """DXF 图纸文本抽取（无第三方 CAD 依赖的轻量解析）。
+
+    读取 ASCII DXF 的组码/值对，抽取文本类组码（1 / 3：TEXT / MTEXT 等文字内容）。
+    仅用于图纸文字标注 / 说明索引入口，不做几何图形 / 工程量识别。
+    """
+    try:
+        raw = path.read_text(encoding='utf-8-sig')
+    except UnicodeDecodeError:
+        raw = path.read_text(encoding='gb18030', errors='replace')
+    lines = raw.splitlines()
+    chunks = []
+    index = 0
+    seen = set()
+    while index + 1 < len(lines):
+        code = lines[index].strip()
+        value = lines[index + 1].rstrip('\r')
+        index += 2
+        if code in ('1', '3') and value.strip():
+            text = value.strip()
+            key = (code, text)
+            if key in seen:
+                continue
+            seen.add(key)
+            chunks.append({'location': 'DXF 文本（组码 %s）' % code, 'text': text})
+    text = '\n'.join(chunk['text'] for chunk in chunks)
+    return _make_result(
+        'dxf', text=text, chunks=chunks,
+        structured={'text_entities': len(chunks), 'format': 'dxf'})
+
+
 def parse_file(path, original_filename=None):
     path = Path(path)
     if not path.is_file():
@@ -345,4 +376,9 @@ def parse_file(path, original_filename=None):
         return _parse_text(path, 'text')
     if ext in _IMAGE_EXTENSIONS:
         return _parse_image(path)
+    if ext == '.dxf':
+        return _parse_dxf(path)
+    if ext == '.dwg':
+        # 不静默当作已解析：DWG 为二进制格式，需先转换；由解析任务记录失败原因。
+        raise DocumentParseError('DWG 为二进制图纸格式，当前不能直接解析；请转换为 PDF / 图片 / DXF 后上传，或先用 CAD 工具导出 PDF。')
     raise DocumentParseError(f'暂不支持的文件类型：{ext or "无扩展名"}')

@@ -169,7 +169,7 @@
                                     <div class="wb-file-info">
                                         <div class="wb-file-name">{{ attachment.filename }}</div>
                                         <div class="wb-file-meta">
-                                            <span class="wb-file-tag">{% if attachment.file_type == 'contract' %}合同文件{% else %}项目资料{% endif %}</span>
+                                            <span class="wb-file-tag">{% if attachment.file_type == 'contract' %}合同文件{% elif attachment.file_type == 'reference' %}参考资料{% elif attachment.file_type == 'drawing' %}图纸{% elif attachment.file_type == 'opinion' %}修改意见{% else %}项目资料{% endif %}</span>
                                             <span>{% if attachment.upload_time %}上传于 {{ attachment.upload_time.strftime('%Y-%m-%d %H:%M') }}{% else %}上传时间未知{% endif %}</span>
                                             <span>由 {{ attachment.upload_user or '未知用户' }} 上传</span>
                                         </div>
@@ -225,8 +225,11 @@
                                         <select name="file_type" id="file_type" class="wb-select">
                                             <option value="material" selected>项目资料</option>
                                             <option value="contract">合同文件</option>
+                                            <option value="reference">参考资料</option>
+                                            <option value="drawing">图纸</option>
+                                            <option value="opinion">修改意见</option>
                                         </select>
-                                        <p class="wb-hint" id="fileTypeHint">上传的建设方案、设计资料、合同等作为项目资料，用于 AI 解析识别与编制参考；AI 生成的正式成果（Word/PDF）在「成果文件」页签查看。</p>
+                                        <p class="wb-hint" id="fileTypeHint">上传的建设方案、设计资料、合同等作为项目资料，用于 AI 解析识别与编制参考；选择「参考资料」的文件作为编制辅助依据并单独标注；「图纸」支持图片 / 扫描 / PDF / DXF 文字标注解析（DWG 请先转换为 PDF / 图片 / DXF）；「修改意见」解析后可在编制助手中分析。AI 生成的正式成果（Word/PDF）在「成果文件」页签查看。</p>
                                     </div>
                                 </div>
                                 <div class="wb-form-actions">

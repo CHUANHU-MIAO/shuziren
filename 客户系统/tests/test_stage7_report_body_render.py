@@ -1,9 +1,9 @@
-"""阶段 7：报告工作区中栏正文阅读渲染与清洗测试。
+﻿"""阶段 7：报告工作区中栏正文阅读渲染与清洗测试。
 
 覆盖：
 1. 静态契约：中间区把版本内容交给 renderReportContent（DOM API + textContent），
    不再把原始 Markdown 直接写入 #rwContent；无 HTML 字符串注入 API；
-   模板 #rwContent 为可承载块级正文的容器并启用 CSS 版本 20261224e；
+   模板 #rwContent 为可承载块级正文的容器并启用 CSS 版本 20261228a；
    CSS 具备正文首行缩进/分级标题/列表/表格等阅读排版；
 2. Node 轻量执行清洗/渲染辅助纯函数：来源标记剥离、来源引用块剔除、
    “待确认事项”整节剔除（含嵌套标题）、过程话术按句剔除、标题/表格标注处理、
@@ -149,8 +149,8 @@ class ReportBodyRenderStaticTest(unittest.TestCase):
         html = _read(TEMPLATE_PATH)
         self.assertIn('<div id="rwContent" class="rw-content rw-prose"></div>', html)
         self.assertNotIn('<pre id="rwContent"', html)
-        self.assertIn("report_workspace.js') }}?v=20261224e", html)
-        self.assertIn("report_workspace.css') }}?v=20261224e", html)
+        self.assertIn("report_workspace.js') }}?v=20261228a", html)
+        self.assertIn("report_workspace.css') }}?v=20261228a", html)
         self.assertNotIn('20261224d', html)
 
     def test_css_has_report_prose_styles_and_rw_scope(self):

@@ -44,7 +44,7 @@ class ReportWorkspaceStaticTest(unittest.TestCase):
             self.assertIn(block, html)
         self.assertIn("url_for('static', filename='css/report_workspace.css')", html)
         self.assertIn("url_for('static', filename='js/report_workspace.js')", html)
-        self.assertIn('?v=20261224e', html)
+        self.assertIn('?v=20261228a', html)
         # 不自行引入外部字体/脚本/样式
         self.assertNotRegex(html, r'<link[^>]+href="https?://')
         self.assertNotRegex(html, r'<script[^>]+src="https?://')
@@ -65,8 +65,8 @@ class ReportWorkspaceStaticTest(unittest.TestCase):
         ):
             self.assertIn(anchor, html, '缺少关键锚点：%s' % anchor)
         self.assertIn('role="tablist"', html)
-        self.assertEqual(html.count('role="tab"'), 3)
-        self.assertEqual(html.count('role="tabpanel"'), 3)
+        self.assertEqual(html.count('role="tab"'), 4)
+        self.assertEqual(html.count('role="tabpanel"'), 4)
         self.assertIn('window.REPORT_WORKSPACE', html)
         self.assertIn('|tojson', html)
         self.assertIn('/project/detail/{{ p.id }}#reportCard', html)

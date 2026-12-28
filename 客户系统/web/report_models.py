@@ -86,6 +86,9 @@ class ReportSectionVersion(db.Model):
     review_status = db.Column(db.String(20), nullable=False, default='未审核')
     created_by = db.Column(db.Integer, db.ForeignKey('users.id'))
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.utcnow)
+    # 编制助手 N1（可空列，迁移脚本 20261228_assistant_tables.py 添加）：内容哈希与原变更项
+    content_hash = db.Column(db.String(64), nullable=True)
+    source_change_item_id = db.Column(db.Integer, nullable=True)
 
 
 class AiReviewRecord(db.Model):
@@ -137,6 +140,11 @@ class ReportSnapshot(db.Model):
     note = db.Column(db.String(300))
     created_by = db.Column(db.Integer, db.ForeignKey('users.id'))
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.utcnow)
+    # 编制助手 N1（可空列，迁移脚本 20261228_assistant_tables.py 添加）：类 Git 版本链
+    parent_snapshot_id = db.Column(db.Integer, nullable=True)
+    source_type = db.Column(db.String(30), nullable=True, default='manual')
+    source_ref_id = db.Column(db.Integer, nullable=True)
+    changed_sections = db.Column(db.Text, nullable=True)  # JSON 数组：变更章节摘要
 
 
 class ReportDeliverable(db.Model):

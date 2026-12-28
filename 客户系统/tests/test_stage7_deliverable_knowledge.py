@@ -1,4 +1,4 @@
-"""C13 Phase 1：正式成果手动同步到 Dify 专用知识库（服务 + API + worker + 调度 + 假客户端）。
+﻿"""C13 Phase 1：正式成果手动同步到 Dify 专用知识库（服务 + API + worker + 调度 + 假客户端）。
 
 全部使用临时 SQLite、合成 Word 文件与假 Dify 客户端/假 urlopen：
 不读取真实 .env（导入 web.config 时 env_loader 可能载入本机 .env，本文件在 setUp
@@ -2215,8 +2215,8 @@ class DeliverableKnowledgePhase2UiCliTest(unittest.TestCase):
                       '/knowledge/remove-retry', 'retryRemoveDeliverable',
                       'rw-remove-retry-btn'):
             self.assertIn(token, js)
-        self.assertIn("report_workspace.js') }}?v=20261224e", html)
-        self.assertIn("report_workspace.css') }}?v=20261224e", html)
+        self.assertIn("report_workspace.js') }}?v=20261228a", html)
+        self.assertIn("report_workspace.css') }}?v=20261228a", html)
         for forbidden in ('innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write'):
             self.assertNotIn(forbidden, js)
         self.assertNotRegex(html, r'\son(click|change|submit|input)=')

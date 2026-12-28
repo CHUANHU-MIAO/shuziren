@@ -31,6 +31,7 @@ def create_app():
     from web import calc_models  # noqa: F401 - 注册阶段4 计算记录表
     from web import notification_models  # noqa: F401 - 注册阶段5 站内通知表
     from web import report_models  # noqa: F401 - 注册阶段5 报告章节编制表
+    from web import assistant_models  # noqa: F401 - 注册编制助手 N1 会话/变更集表
 
     @login_manager.user_loader
     def load_user(user_id):
@@ -49,6 +50,7 @@ def create_app():
     from web.blueprints.ai_calc import ai_calc_bp  # 阶段4：服务级受控计算
     from web.blueprints.ai_reports import ai_reports_bp  # 阶段5：报告章节编制
     from web.blueprints.ai_followup import ai_followup_bp  # 阶段6：报告定时跟进
+    from web.blueprints.ai_assistant import ai_assistant_bp  # 编制助手 N1：对话/变更集/版本/时间线
 
     @app.route('/')
     def landing():
@@ -74,6 +76,7 @@ def create_app():
     app.register_blueprint(ai_calc_bp)
     app.register_blueprint(ai_reports_bp)
     app.register_blueprint(ai_followup_bp)
+    app.register_blueprint(ai_assistant_bp)
 
     from flask_login import current_user
     from web.security import password_change_required

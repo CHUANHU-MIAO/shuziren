@@ -6,7 +6,8 @@
 {% block title %}{{ p.name }} · 报告编制{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/report_workspace.css') }}?v=20261224e">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/report_workspace.css') }}?v=20261228a">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/report_workspace_assistant.css') }}?v=20261228a">
 {% endblock %}
 
 {% block content %}
@@ -118,6 +119,21 @@
                     <select id="rwVersionSelect" class="rw-select rw-select-sm"></select>
                     <span id="rwVersionFlag" class="rw-badge" data-tone="neutral"></span>
                     <span id="rwVersionMeta" class="rw-muted rw-small"></span>
+                    <span class="rw-version-actions" role="group" aria-label="章节版本操作">
+                        <button id="rwVersionDiffBtn" type="button" class="rw-btn rw-btn-outline rw-btn-sm" disabled title="请选择历史版本后再对比">对比</button>
+                        {% if rw_can_edit %}
+                        <button id="rwVersionRestoreBtn" type="button" class="rw-btn rw-btn-outline rw-btn-sm" disabled title="请选择历史版本后再回滚">回滚为新版本</button>
+                        {% endif %}
+                        <button id="rwVersionDownloadBtn" type="button" class="rw-btn rw-btn-outline rw-btn-sm" disabled title="请先选择版本">下载</button>
+                    </span>
+                </div>
+
+                <div id="rwVersionDiffResult" class="rw-version-diff" hidden>
+                    <div class="rw-version-diff-head">
+                        <strong id="rwVersionDiffTitle" class="rw-small"></strong>
+                        <button id="rwVersionDiffClose" type="button" class="rw-linkbtn">收起</button>
+                    </div>
+                    <pre id="rwVersionDiffPre" class="rw-pre" tabindex="0" aria-label="章节版本差异"></pre>
                 </div>
 
                 <div id="rwReader" class="rw-reader" tabindex="0" aria-label="章节正文" hidden>
@@ -151,7 +167,8 @@
         <aside class="rw-context" aria-label="情境面板">
             <div class="rw-tabs" role="tablist" aria-label="报告情境面板">
                 <button type="button" role="tab" id="rwTabReview" class="rw-tab is-active" aria-selected="true" aria-controls="rwPanelReview" tabindex="0">审核</button>
-                <button type="button" role="tab" id="rwTabAi" class="rw-tab" aria-selected="false" aria-controls="rwPanelAi" tabindex="-1">AI 助手</button>
+                <button type="button" role="tab" id="rwTabAi" class="rw-tab" aria-selected="false" aria-controls="rwPanelAi" tabindex="-1">编制助手</button>
+                <button type="button" role="tab" id="rwTabVersions" class="rw-tab" aria-selected="false" aria-controls="rwPanelVersions" tabindex="-1">版本历史</button>
                 <button type="button" role="tab" id="rwTabOutput" class="rw-tab" aria-selected="false" aria-controls="rwPanelOutput" tabindex="-1">成果与跟进</button>
             </div>
 
@@ -172,6 +189,30 @@
 
             <div role="tabpanel" id="rwPanelAi" aria-labelledby="rwTabAi" class="rw-tabpanel" tabindex="0" hidden>
                 <div class="rw-panel-body">
+                    <section class="rw-ai-block rw-assistant" aria-labelledby="rwAssistantHeading">
+                        <h3 id="rwAssistantHeading" class="rw-subtitle">编制助手对话</h3>
+                        <p id="assistantContextHint" class="rw-muted rw-small" role="status" aria-live="polite">当前上下文：加载中…</p>
+                        <p class="rw-muted rw-small">可直接提问项目资料、事实与章节内容；涉及正文的修改会先生成待确认变更集，确认后才会写入新版本。AI 输出为草稿，仍需人工审核。</p>
+                        <div id="assistantMessages" class="rw-assistant-messages" role="log" aria-live="polite" aria-relevant="additions text" aria-label="编制助手对话记录" aria-busy="true">
+                            <p class="rw-empty-note">正在加载对话…</p>
+                        </div>
+                        <div id="assistantError" class="rw-inline-msg" role="alert" hidden></div>
+                        {% if rw_can_edit %}
+                        <form id="assistantForm" class="rw-composer" novalidate>
+                            <label for="assistantInput" class="rw-label">向编制助手提问</label>
+                            <textarea id="assistantInput" class="rw-textarea rw-assistant-input" rows="3" maxlength="4000" placeholder="例如：当前章节的数据依据有哪些？或：帮我把本章第二节的表述改得更简洁……" aria-describedby="assistantInputHint"></textarea>
+                            <div class="rw-composer-foot">
+                                <span id="assistantInputHint" class="rw-muted rw-small">Enter 或 Ctrl/⌘ + Enter 发送，Shift + Enter 换行。</span>
+                                <button id="assistantSendBtn" type="submit" class="rw-btn rw-btn-primary rw-btn-sm">发送</button>
+                            </div>
+                        </form>
+                        {% else %}
+                        <p class="rw-note rw-assistant-readonly">您当前为只读身份，可查看历史对话、待确认变更与版本历史，但不能发送消息、应用变更或回滚版本。</p>
+                        {% endif %}
+                    </section>
+
+                    <hr class="rw-rule">
+
                     <section class="rw-ai-block" aria-labelledby="rwDraftHeading">
                         <h3 id="rwDraftHeading" class="rw-subtitle">起草本章</h3>
                         <p class="rw-muted rw-small">AI 结合项目资料与已确认事实起草当前章节，结果写入章节新版本作为草稿，仍需人工审核。</p>
@@ -204,6 +245,51 @@
                         <p class="rw-muted rw-small">报告中最近的 AI 起草与质量审查任务，点击可查看状态或结果。</p>
                         <ul id="rwRecentTasks" class="rw-task-list"></ul>
                         <p id="rwRecentEmpty" class="rw-muted rw-small">加载中…</p>
+                    </section>
+                </div>
+            </div>
+
+            <div role="tabpanel" id="rwPanelVersions" aria-labelledby="rwTabVersions" class="rw-tabpanel" tabindex="0" hidden>
+                <div class="rw-panel-body">
+                    <section class="rw-ai-block" aria-labelledby="rwVersionHistoryHeading">
+                        <div class="rw-block-head">
+                            <h3 id="rwVersionHistoryHeading" class="rw-subtitle">报告版本</h3>
+                            <button id="rwVersionRefreshBtn" type="button" class="rw-linkbtn">刷新</button>
+                        </div>
+                        <p class="rw-muted rw-small">每次应用章节变更、回滚或生成正式成果都会形成新的工作版本；历史版本只增不改，可对比、下载或回滚为新版本。</p>
+                        <div id="rwVersionMsg" class="rw-inline-msg" role="status" aria-live="polite" hidden></div>
+                        <div id="rwVersionHistory" class="rw-version-list" aria-busy="false" aria-label="报告工作版本列表">
+                            <p class="rw-empty-note">切换到本页签后加载版本历史。</p>
+                        </div>
+                        <div id="rwVersionDetail" class="rw-version-detail" hidden></div>
+                    </section>
+
+                    <hr class="rw-rule">
+
+                    <section class="rw-ai-block" aria-labelledby="rwTimelineHeading">
+                        <div class="rw-block-head">
+                            <h3 id="rwTimelineHeading" class="rw-subtitle">项目时间线</h3>
+                            <div class="rw-btn-row rw-timeline-tools">
+                                <label for="rwTimelineFilter" class="rw-label">类型</label>
+                                <select id="rwTimelineFilter" class="rw-select rw-select-sm">
+                                    <option value="">全部类型</option>
+                                    <option value="section_version">章节版本</option>
+                                    <option value="report_version">报告版本</option>
+                                    <option value="change_set">变更集</option>
+                                    <option value="review">审核</option>
+                                    <option value="deliverable">正式成果</option>
+                                    <option value="attachment">资料附件</option>
+                                    <option value="fact">项目事实</option>
+                                    <option value="calculation">计算记录</option>
+                                </select>
+                                <button id="rwTimelineRefreshBtn" type="button" class="rw-linkbtn">刷新</button>
+                            </div>
+                        </div>
+                        <p class="rw-muted rw-small">按时间倒序汇总章节版本、报告版本、变更与资料等记录，仅用于追溯，不改变任何业务状态。</p>
+                        <p id="rwTimelineCounts" class="rw-muted rw-small" role="status">加载后显示统计口径与数量。</p>
+                        <div id="rwTimeline" class="rw-timeline" aria-busy="false" aria-label="项目时间线事件">
+                            <p class="rw-empty-note">加载中…</p>
+                        </div>
                     </section>
                 </div>
             </div>
@@ -259,5 +345,6 @@ window.REPORT_WORKSPACE = {{ {
     'canReview': rw_can_review
 }|tojson }};
 </script>
-<script src="{{ url_for('static', filename='js/report_workspace.js') }}?v=20261224e"></script>
+<script src="{{ url_for('static', filename='js/report_workspace.js') }}?v=20261228a"></script>
+<script src="{{ url_for('static', filename='js/report_workspace_assistant.js') }}?v=20261228a"></script>
 {% endblock %}
